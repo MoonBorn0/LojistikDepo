@@ -1,0 +1,29 @@
+# Gizli bilgiler
+.env
+.env.*
+!.env.example
+
+# Bağımlılıklar ve derleme çıktıları
+node_modules/
+dist/
+dist-ssr/
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.log
+
+# Yapay zekâ araç ayarları / yerel çıktılar
+.agents/
+.claude/
+.cursor/
+.devin/
+graphify-out/
+skills-lock.json
+
+# Editör / işletim sistemi
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

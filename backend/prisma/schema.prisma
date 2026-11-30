@@ -1,0 +1,254 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+model Warehouse {
+  id             Int             @id @default(autoincrement())
+  name           String
+  latitude       Float
+  longitude      Float
+  fixedCost      Float           @default(30000.0) // Sabit açılış/işletme maliyeti (WLP için)
+  capacity       Float           @default(10000.0) // Maksimum depolama kapasitesi (kg / koli)
+  isOpen         Boolean         @default(true)    // WLP sonucunda açık/kapalı durumu
+  products       Product[]
+  deliveries     Delivery[]
+  zones          Zone[]
+  stockMovements StockMovement[]
+  purchaseOrders PurchaseOrder[]
+}
+
+// Depo İçi Bölümleme (Internal Partitioning)
+model Zone {
+  id          Int       @id @default(autoincrement())
+  warehouseId Int
+  name        String    // Örn: "A Blok - Hızlı Dönen", "B Blok - Soğuk Oda"
+  type        String    @default("DRY_STORAGE") // COLD_STORAGE, DRY_STORAGE, FAST_MOVING, HAZARDOUS
+  tempTarget  Float?    // Hedef sıcaklık (°C)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  racks       Rack[]
+
+  @@index([warehouseId])
+}
+
+// Depo İçi Raflar ve Koordinatlar (TSP Toplama ve Dijital İkiz İçin)
+model Rack {
+  id       Int       @id @default(autoincrement())
+  zoneId   Int
+  code     String    // Örn: "R-01-A"
+  posX     Float     // X koordinatı (metre)
+  posY     Float     // Y koordinatı (metre)
+  posZ     Float     @default(0.0) // Raf katı/yüksekliği
+  zone     Zone      @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@index([zoneId])
+}
+
+model Product {
+  id             Int             @id @default(autoincrement())
+  name           String
+  sku            String
+  quantity       Int
+  minQuantity    Int             // Kritik bildirim sınırı
+  unitPrice      Float           @default(150.0) // Birim satış/değer fiyatı (₺)
+  weight         Float           @default(2.0)
+  volume         Float           @default(0.05)  // Metreküp (m3)
+  requiresCold   Boolean         @default(false)
+  abcClass       String          @default("B")   // A: Hızlı, B: Orta, C: Yavaş
+  lotNumber      String?         // Parti / Lot numarası (FEFO takibi için)
+  expiryDate     DateTime?       // Son Kullanma Tarihi - SKT (FEFO takibi için)
+  warehouseId    Int
+  rackId         Int?
+  warehouse      Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rack           Rack?           @relation(fields: [rackId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  deliveries     Delivery[]
+  stockMovements StockMovement[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([warehouseId])
+  @@index([sku])
+  @@index([expiryDate])
+}
+
+model Vehicle {
+  id           Int        @id @default(autoincrement())
+  plate        String     @unique
+  driverName   String
+  latitude     Float
+  longitude    Float
+  type         String     @default("TRUCK")
+  capacity     Float      @default(5000.0)
+  emptyWeight  Float      @default(8000.0) // Aracın boş ağırlığı (kg)
+  drivingHours Float      @default(0.0)    // Geriye dönük şema uyumluluğu için korunur
+  status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
+  deliveries   Delivery[]
+
+  @@index([status])
+}
+
+model Delivery {
+  id            Int       @id @default(autoincrement())
+  vehicleId     Int
+  warehouseId   Int       // Hedef depo
+  sourceId      Int?      // Çıkış deposu
+  productId     Int?
+  quantity      Int?
+  deliveredQty  Int?      // Teslim edilen gerçek miktar (In-Full hesabı için)
+  fuelCost      Float     @default(0.0) // Seferin gerçek yakıt maliyeti (₺)
+  distanceKm    Float     @default(0.0) // Sefer mesafesi (km)
+  status        String    @default("Hazırlanıyor") // Hazırlanıyor, Yolda, Tamamlandı
+
+  routeJson     String?   @db.Text  // OSRM rotasını (koordinatlar dizisi) JSON olarak tutar
+  currentStep   Int       @default(0) // Aracın rotada kaçıncı adımda olduğu
+  totalSteps    Int       @default(0)
+  pointsPerStep Int       @default(1)
+  isFlight      Boolean   @default(false)
+
+  createdAt     DateTime  @default(now())
+  departedAt    DateTime  @default(now())
+  promisedAt    DateTime? // Hedeflenen teslimat zamanı (OTIF On-Time hesabı için)
+  arrivedAt     DateTime? // Gerçekleşen varış zamanı (OTIF On-Time hesabı için)
+
+  vehicle       Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse     Warehouse @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  product       Product?  @relation(fields: [productId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status])
+  @@index([warehouseId, status])
+  @@index([vehicleId, status])
+}
+
+// VRP ve Dağıtım Lojistiği İçin Müşteri Noktaları
+model Customer {
+  id        Int             @id @default(autoincrement())
+  name      String
+  address   String?
+  latitude  Float
+  longitude Float
+  demand    Float           @default(50.0) // Talep miktarı (kg)
+  orders    CustomerOrder[]
+}
+
+// Müşteri Siparişleri ve Uçtan Uca Sipariş Akışı (TSP -> 3D Yükleme -> VRP -> PoD)
+model CustomerOrder {
+  id                Int       @id @default(autoincrement())
+  orderNumber       String?
+  customerId        Int
+  customer          Customer  @relation(fields: [customerId], references: [id])
+  status            String    @default("BEKLIYOR") // BEKLIYOR, TOPLANIYOR, YUKLENDI, DAGITIMDA, TESLIM_EDILDI
+  workflowStage     String    @default("SIPARIS_ALINDI") // SIPARIS_ALINDI, TSP_TOPLAMA, BIN_PACKING_3D, VRP_DAGITIM, POD_TESLIM_EDILDI
+  totalWeight       Float     @default(0.0)
+  itemsJson         String?   @db.Text // Toplanacak ürünler ve raf listesi (JSON)
+  assignedVehicleId Int?
+  recipientName     String?
+  barcodeCode       String?
+  isInFull          Boolean   @default(true)
+  promisedAt        DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([status])
+  @@index([assignedVehicleId])
+}
+
+// Stok Hareket Defteri (İzlenebilirlik ve Gerçek AI Talep Tahmini İçin)
+model StockMovement {
+  id          Int       @id @default(autoincrement())
+  productId   Int
+  warehouseId Int
+  type        String    // IN, OUT, TRANSFER_IN, TRANSFER_OUT, SALE, ADJUST
+  quantity    Int
+  unitPrice   Float     @default(0.0)
+  totalAmount Float     @default(0.0)
+  lotNumber   String?
+  expiryDate  DateTime?
+  reference   String?   // Sipariş, Transfer veya Satın Alma (PO) referans kodu
+  notes       String?
+  performedBy String?
+  createdAt   DateTime  @default(now())
+
+  product     Product   @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([warehouseId, createdAt])
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+}
+
+// Dış Tedarikçiler
+model Supplier {
+  id             Int             @id @default(autoincrement())
+  name           String
+  contactName    String?
+  phone          String?
+  email          String?
+  leadTimeDays   Int             @default(2)
+  reliability    Float           @default(98.5)
+  createdAt      DateTime        @default(now())
+  purchaseOrders PurchaseOrder[]
+}
+
+// Satın Alma Siparişleri (Dışarıdan Depoya Mal Kabul ve Tedarik)
+model PurchaseOrder {
+  id           Int       @id @default(autoincrement())
+  poNumber     String    @unique
+  supplierId   Int
+  warehouseId  Int
+  productId    Int
+  quantity     Int
+  unitCost     Float     @default(100.0)
+  totalCost    Float     @default(0.0)
+  status       String    @default("BEKLIYOR") // BEKLIYOR, ONAYLANDI, TESLIM_ALINDI, IPTAL
+  lotNumber    String?
+  expiryDate   DateTime?
+  expectedDate DateTime?
+  receivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  supplier     Supplier  @relation(fields: [supplierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse    Warehouse @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  product      Product   @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status])
+  @@index([warehouseId])
+}
+
+// Kritik Stok & SKT Bildirim Kayıtları (E-posta / Telegram)
+model NotificationLog {
+  id        Int      @id @default(autoincrement())
+  channel   String   // TELEGRAM, EMAIL, WEBHOOK
+  recipient String
+  subject   String
+  message   String
+  status    String   @default("SENT") // SENT, SIMULATED, FAILED
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  action    String
+  details   String
+  createdAt DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([createdAt])
+}
+
+model User {
+  id             Int      @id @default(autoincrement())
+  username       String   @unique
+  password       String
+  role           String   @default("STAFF") // ADMIN, STAFF, DRIVER
+  warehouseId    Int?     // Depo bazlı yetkilendirme (IDOR koruması)
+  vehicleId      Int?     // Sürücü rolü için atanmış araç ID
+  email          String?
+  telegramChatId String?
+  createdAt      DateTime @default(now())
+}

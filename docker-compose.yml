@@ -1,0 +1,55 @@
+version: '3.8'
+
+services:
+  # Microservice 1: Python FastAPI AI Engine (VRPTW & 3D Bin Packing)
+  ai_service:
+    build:
+      context: ./ai_service
+      dockerfile: Dockerfile
+    container_name: moonborn_ai_service
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    environment:
+      - PORT=8000
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/\")' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Microservice 2: Node.js Express & Prisma Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: moonborn_backend
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    environment:
+      - PORT=5000
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL tanimli degil, .env dosyasina ekleyin}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET tanimli degil, .env dosyasina ekleyin}
+      - AI_SERVICE_URL=http://ai_service:8000
+    depends_on:
+      ai_service:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Microservice 3: React 19 + Vite + Tailwind/Modern UI Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: moonborn_frontend
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+networks:
+  default:
+    name: moonborn_network

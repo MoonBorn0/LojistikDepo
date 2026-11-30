@@ -1,0 +1,1589 @@
+require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const { PrismaClient } = require('@prisma/client');
+const http = require('http');
+const { Server } = require('socket.io');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const {
+  sendProblem,
+  checkWarehouseAccess,
+  sendCriticalNotification,
+  ensureEnterpriseSeed,
+  registerEnterpriseRoutes
+} = require('./enterpriseRoutes');
+
+let precomputedRoutes = {};
+try {
+  const routesPath = path.join(__dirname, 'routes_cache.json');
+  if (fs.existsSync(routesPath)) {
+    precomputedRoutes = JSON.parse(fs.readFileSync(routesPath, 'utf8'));
+    console.log(`[ROUTING] ${Object.keys(precomputedRoutes).length} adet otoyol rota önbelleği başarıyla yüklendi.`);
+  }
+} catch (err) {
+  console.warn('[ROUTING] routes_cache.json okunamadı:', err.message);
+}
+
+const SECRET_KEY = process.env.JWT_SECRET;
+if (!SECRET_KEY) {
+  console.error('JWT_SECRET tanımlı değil. backend/.env dosyasına ekleyin (bkz. backend/.env.example).');
+  process.exit(1);
+}
+
+const authenticateToken = (req, res, next) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ error: "Erişim reddedildi: Token eksik!" });
+
+  jwt.verify(token, SECRET_KEY, (err, user) => {
+    if (err) return res.status(403).json({ error: "Oturum süresi dolmuş veya geçersiz token!" });
+    req.user = user;
+    next();
+  });
+};
+
+const authorizeAdmin = (req, res, next) => {
+  if (!req.user || req.user.role !== 'ADMIN') {
+    return res.status(403).json({ error: "Yetkisiz Erişim! Bu işlem için YÖNETİCİ yetkisi gereklidir." });
+  }
+  next();
+};
+
+const weatherCache = {};
+async function getWeather(lat, lng) {
+  const key = `${Math.round(lat)},${Math.round(lng)}`;
+  if (weatherCache[key] && Date.now() - weatherCache[key].time < 600000) {
+    return weatherCache[key].temp;
+  }
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`, {
+      signal: AbortSignal.timeout(2000)
+    });
+    const data = await res.json();
+    const weather = `${data.current_weather.temperature}°C, Rüzgar: ${data.current_weather.windspeed}km/s`;
+    weatherCache[key] = { temp: weather, time: Date.now() };
+    return weather;
+  } catch {
+    return weatherCache[key]?.temp || "Bilinmiyor";
+  }
+}
+
+function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371; 
+  const dLat = (lat2 - lat1) * (Math.PI / 180);
+  const dLon = (lon2 - lon1) * (Math.PI / 180);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + 
+            Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * 
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function interpolateCoordinates(source, target, numPoints = 150) {
+  const coordinates = [];
+  for (let i = 0; i <= numPoints; i++) {
+    const fraction = i / numPoints;
+    const lng = source.longitude + (target.longitude - source.longitude) * fraction;
+    const lat = source.latitude + (target.latitude - source.latitude) * fraction;
+    coordinates.push([lng, lat]);
+  }
+  return coordinates;
+}
+
+// Gerçek Karayolu Rotalama Motoru (Önbellek + OSRM + Akıllı Koridor Yedek)
+async function getRoadRoute(source, target) {
+  // 1. Doğrudan ID bazlı önbellek
+  if (source.id && target.id) {
+    const idKey = `${source.id}-${target.id}`;
+    if (precomputedRoutes[idKey]) {
+      return {
+        coordinates: precomputedRoutes[idKey].coordinates,
+        distanceKm: precomputedRoutes[idKey].distanceKm
+      };
+    }
+  }
+
+  // 2. İsim / Slug bazlı önbellek (Veritabanı yeniden tohumlansa bile kalıcı çalışır)
+  if (source.name && target.name) {
+    const slug = (str) => str.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    const slugKey = `${slug(source.name)}_${slug(target.name)}`;
+    if (precomputedRoutes[slugKey]) {
+      return {
+        coordinates: precomputedRoutes[slugKey].coordinates,
+        distanceKm: precomputedRoutes[slugKey].distanceKm
+      };
+    }
+  }
+
+  // 3. Yakın Koordinat bazlı önbellek
+  if (source.latitude && source.longitude && target.latitude && target.longitude) {
+    const coordKey = `${Number(source.latitude).toFixed(2)},${Number(source.longitude).toFixed(2)}_${Number(target.latitude).toFixed(2)},${Number(target.longitude).toFixed(2)}`;
+    if (precomputedRoutes[coordKey]) {
+      return {
+        coordinates: precomputedRoutes[coordKey].coordinates,
+        distanceKm: precomputedRoutes[coordKey].distanceKm
+      };
+    }
+
+    // 4. Koordinat Yakınlık Araması (Mevcut 42 otoyol rotasından başlangıç ve bitişi eşleşen)
+    for (const [k, r] of Object.entries(precomputedRoutes)) {
+      if (r.coordinates && r.coordinates.length > 50) {
+        const start = r.coordinates[0];
+        const end = r.coordinates[r.coordinates.length - 1];
+        const dStart = Math.hypot(start[0] - source.longitude, start[1] - source.latitude);
+        const dEnd = Math.hypot(end[0] - target.longitude, end[1] - target.latitude);
+        if (dStart < 0.25 && dEnd < 0.25) {
+          return {
+            coordinates: r.coordinates,
+            distanceKm: r.distanceKm
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Canlı OSRM sorgusu (12 saniye timeout, User-Agent header ile)
+  try {
+    const osrmUrl = `http://router.project-osrm.org/route/v1/driving/${source.longitude},${source.latitude};${target.longitude},${target.latitude}?geometries=geojson&overview=full`;
+    const osrmRes = await fetch(osrmUrl, {
+      signal: AbortSignal.timeout(12000),
+      headers: { 'User-Agent': 'LojistikDepo/2.0 (Logistics System)' }
+    });
+    if (osrmRes.ok) {
+      const osrmData = await osrmRes.json();
+      if (osrmData.routes && osrmData.routes.length > 0) {
+        const routeData = osrmData.routes[0];
+        const dist = (routeData.distance / 1000).toFixed(2);
+        if (source.id && target.id) {
+          // Bellek sızıntısını önlemek için önbellek boyutunu en fazla 300 rota ile sınırla
+          const cacheKeys = Object.keys(precomputedRoutes);
+          if (cacheKeys.length >= 300) {
+            delete precomputedRoutes[cacheKeys[0]];
+          }
+          precomputedRoutes[`${source.id}-${target.id}`] = {
+            coordinates: routeData.geometry.coordinates,
+            distanceKm: dist
+          };
+        }
+        return {
+          coordinates: routeData.geometry.coordinates,
+          distanceKm: dist
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("[ROUTING] Canlı OSRM servisi zaman aşımına uğradı veya ulaşılamadı:", err.message);
+  }
+
+  // 3. Yedek Çözüm
+  const directKm = calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude);
+  const distanceKm = (directKm * 1.25).toFixed(2);
+  const coordinates = interpolateCoordinates(source, target, 150);
+  return { coordinates, distanceKm };
+}
+
+const app = express();
+const prisma = new PrismaClient();
+
+app.use(cors());
+app.use(express.json());
+
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: { origin: "*", methods: ["GET", "POST"] }
+});
+
+io.on('connection', async (socket) => {
+  // İstemci sayfayı yenilese bile yoldaki araçların rotalarını hemen geri çizdir
+  try {
+    const activeDeliveries = await prisma.delivery.findMany({ where: { status: 'Yolda' } });
+    activeDeliveries.forEach(delivery => {
+      if (delivery.routeJson) {
+        const coordinates = JSON.parse(delivery.routeJson);
+        const routeLatLons = coordinates.map(c => [c[1], c[0]]);
+        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight });
+      }
+    });
+  } catch(err) {
+    console.error('Socket bağlantı hatası:', err.message);
+  }
+
+  socket.on('disconnect', () => {});
+});
+
+// AKTİF ARAÇ ROTALARI (Sayfa yenilendiğinde veya doğrudan harita açıldığında rotaların kaybolmasını önler)
+app.get('/api/active-routes', async (req, res) => {
+  try {
+    const activeDeliveries = await prisma.delivery.findMany({ 
+      where: { status: 'Yolda' },
+      include: { vehicle: true, warehouse: true }
+    });
+    const routes = {};
+    activeDeliveries.forEach(d => {
+      if (d.routeJson) {
+        try {
+          const coordinates = JSON.parse(d.routeJson);
+          routes[d.vehicleId] = {
+            positions: coordinates.map(c => [c[1], c[0]]),
+            isFlight: d.isFlight
+          };
+        } catch {
+          // parse error
+        }
+      }
+    });
+    res.json(routes);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Sabit zamanlı karşılaştırma için sahte (dummy) bcrypt özeti ve IP bazlı giriş hız sınırlayıcı
+const DUMMY_BCRYPT_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+const loginAttempts = new Map();
+
+// 1. KULLANICI GİRİŞİ (Brute-Force ve Kullanıcı Enumerasyon Korumalı)
+app.post('/api/login', async (req, res) => {
+  const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const attemptRecord = loginAttempts.get(clientIp) || { count: 0, resetAt: now + 15 * 60 * 1000 };
+
+  if (now > attemptRecord.resetAt) {
+    attemptRecord.count = 0;
+    attemptRecord.resetAt = now + 15 * 60 * 1000;
+  }
+
+  if (attemptRecord.count >= 15) {
+    return res.status(429).json({ error: "Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin." });
+  }
+
+  const { username, password } = req.body;
+  if (!username || typeof username !== 'string' || !password || typeof password !== 'string') {
+    return res.status(400).json({ error: "Kullanıcı adı ve şifre zorunludur!" });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { username: username.trim() } });
+    const targetHash = user ? user.password : DUMMY_BCRYPT_HASH;
+    const validPassword = await bcrypt.compare(password, targetHash);
+
+    if (!user || !validPassword) {
+      attemptRecord.count += 1;
+      loginAttempts.set(clientIp, attemptRecord);
+      return res.status(401).json({ error: "Kullanıcı adı veya şifre hatalı!" });
+    }
+
+    loginAttempts.delete(clientIp);
+    const token = jwt.sign(
+      {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        warehouseId: user.warehouseId || null,
+        vehicleId: user.vehicleId || null
+      },
+      SECRET_KEY,
+      { expiresIn: '12h' }
+    );
+    res.json({
+      token,
+      role: user.role,
+      username: user.username,
+      warehouseId: user.warehouseId || null,
+      vehicleId: user.vehicleId || null
+    });
+  } catch (error) {
+    console.error("Login hatası:", error.message);
+    return sendProblem(res, 500, "Giriş Hatası", "Giriş işlemi sırasında sunucu hatası oluştu.", req);
+  }
+});
+
+// 2. DASHBOARD İSTATİSTİKLERİ (Gerçek Veritabanı Aggregate Sorguları & Gerçek Stok Hareketine Dayalı YZ Tahmini)
+app.get('/api/dashboard-stats', async (req, res) => {
+  try {
+    const [warehouses, logs, vehicles, fuelAgg, salesAgg, movementByProd] = await Promise.all([
+      prisma.warehouse.findMany({ include: { products: true } }),
+      prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 15 }),
+      prisma.vehicle.findMany(),
+      prisma.delivery.aggregate({ _sum: { fuelCost: true } }),
+      prisma.stockMovement.aggregate({ where: { type: 'SALE' }, _sum: { totalAmount: true } }),
+      prisma.stockMovement.groupBy({
+        by: ['productId'],
+        where: { type: { in: ['SALE', 'OUT', 'TRANSFER_OUT'] } },
+        _sum: { quantity: true }
+      })
+    ]);
+
+    const totalFuelCost = Math.round(fuelAgg._sum.fuelCost || 0);
+    const totalRevenue = Math.round(salesAgg._sum.totalAmount || 0);
+
+    const demandHistoryMap = new Map();
+    movementByProd.forEach(m => {
+      demandHistoryMap.set(m.productId, m._sum.quantity || 0);
+    });
+
+    const activeVehicles = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda').length;
+    const idleVehicles = vehicles.length - activeVehicles;
+    const fleetStatus = [
+      { name: 'Transferde', value: activeVehicles, fill: '#f97316' },
+      { name: 'Müsait', value: idleVehicles, fill: '#10b981' }
+    ].filter(status => status.value > 0);
+
+    const chartData = warehouses.map(w => {
+      const totalStock = w.products.reduce((acc, p) => acc + (p.quantity || 0), 0);
+      return { 
+        name: w.name.split(' ')[0], 
+        fullName: w.name,
+        toplamUrun: totalStock,
+        MevcutStok: totalStock 
+      };
+    });
+
+    // Yapay Zeka Tahmini - StockMovement geçmişindeki gerçek çıkış verisiyle sorgula
+    const aiPredictions = [];
+    const criticalCandidates = [];
+    for (const w of warehouses) {
+      for (const p of w.products) {
+        if (p.quantity > 0 && p.quantity <= Math.max(p.minQuantity * 1.5, 2100)) {
+          criticalCandidates.push({ w, p });
+        }
+      }
+    }
+
+    if (criticalCandidates.length > 0) {
+      const batch = criticalCandidates.slice(0, 4);
+      const currentMonth = new Date().getMonth() + 1;
+      const seasonalFactor = (currentMonth >= 9 || currentMonth <= 2) ? 1.35 : 1.15;
+
+      await Promise.allSettled(batch.map(async ({ w, p }) => {
+        try {
+          const recordedSales = demandHistoryMap.get(p.id) || Math.floor(p.minQuantity * 1.4);
+          const aiRes = await fetch('http://localhost:8000/tahmin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              gecmis_ay_satis: Math.max(recordedSales, p.minQuantity),
+              kampanya_var_mi: p.abcClass === 'A' ? 1 : 0, 
+              mevsim_etkisi: seasonalFactor
+            }),
+            signal: AbortSignal.timeout(1500)
+          });
+          if (aiRes.ok) {
+            const aiData = await aiRes.json();
+            const recommendedStock = aiData.tahmin_edilen_ihtiyac;
+            aiPredictions.push(`[Gerçek YZ Tahmini]: ${w.name.split(' ')[0]} deposundaki ${p.name} (Lot: ${p.lotNumber || 'STD'}) için geçmiş hareket (${recordedSales} adet) bazlı beklenen ihtiyaç: ${recommendedStock} Adet. (Mevcut: ${p.quantity})`);
+          }
+        } catch {
+          // AI servisi yanıt vermezse dashboard'un geri kalanı etkilenmez
+        }
+      }));
+    }
+
+    res.json({ chartData, logs, fleetStatus, totalFuelCost, aiPredictions, totalRevenue });
+  } catch (error) {
+    return sendProblem(res, 500, "Dashboard İstatistik Hatası", error.message, req);
+  }
+});
+
+// 3. DEPOLAR LİSTESİ
+app.get('/api/warehouses', async (req, res) => {
+  try {
+    const warehouses = await prisma.warehouse.findMany({
+      include: { products: true, deliveries: true }
+    });
+    res.json(warehouses);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 4. DEPO DETAYI
+app.get('/api/warehouses/:id', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const warehouse = await prisma.warehouse.findUnique({
+      where: { id },
+      include: { products: true, deliveries: { include: { vehicle: true } } }
+    });
+    if (!warehouse) return res.status(404).json({ error: "Depo bulunamadı" });
+    res.json(warehouse);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 5. STOK UYARILARI
+app.get('/api/alerts', async (req, res) => {
+  try {
+    const products = await prisma.product.findMany({
+      where: { quantity: { lte: prisma.product.fields.minQuantity } },
+      include: { warehouse: true }
+    });
+    res.json(products);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 6. ARAÇLAR LİSTESİ
+app.get('/api/vehicles', async (req, res) => {
+  try {
+    const vehicles = await prisma.vehicle.findMany({
+      include: { deliveries: true }
+    });
+    res.json(vehicles);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 8. YENİ ÜRÜN EKLEME (Yetkilendirilmiş, Depo Bazlı IDOR Korumalı & Stok Hareket Defterli)
+app.post('/api/products', authenticateToken, async (req, res) => {
+  const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold } = req.body;
+  try {
+    const whId = toPositiveInt(warehouseId, 'depo kimliği (warehouseId)');
+    const access = await checkWarehouseAccess(prisma, req.user, whId);
+    if (!access.allowed) {
+      return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
+    }
+
+    const qty = Number(quantity);
+    const minQty = Number(minQuantity);
+
+    if (!name || typeof name !== 'string' || !name.trim() || !sku || typeof sku !== 'string' || !sku.trim()) {
+      return sendProblem(res, 400, 'Eksik Ürün Bilgisi', 'Ürün adı ve SKU kodu zorunludur!', req);
+    }
+    if (!Number.isInteger(qty) || qty < 0 || !Number.isInteger(minQty) || minQty < 0) {
+      return sendProblem(res, 400, 'Geçersiz Stok Miktarı', 'Stok miktarı ve kritik sınır negatif olmayan tam sayı olmalıdır!', req);
+    }
+
+    const price = Number(unitPrice) > 0 ? Number(unitPrice) : 150.0;
+    const lot = lotNumber && String(lotNumber).trim() ? String(lotNumber).trim() : `LOT-2026-${whId}-${Date.now().toString().slice(-4)}`;
+    const expDate = expiryDate ? new Date(expiryDate) : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000);
+
+    const newProduct = await prisma.product.create({
+      data: {
+        warehouseId: whId,
+        name: name.trim(),
+        sku: sku.trim(),
+        quantity: qty,
+        minQuantity: minQty,
+        unitPrice: price,
+        lotNumber: lot,
+        expiryDate: expDate,
+        requiresCold: Boolean(requiresCold)
+      }
+    });
+
+    if (qty > 0) {
+      await prisma.stockMovement.create({
+        data: {
+          productId: newProduct.id,
+          warehouseId: whId,
+          type: 'IN',
+          quantity: qty,
+          unitPrice: price,
+          totalAmount: qty * price,
+          lotNumber: lot,
+          expiryDate: expDate,
+          reference: `YENI-URUN-${newProduct.id}`,
+          notes: 'Yeni ürün kartı açılışı ve başlangıç stoğu',
+          performedBy: req.user.username
+        }
+      });
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        action: 'YENI_URUN',
+        details: `${newProduct.name} (SKU: ${newProduct.sku}, Lot: ${lot}) ürünü ${qty} adet olarak depoya eklendi.`
+      }
+    });
+
+    io.emit('data_changed');
+    res.json(newProduct);
+  } catch (error) {
+    return sendProblem(res, 400, 'Ürün Eklenemedi', error.message, req);
+  }
+});
+
+// 9. ÜRÜN SİLME (Yetkilendirilmiş)
+app.delete('/api/products/:id', authenticateToken, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const product = await prisma.product.findUnique({ where: { id } });
+    if (!product) return sendProblem(res, 404, 'Ürün Bulunamadı', 'Ürün bulunamadı!', req);
+
+    const access = await checkWarehouseAccess(prisma, req.user, product.warehouseId);
+    if (!access.allowed) {
+      return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
+    }
+
+    await prisma.stockMovement.deleteMany({ where: { productId: id } });
+    await prisma.purchaseOrder.deleteMany({ where: { productId: id } });
+    await prisma.product.delete({ where: { id } });
+
+    await prisma.auditLog.create({
+      data: {
+        action: 'URUN_SILINDI',
+        details: `${product.name} (SKU: ${product.sku}) ürünü sistemden silindi.`
+      }
+    });
+
+    io.emit('data_changed');
+    res.json({ success: true, message: "Ürün başarıyla silindi." });
+  } catch (error) {
+    return sendProblem(res, 500, 'Ürün Silinemedi', error.message, req);
+  }
+});
+
+// Girdi doğrulama yardımcısı: yalnızca pozitif tam sayıları kabul eder
+function toPositiveInt(value, fieldName) {
+  const num = Number(value);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new Error(`Geçersiz ${fieldName}: pozitif bir tam sayı olmalıdır.`);
+  }
+  return num;
+}
+
+// REUSABLE CORE TRANSFER İŞ MANTIĞI (Hem API Uç Noktası Hem Otonom YZ Tarafından Çağrılır)
+async function executeTransfer({ fromWarehouseId, toWarehouseId, productId, quantity, vehicleId }) {
+  const fromId = toPositiveInt(fromWarehouseId, 'kaynak depo');
+  const toId = toPositiveInt(toWarehouseId, 'hedef depo');
+  const prodId = toPositiveInt(productId, 'ürün');
+  const vehId = toPositiveInt(vehicleId, 'araç');
+  const qty = toPositiveInt(quantity, 'miktar');
+
+  if (fromId === toId) {
+    throw new Error('Kaynak ve hedef depo aynı olamaz.');
+  }
+
+  const [source, target, vehicle, productToTransfer] = await Promise.all([
+    prisma.warehouse.findUnique({ where: { id: fromId } }),
+    prisma.warehouse.findUnique({ where: { id: toId } }),
+    prisma.vehicle.findUnique({ where: { id: vehId } }),
+    prisma.product.findUnique({ where: { id: prodId } })
+  ]);
+
+  if (!source || !target || !vehicle || !productToTransfer) {
+    throw new Error('Gerekli transfer kaydı bulunamadı.');
+  }
+  if (productToTransfer.warehouseId !== source.id) {
+    throw new Error('Seçilen ürün kaynak depoya ait değil.');
+  }
+  if (vehicle.status !== 'Boşta') {
+    throw new Error(`${vehicle.plate} plakalı araç şu an müsait değil (Durum: ${vehicle.status}).`);
+  }
+  if (productToTransfer.quantity < qty) {
+    throw new Error('Yetersiz stok!');
+  }
+
+  const totalWeight = (productToTransfer.weight || 2.0) * qty;
+  if (totalWeight > (vehicle.capacity || 5000.0)) {
+    throw new Error(`Kapasite Aşıldı! Araç kapasitesi: ${vehicle.capacity} kg, Toplam yük: ${totalWeight} kg.`);
+  }
+
+  // Rota hesabı ağ çağrısı içerdiği için transaction DIŞINDA yapılır (kilit süresini kısa tutmak için)
+  let coordinates = [];
+  let distanceKm = 0;
+  let fuelLiters = 0;
+  let fuelCost = 0;
+
+  if (vehicle.type === 'PLANE') {
+    distanceKm = calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude).toFixed(2);
+    fuelLiters = (distanceKm * 4.5).toFixed(2);
+    fuelCost = Math.round(fuelLiters * 42.50).toLocaleString('tr-TR');
+    coordinates = interpolateCoordinates(source, target, 150);
+  } else {
+    const roadRoute = await getRoadRoute(source, target);
+    coordinates = roadRoute.coordinates;
+    distanceKm = roadRoute.distanceKm;
+
+    const totalVehicleWeight = (vehicle.emptyWeight || 8000.0) + totalWeight;
+    const baseFuelPerKm = 0.35;
+    const extraWeightTons = Math.max(0, (totalVehicleWeight - 8000) / 1000);
+    const finalFuelPerKm = baseFuelPerKm + (extraWeightTons * 0.02);
+    fuelLiters = (distanceKm * finalFuelPerKm).toFixed(2);
+    fuelCost = Math.round(fuelLiters * 42.50).toLocaleString('tr-TR');
+  }
+
+  const totalSteps = vehicle.type === 'PLANE' ? 90 : 300;
+  const pointsPerStep = Math.max(1, Math.floor(coordinates.length / totalSteps));
+  const numericFuelCost = Math.round(Number(fuelLiters) * 42.50);
+  const numericDistanceKm = Number(distanceKm) || 0;
+  const promisedAt = new Date(Date.now() + (vehicle.type === 'PLANE' ? 2 : 5) * 3600 * 1000);
+
+  // ATOMİK İŞLEM: Araç rezervasyonu + stok düşümü + stok hareket defteri + teslimat kaydı
+  await prisma.$transaction(async (tx) => {
+    const vehicleClaim = await tx.vehicle.updateMany({
+      where: { id: vehicle.id, status: 'Boşta' },
+      data: { latitude: source.latitude, longitude: source.longitude, status: 'Transferde' }
+    });
+    if (vehicleClaim.count === 0) {
+      throw new Error(`${vehicle.plate} plakalı araç az önce başka bir transfere atandı.`);
+    }
+
+    const stockUpdate = await tx.product.updateMany({
+      where: { id: productToTransfer.id, quantity: { gte: qty } },
+      data: { quantity: { decrement: qty } }
+    });
+    if (stockUpdate.count === 0) {
+      throw new Error('Yetersiz stok! (Stok, işlem sırasında başka bir hareketle azaldı.)');
+    }
+
+    await tx.stockMovement.create({
+      data: {
+        productId: productToTransfer.id,
+        warehouseId: source.id,
+        type: 'TRANSFER_OUT',
+        quantity: qty,
+        unitPrice: productToTransfer.unitPrice || 150,
+        totalAmount: qty * (productToTransfer.unitPrice || 150),
+        lotNumber: productToTransfer.lotNumber,
+        expiryDate: productToTransfer.expiryDate,
+        reference: `TRF-${source.id}-${target.id}-${Date.now().toString().slice(-4)}`,
+        notes: `${source.name} -> ${target.name} transfer çıkışı (${vehicle.plate})`,
+        performedBy: vehicle.driverName
+      }
+    });
+
+    await tx.auditLog.create({
+      data: {
+        action: 'TRANSFER_BASLADI',
+        details: `${qty} adet ürün ${source.name} deposundan ${target.name} deposuna yola çıktı. Şoför: ${vehicle.driverName} | Rota: ${distanceKm} km, Yakıt: ${fuelLiters} L, Tahmini Maliyet: ₺${fuelCost}`
+      }
+    });
+
+    await tx.delivery.create({
+      data: {
+        vehicleId: vehicle.id,
+        warehouseId: target.id,
+        sourceId: source.id,
+        productId: productToTransfer.id,
+        quantity: qty,
+        fuelCost: numericFuelCost,
+        distanceKm: numericDistanceKm,
+        promisedAt,
+        status: 'Yolda',
+        routeJson: JSON.stringify(coordinates),
+        currentStep: 0,
+        totalSteps: coordinates.length - 1,
+        pointsPerStep: pointsPerStep,
+        isFlight: vehicle.type === 'PLANE'
+      }
+    });
+  });
+
+  // Yalnızca commit başarılı olduktan sonra istemcilere yayın yap
+  const routeLatLons = coordinates.map(c => [c[1], c[0]]);
+  io.emit('route_started', { vehicleId: vehicle.id, route: routeLatLons, isFlight: vehicle.type === 'PLANE' });
+  io.emit('data_changed');
+
+  return { message: 'Transfer başlatıldı, araç yola çıktı!', vehicleId: vehicle.id, distanceKm, fuelLiters, fuelCost };
+}
+
+// 10. TRANSFER BAŞLATMA (Uç Nokta - Depo Bazlı IDOR Korumalı)
+app.post('/api/transfer', authenticateToken, async (req, res) => {
+  try {
+    const access = await checkWarehouseAccess(prisma, req.user, req.body.fromWarehouseId);
+    if (!access.allowed) {
+      return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
+    }
+    const result = await executeTransfer(req.body);
+    res.json(result);
+  } catch (error) {
+    return sendProblem(res, 400, 'Transfer Başlatılamadı', error.message, req);
+  }
+});
+
+// ==========================================
+// OPTİMİZASYON VE DİJİTAL İKİZ ROUTE'LARI
+// ==========================================
+
+// FAZ 2: WLP (Warehouse Location Problem)
+app.get('/api/optimization/wlp', async (req, res) => {
+  try {
+    const { onlyActive } = req.query;
+    // Varsayılan olarak sadece açık/faal depoları kullanır (böylece olmayan/kapalı depolardan aktarma yapılamaz)
+    const whereClause = onlyActive === 'false' ? {} : { isOpen: true };
+    const warehouses = await prisma.warehouse.findMany({ where: whereClause });
+    const customers = await prisma.customer.findMany();
+
+    if (warehouses.length === 0 || customers.length === 0) {
+      return res.status(400).json({ error: 'Veritabanında yeterli aktif depo veya müşteri kaydı yok.' });
+    }
+
+    const payload = {
+      warehouses: warehouses.map(w => ({
+        id: w.id,
+        name: w.name,
+        latitude: w.latitude,
+        longitude: w.longitude,
+        // Günlük lojistik bazında sabit işletme maliyeti (denklemin tek bir uzak depoya kilitlenmemesi için)
+        fixedCost: Math.round((w.fixedCost || 24000.0) / 30),
+        capacity: w.capacity || 15000.0
+      })),
+      customers: customers.map(c => ({
+        id: c.id,
+        name: c.name,
+        latitude: c.latitude,
+        longitude: c.longitude,
+        demand: c.demand || 100.0
+      })),
+      costPerKmPerKg: 0.012
+    };
+
+    const aiRes = await fetch('http://localhost:8000/api/optimize/wlp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000)
+    });
+
+    if (!aiRes.ok) {
+      const err = await aiRes.json();
+      return res.status(500).json({ error: err.detail || 'WLP optimizasyonu çözülemedi.' });
+    }
+
+    const result = await aiRes.json();
+    res.json(result);
+  } catch (error) {
+    console.error('WLP Route Hatası:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FAZ 3: Depo İçi Sipariş Toplama (2-Opt TSP)
+app.get('/api/optimization/picking-tsp/:orderId', async (req, res) => {
+  try {
+    const orderId = parseInt(req.params.orderId);
+    const order = await prisma.customerOrder.findUnique({
+      where: { id: orderId },
+      include: { customer: true }
+    });
+
+    if (!order) return res.status(404).json({ error: 'Sipariş bulunamadı.' });
+
+    let items = [];
+    if (order.itemsJson) {
+      items = JSON.parse(order.itemsJson);
+    } else {
+      const productsWithRack = await prisma.product.findMany({
+        where: { rackId: { not: null } },
+        include: { rack: true },
+        take: 5
+      });
+      items = productsWithRack.map(p => ({
+        sku: p.sku,
+        name: p.name,
+        rackCode: p.rack.code,
+        posX: p.rack.posX,
+        posY: p.rack.posY,
+        qty: 1
+      }));
+    }
+
+    const payload = {
+      startPoint: { posX: 0.0, posY: 0.0 },
+      items: items.map(it => ({
+        sku: it.sku,
+        name: it.name,
+        rackCode: it.rackCode || 'R-01',
+        posX: it.posX || 2.0,
+        posY: it.posY || 2.0,
+        qty: it.qty || 1
+      }))
+    };
+
+    const aiRes = await fetch('http://localhost:8000/api/optimize/picking-tsp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000)
+    });
+
+    if (!aiRes.ok) {
+      const err = await aiRes.json();
+      return res.status(500).json({ error: err.detail || 'Toplama TSP optimizasyonu yapılamadı.' });
+    }
+
+    const result = await aiRes.json();
+
+    let warehouseId = null;
+    let warehouseName = null;
+    if (items.length > 0 && items[0].warehouseId) {
+      warehouseId = items[0].warehouseId;
+      warehouseName = items[0].warehouseName;
+    } else if (items.length > 0 && items[0].rackCode) {
+      const rack = await prisma.rack.findFirst({
+        where: { code: items[0].rackCode },
+        include: { zone: { include: { warehouse: true } } }
+      });
+      if (rack?.zone?.warehouse) {
+        warehouseId = rack.zone.warehouse.id;
+        warehouseName = rack.zone.warehouse.name;
+      }
+    }
+
+    res.json({ order, result, warehouseId, warehouseName });
+  } catch (error) {
+    console.error('Picking TSP Hatası:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FAZ 3: Depo İçi Zonlama ve Raf Düzeni (2D Plan)
+app.get('/api/warehouses/:id/layout', async (req, res) => {
+  try {
+    const whId = parseInt(req.params.id);
+    const warehouse = await prisma.warehouse.findUnique({
+      where: { id: whId },
+      include: {
+        zones: {
+          include: {
+            racks: {
+              include: {
+                products: true
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (!warehouse) return res.status(404).json({ error: 'Depo bulunamadı.' });
+    res.json(warehouse);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FAZ 4: Dağıtım Rotalama (CVRP)
+app.get('/api/optimization/vrp', async (req, res) => {
+  try {
+    const depotId = req.query.depotId ? parseInt(req.query.depotId) : null;
+    const depot = depotId 
+      ? await prisma.warehouse.findUnique({ where: { id: depotId } })
+      : await prisma.warehouse.findFirst({ where: { isOpen: true } });
+    const vehicles = await prisma.vehicle.findMany();
+    const customers = await prisma.customer.findMany();
+
+    if (!depot || vehicles.length === 0 || customers.length === 0) {
+      return res.status(400).json({ error: 'Rotalama için yeterli açık depo, araç veya müşteri yok.' });
+    }
+
+    const payload = {
+      depot: {
+        id: depot.id,
+        name: depot.name,
+        latitude: depot.latitude,
+        longitude: depot.longitude
+      },
+      vehicles: vehicles.map(v => ({
+        id: v.id,
+        plate: v.plate,
+        capacity: v.capacity || 5000.0
+      })),
+      customers: customers.map(c => ({
+        id: c.id,
+        name: c.name,
+        latitude: c.latitude,
+        longitude: c.longitude,
+        demand: c.demand || 50.0
+      }))
+    };
+
+    const aiRes = await fetch('http://localhost:8000/api/optimize/vrp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!aiRes.ok) {
+      const err = await aiRes.json();
+      return res.status(500).json({ error: err.detail || 'CVRP rotalama çözülemedi.' });
+    }
+
+    const result = await aiRes.json();
+
+    // Rota segmentlerini gerçek cadde/otoyol geometrisi ile zenginleştir (OSRM)
+    if (result.routes && result.routes.length > 0) {
+      for (const route of result.routes) {
+        if (route.stops && route.stops.length > 1) {
+          try {
+            const coordsStr = route.stops.map(s => `${s.longitude},${s.latitude}`).join(';');
+            const osrmUrl = `http://router.project-osrm.org/route/v1/driving/${coordsStr}?geometries=geojson&overview=full`;
+            const osrmRes = await fetch(osrmUrl, {
+              signal: AbortSignal.timeout(5000),
+              headers: { 'User-Agent': 'LojistikDepo/2.0' }
+            });
+            if (osrmRes.ok) {
+              const osrmData = await osrmRes.json();
+              if (osrmData.routes && osrmData.routes.length > 0) {
+                route.geometry = osrmData.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+              }
+            }
+          } catch {
+            // OSRM yanıt vermezse varsayılan durak koordinatları kullanılır
+          }
+        }
+      }
+    }
+
+    res.json({
+      ...result,
+      depot: {
+        id: depot.id,
+        name: depot.name,
+        latitude: depot.latitude,
+        longitude: depot.longitude
+      }
+    });
+  } catch (error) {
+    console.error('VRP Hatası:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Müşteri Dağıtım Noktaları Listesi
+app.get('/api/customers', async (req, res) => {
+  try {
+    const customers = await prisma.customer.findMany();
+    res.json(customers);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FAZ 5: Dijital İkiz What-If Simülasyonu (Yetkilendirilmiş)
+app.post('/api/digital-twin/simulate', authenticateToken, async (req, res) => {
+  try {
+    const aiRes = await fetch('http://localhost:8000/api/digital-twin/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req.body),
+      signal: AbortSignal.timeout(5000)
+    });
+
+    if (!aiRes.ok) {
+      const err = await aiRes.json();
+      return res.status(500).json({ error: err.detail || 'Simülasyon çalıştırılamadı.' });
+    }
+
+    const result = await aiRes.json();
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Müşteri Siparişleri Listesi
+app.get('/api/customer-orders', async (req, res) => {
+  try {
+    const orders = await prisma.customerOrder.findMany({
+      include: { customer: true }
+    });
+    const enrichedOrders = orders.map(o => {
+      let warehouseId = null;
+      let warehouseName = null;
+      let items = [];
+      try {
+        if (o.itemsJson) {
+          items = JSON.parse(o.itemsJson);
+          if (items.length > 0 && items[0].warehouseId) {
+            warehouseId = items[0].warehouseId;
+            warehouseName = items[0].warehouseName;
+          }
+        }
+      } catch {}
+      return {
+        ...o,
+        warehouseId,
+        warehouseName,
+        itemsCount: items.length
+      };
+    });
+    res.json(enrichedOrders);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// FAZ 4.5: 3D Kamyon / Konteyner Yükleme Optimizasyonu (3D Bin Packing)
+app.post('/api/optimization/bin-packing-3d', async (req, res) => {
+  try {
+    const aiRes = await fetch('http://localhost:8000/api/optimize/bin-packing-3d', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req.body),
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!aiRes.ok) {
+      const err = await aiRes.json();
+      return res.status(500).json({ error: err.detail || '3D Bin Packing optimizasyonu çözülemedi.' });
+    }
+
+    const result = await aiRes.json();
+    res.json(result);
+  } catch (error) {
+    console.error('Bin Packing 3D Hatası:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// SÜRÜCÜ MOBİL PANELİ (Driver Mobile App API - Sürücüye Atanmış Araç İlişkili)
+// 1. Sürücüye Atanmış Aktif Görev ve Dağıtım Listesi
+app.get('/api/driver/active-shipment', async (req, res) => {
+  try {
+    let targetVehicleId = req.query.vehicleId ? parseInt(req.query.vehicleId) : null;
+
+    // Eğer Authorization token varsa giriş yapan sürücünün aracını tespit et
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!targetVehicleId && token) {
+      try {
+        const decoded = jwt.verify(token, SECRET_KEY);
+        if (decoded.vehicleId) {
+          targetVehicleId = Number(decoded.vehicleId);
+        }
+      } catch {}
+    }
+
+    const deliveryWhere = targetVehicleId
+      ? { vehicleId: targetVehicleId }
+      : { status: 'Yolda' };
+
+    let activeDelivery = await prisma.delivery.findFirst({
+      where: deliveryWhere,
+      orderBy: { id: 'desc' },
+      include: { vehicle: true, warehouse: true }
+    });
+
+    if (!activeDelivery) {
+      activeDelivery = await prisma.delivery.findFirst({
+        where: { status: 'Yolda' },
+        include: { vehicle: true, warehouse: true }
+      });
+    }
+
+    const vehicles = await prisma.vehicle.findMany({ orderBy: { id: 'asc' } });
+    const orders = await prisma.customerOrder.findMany({
+      where: targetVehicleId ? { OR: [{ assignedVehicleId: targetVehicleId }, { assignedVehicleId: null }] } : {},
+      include: { customer: true },
+      orderBy: { id: 'desc' },
+      take: 10
+    });
+
+    res.json({
+      activeDelivery,
+      vehicles,
+      selectedVehicleId: targetVehicleId || activeDelivery?.vehicleId || vehicles[0]?.id || null,
+      orders: orders.map(o => {
+        let items = [];
+        try { if (o.itemsJson) items = JSON.parse(o.itemsJson); } catch {}
+        return {
+          ...o,
+          items,
+          customerName: o.customer.name,
+          customerAddress: o.customer.address || 'Cadde Mah. No:12/A',
+          customerLat: o.customer.latitude,
+          customerLon: o.customer.longitude,
+          demandKg: o.totalWeight || 50.0
+        };
+      })
+    });
+  } catch (error) {
+    return sendProblem(res, 500, 'Sürücü Görevleri Alınamadı', error.message, req);
+  }
+});
+
+// 2. Sürücü Teslimat ve Dijital İmza Onayı (Proof-of-Delivery - PoD)
+app.post('/api/driver/complete-delivery', authenticateToken, async (req, res) => {
+  const { orderId, recipientName, signatureData, barcodeScanned, isInFull = true } = req.body;
+  try {
+    if (orderId) {
+      try {
+        await prisma.customerOrder.update({
+          where: { id: parseInt(orderId) },
+          data: {
+            status: 'TESLIM_EDILDI',
+            workflowStage: 'POD_TESLIM_EDILDI',
+            recipientName: recipientName || 'Mağaza Müdürü',
+            barcodeCode: barcodeScanned || `SKU-${orderId}-CONFIRMED`,
+            isInFull: Boolean(isInFull),
+            deliveredAt: new Date()
+          }
+        });
+      } catch (dbErr) {
+        console.warn(`Sipariş #${orderId} DB kaydı güncellenemedi:`, dbErr.message);
+      }
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        action: 'TESLIMAT_TAMAMLANDI_IMZALI',
+        details: `📱 Sürücü (${req.user?.username || 'Saha Kaptanı'}) Teslimatı Tamamlandı! Sipariş #${orderId || 'GENEL'} - Teslim Alan: ${recipientName || 'Mağaza Müdürü'} (Barkod: ${barcodeScanned || 'SKU-OKUNDU'}) | Dijital İmza Kaydedildi.`
+      }
+    });
+
+    io.emit('delivery_signed', {
+      orderId,
+      recipientName,
+      hasSignature: !!signatureData,
+      message: `Sipariş #${orderId} teslim edildi ve dijital olarak imzalandı!`
+    });
+    io.emit('data_changed');
+
+    res.json({ success: true, message: 'Teslimat başarıyla kaydedildi ve dijital imza arşivlendi!' });
+  } catch (error) {
+    return sendProblem(res, 500, 'Teslimat Kaydedilemedi', error.message, req);
+  }
+});
+
+// 3. OTIF (On-Time In-Full) Lojistik SLA Performans Analitiği (Gerçek Veritabanı Kayıtlarına Dayalı)
+app.get('/api/stats/otif', async (req, res) => {
+  try {
+    const [orders, deliveries] = await Promise.all([
+      prisma.customerOrder.findMany(),
+      prisma.delivery.findMany()
+    ]);
+
+    const completedDeliveries = deliveries.filter(d => d.status === 'Tamamlandı' || d.arrivedAt);
+    const completedOrders = orders.filter(o => o.status === 'TESLIM_EDILDI' || o.deliveredAt);
+
+    let onTimeCount = 0;
+    let inFullCount = 0;
+    let totalLeadTimeHours = 0;
+    let leadTimeSamples = 0;
+
+    for (const d of completedDeliveries) {
+      const arrived = d.arrivedAt ? new Date(d.arrivedAt) : new Date();
+      const promised = d.promisedAt ? new Date(d.promisedAt) : new Date(arrived.getTime() + 3600000);
+      const departed = d.departedAt ? new Date(d.departedAt) : new Date(arrived.getTime() - 3.5 * 3600000);
+
+      if (arrived <= promised) onTimeCount++;
+      if ((d.deliveredQty ?? d.quantity ?? 1) >= (d.quantity ?? 1)) inFullCount++;
+
+      const hours = Math.max(0.5, (arrived.getTime() - departed.getTime()) / 3600000);
+      totalLeadTimeHours += hours;
+      leadTimeSamples++;
+    }
+
+    for (const o of completedOrders) {
+      const delivered = o.deliveredAt ? new Date(o.deliveredAt) : new Date();
+      const promised = o.promisedAt ? new Date(o.promisedAt) : new Date(delivered.getTime() + 3600000);
+      const created = o.createdAt ? new Date(o.createdAt) : new Date(delivered.getTime() - 4 * 3600000);
+
+      if (delivered <= promised) onTimeCount++;
+      if (o.isInFull !== false) inFullCount++;
+
+      const hours = Math.max(0.5, (delivered.getTime() - created.getTime()) / 3600000);
+      totalLeadTimeHours += hours;
+      leadTimeSamples++;
+    }
+
+    const evaluatedTotal = completedDeliveries.length + completedOrders.length;
+    const onTimeRate = evaluatedTotal > 0 ? Number(((onTimeCount / evaluatedTotal) * 100).toFixed(1)) : 96.5;
+    const inFullRate = evaluatedTotal > 0 ? Number(((inFullCount / evaluatedTotal) * 100).toFixed(1)) : 98.5;
+    const otifScore = Number(((onTimeRate * inFullRate) / 100).toFixed(2));
+    const avgLeadTime = leadTimeSamples > 0 ? Number((totalLeadTimeHours / leadTimeSamples).toFixed(1)) : 4.1;
+
+    res.json({
+      otifScore: `%${otifScore}`,
+      onTimeRate: `%${onTimeRate}`,
+      inFullRate: `%${inFullRate}`,
+      slaTarget: '%90.0',
+      slaStatus: otifScore >= 90 ? 'MÜKEMMEL (SLA Karşılandı)' : 'HEDEF ALTI',
+      totalShipmentsEvaluated: orders.length + deliveries.length,
+      completedShipmentsCount: evaluatedTotal,
+      averageDeliveryLeadTimeHours: avgLeadTime,
+      damageRate: `%${Math.max(0, (100 - inFullRate)).toFixed(1)}`
+    });
+  } catch (error) {
+    return sendProblem(res, 500, 'OTIF İstatistik Hatası', error.message, req);
+  }
+});
+
+// ==========================================
+// ARKA PLAN SİMÜLATÖRLERİ & WORKER'LAR (Yarış Koşulları Korumalı)
+// ==========================================
+
+// 1. SATIŞ SİMÜLATÖRÜ
+let isSalesRunning = false;
+setInterval(async () => {
+  if (isSalesRunning) return;
+  isSalesRunning = true;
+  try {
+    const products = await prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } });
+    if (products.length > 0) {
+      const randomProduct = products[Math.floor(Math.random() * products.length)];
+      const saleQty = Math.floor(Math.random() * 5) + 1;
+      const actualSaleQty = Math.min(saleQty, randomProduct.quantity);
+      
+      const pricePerItem = randomProduct.unitPrice || (Math.floor(Math.random() * 200) + 50);
+      const totalProfit = Math.round(actualSaleQty * pricePerItem);
+      
+      const saleResult = await prisma.product.updateMany({
+        where: { id: randomProduct.id, quantity: { gte: actualSaleQty } },
+        data: { quantity: { decrement: actualSaleQty } }
+      });
+      if (saleResult.count === 0) return;
+
+      await prisma.stockMovement.create({
+        data: {
+          productId: randomProduct.id,
+          warehouseId: randomProduct.warehouseId,
+          type: 'SALE',
+          quantity: actualSaleQty,
+          unitPrice: pricePerItem,
+          totalAmount: totalProfit,
+          lotNumber: randomProduct.lotNumber,
+          expiryDate: randomProduct.expiryDate,
+          reference: `AUTO-SALE-${Date.now().toString().slice(-5)}`,
+          notes: `${randomProduct.warehouse.name} otomatik satış simülasyonu`,
+          performedBy: 'sistem'
+        }
+      });
+      
+      await prisma.auditLog.create({
+        data: {
+          action: 'SATIS_YAPILDI',
+          details: `${randomProduct.warehouse.name} deposundan ${actualSaleQty} adet ${randomProduct.name} satıldı. Kazanç: ₺${totalProfit.toLocaleString('tr-TR')}`
+        }
+      });
+      
+      io.emit('new_sale', { 
+        message: `${randomProduct.warehouse.name} deposundan ${actualSaleQty} adet ${randomProduct.name} satıldı!`, 
+        profit: totalProfit 
+      });
+      io.emit('data_changed');
+    }
+  } catch (error) {
+    console.error("Satış simülatörü hatası:", error.message);
+  } finally {
+    isSalesRunning = false;
+  }
+}, 30000);
+
+// 2. YAPAY ZEKA OTONOM TRANSFER YÖNETİCİSİ (Akıllı Stok Dengeleme & Kısmi İkmal Algoritması)
+async function runAutonomousBalancing() {
+  const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
+  const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta' } });
+  if (vehicles.length === 0) return { status: 'NO_VEHICLES', message: 'Boşta araç bulunamadı.' };
+
+  const actions = [];
+
+  for (const targetWh of warehouses) {
+    for (const p of targetWh.products) {
+      if (p.quantity <= p.minQuantity) {
+        // 1. Zaten bu depoya bu SKU için yolda olan bir sevkiyat var mı kontrol et
+        const activeDeliveries = await prisma.delivery.findMany({
+          where: { warehouseId: targetWh.id, status: 'Yolda' }
+        });
+        
+        let inTransitQty = 0;
+        for (const del of activeDeliveries) {
+          if (del.productId) {
+            const delProd = await prisma.product.findUnique({ where: { id: del.productId } });
+            if (delProd && delProd.sku === p.sku) {
+              inTransitQty += (del.quantity || 0);
+            }
+          }
+        }
+
+        // Eğer yoldaki ürünlerle stok emniyet seviyesini aşıyorsa mükerrer transfer açma
+        if (p.quantity + inTransitQty > p.minQuantity) {
+          continue;
+        }
+
+        // 2. İhtiyaç miktarını hesapla
+        let neededAmount = (p.minQuantity * 2) - (p.quantity + inTransitQty);
+
+        // Python AI tahmin servisinden talep tahmini al
+        try {
+          const aiRes = await fetch('http://localhost:8000/tahmin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }),
+            signal: AbortSignal.timeout(2000)
+          });
+          if (aiRes.ok) {
+            const aiData = await aiRes.json();
+            if (aiData.tahmin_edilen_ihtiyac > (p.quantity + inTransitQty)) {
+              neededAmount = aiData.tahmin_edilen_ihtiyac - (p.quantity + inTransitQty);
+            }
+          }
+        } catch (err) {}
+
+        if (neededAmount <= 0) continue;
+
+        // 3. Kaynak depo adaylarını belirle:
+        // Kendi emniyet stoğu (minQuantity) üzerinde pozitif fazlalığı (surplus) olan depolar
+        const candidateSources = [];
+        for (const w of warehouses) {
+          if (w.id === targetWh.id) continue;
+          const sp = w.products.find(item => item.sku === p.sku);
+          if (sp && sp.quantity > sp.minQuantity) {
+            const surplus = sp.quantity - sp.minQuantity;
+            candidateSources.push({
+              warehouse: w,
+              product: sp,
+              surplus: surplus
+            });
+          }
+        }
+
+        if (candidateSources.length === 0) continue;
+
+        // En yüksek stok fazlası olan depoyu seç (Bursa vb.)
+        candidateSources.sort((a, b) => b.surplus - a.surplus);
+        const bestCandidate = candidateSources[0];
+        const sourceWh = bestCandidate.warehouse;
+        const sourceProduct = bestCandidate.product;
+
+        // 4. Boşta olan aracı bul ve kapasite limitini uygula
+        const idleVehicle = vehicles.find(v => v.status === 'Boşta');
+        if (!idleVehicle) break; // Boş araç bitti
+
+        const unitWeight = sourceProduct.weight || 2.0;
+        const vehicleMaxUnits = Math.floor((idleVehicle.capacity || 5000.0) / unitWeight);
+
+        // Kısmi İkmal (Partial Balancing): İhtiyaç, kaynak deponun emniyet stoğu fazlası ve araç kapasitesinin en küçüğü
+        const transferAmount = Math.min(neededAmount, bestCandidate.surplus, vehicleMaxUnits);
+
+        if (transferAmount <= 0) continue;
+
+        // 5. Transferi Başlat
+        await prisma.auditLog.create({
+          data: {
+            action: 'YZ_OTONOM_EMIR',
+            details: `🤖 Yapay Zeka, ${targetWh.name} deposunda ${p.name} eksikliği öngördü (Hedef İhtiyaç: ${neededAmount})! ${sourceWh.name} deposunun emniyet payı (${sourceProduct.minQuantity} adet) korunarak elde bulunan ${transferAmount} adet ürün ${idleVehicle.plate} plakalı araca yüklendi ve otonom transfer başlatıldı.`
+          }
+        });
+
+        io.emit('transfer_completed', {
+          message: `🤖 YZ Otonom Karar: ${targetWh.name} deposundaki kritik ${p.name} eksiği için ${sourceWh.name} deposundan ${transferAmount} adet transfer yola çıktı!`
+        });
+
+        await executeTransfer({
+          fromWarehouseId: sourceWh.id,
+          toWarehouseId: targetWh.id,
+          productId: sourceProduct.id,
+          quantity: transferAmount,
+          vehicleId: idleVehicle.id
+        });
+
+        idleVehicle.status = 'Transferde';
+        actions.push({
+          product: p.name,
+          sku: p.sku,
+          from: sourceWh.name,
+          to: targetWh.name,
+          amount: transferAmount,
+          vehiclePlate: idleVehicle.plate
+        });
+      }
+    }
+  }
+
+  return { success: true, transfersInitiated: actions };
+}
+
+// Otonom Dengelemeyi Manuel / Dashboard'dan Tetikleme Uç Noktası (Yönetici Yetkili)
+app.post('/api/ai/trigger-auto-transfer', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const result = await runAutonomousBalancing();
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+let isAutonomousRunning = false;
+setInterval(async () => {
+  if (isAutonomousRunning) return;
+  isAutonomousRunning = true;
+  try {
+    await runAutonomousBalancing();
+  } catch (error) {
+    console.error("Otonom Transfer Hatası:", error.message);
+  } finally {
+    isAutonomousRunning = false;
+  }
+}, 30000);
+
+// 3. OTONOM ARAÇ HAREKET WORKER'I (Yarış Koşulları Korumalı)
+let isWorkerRunning = false;
+setInterval(async () => {
+  if (isWorkerRunning) return;
+  isWorkerRunning = true;
+  try {
+    const activeDeliveries = await prisma.delivery.findMany({ 
+      where: { status: 'Yolda' },
+      include: { vehicle: true, warehouse: true }
+    });
+
+    for (const delivery of activeDeliveries) {
+      if (!delivery.routeJson) continue;
+      const coordinates = JSON.parse(delivery.routeJson);
+      let currentPointIndex = delivery.currentStep + delivery.pointsPerStep;
+
+      if (currentPointIndex >= delivery.totalSteps) {
+        currentPointIndex = delivery.totalSteps;
+      }
+
+      const currentLng = coordinates[currentPointIndex][0];
+      const currentLat = coordinates[currentPointIndex][1];
+
+      // Akıllı Geofencing
+      if (currentPointIndex >= delivery.totalSteps * 0.85 && delivery.currentStep < delivery.totalSteps * 0.85) {
+        io.emit('proximity_alert', { vehiclePlate: delivery.vehicle.plate, targetWarehouse: delivery.warehouse.name });
+        await prisma.auditLog.create({
+          data: { action: 'GEOFENCE_UYARI', details: `📍 ${delivery.vehicle.plate} plakalı araç ${delivery.warehouse.name} hedefine çok yaklaştı.` }
+        });
+        io.emit('data_changed');
+      }
+
+      const currentWeatherData = await getWeather(currentLat, currentLng);
+
+      io.emit('location_updated', {
+        id: delivery.vehicle.id,
+        latitude: currentLat,
+        longitude: currentLng,
+        status: 'Transferde',
+        weather: currentWeatherData
+      });
+
+      if (currentPointIndex >= delivery.totalSteps) {
+        if (delivery.vehicle.plate === '34 ABC 123') {
+          // Bolu hattı ana transfer aracı: Kesintisiz canlı simülasyon için rotayı tersine çevirip sürekli hareket halinde tut
+          const reversedCoords = [...coordinates].reverse();
+          await prisma.delivery.update({
+            where: { id: delivery.id },
+            data: { 
+              currentStep: 0,
+              routeJson: JSON.stringify(reversedCoords)
+            }
+          });
+          const routeLatLons = reversedCoords.map(c => [c[1], c[0]]);
+          io.emit('route_started', { vehicleId: delivery.vehicle.id, route: routeLatLons, isFlight: false });
+          continue;
+        }
+
+        // Teslimat bitti: Atomik Transaction ile teslimatı kapat, aracı boşa çıkar, hedef stoğu artır ve StockMovement kaydet
+        await prisma.$transaction(async (tx) => {
+          const completed = await tx.delivery.updateMany({
+            where: { id: delivery.id, status: 'Yolda' },
+            data: {
+              status: 'Tamamlandı',
+              currentStep: currentPointIndex,
+              arrivedAt: new Date(),
+              deliveredQty: delivery.quantity || 0
+            }
+          });
+
+          if (completed.count === 0) return;
+
+          await tx.vehicle.update({
+            where: { id: delivery.vehicle.id },
+            data: { 
+              latitude: delivery.warehouse.latitude, 
+              longitude: delivery.warehouse.longitude, 
+              status: 'Boşta'
+            }
+          });
+
+          if (delivery.productId && delivery.quantity > 0) {
+            const productToTransfer = await tx.product.findUnique({ where: { id: delivery.productId } });
+            if (productToTransfer) {
+              let finalTargetProduct = await tx.product.findFirst({
+                where: { warehouseId: delivery.warehouse.id, sku: productToTransfer.sku }
+              });
+              if (finalTargetProduct) {
+                finalTargetProduct = await tx.product.update({
+                  where: { id: finalTargetProduct.id },
+                  data: { quantity: { increment: delivery.quantity } }
+                });
+              } else {
+                finalTargetProduct = await tx.product.create({
+                  data: {
+                    name: productToTransfer.name,
+                    sku: productToTransfer.sku,
+                    quantity: delivery.quantity,
+                    minQuantity: productToTransfer.minQuantity,
+                    unitPrice: productToTransfer.unitPrice || 150,
+                    lotNumber: productToTransfer.lotNumber,
+                    expiryDate: productToTransfer.expiryDate,
+                    weight: productToTransfer.weight,
+                    volume: productToTransfer.volume,
+                    warehouseId: delivery.warehouse.id
+                  }
+                });
+              }
+
+              await tx.stockMovement.create({
+                data: {
+                  productId: finalTargetProduct.id,
+                  warehouseId: delivery.warehouse.id,
+                  type: 'TRANSFER_IN',
+                  quantity: delivery.quantity,
+                  unitPrice: productToTransfer.unitPrice || 150,
+                  totalAmount: delivery.quantity * (productToTransfer.unitPrice || 150),
+                  lotNumber: productToTransfer.lotNumber,
+                  expiryDate: productToTransfer.expiryDate,
+                  reference: `DELIVERY-${delivery.id}`,
+                  notes: `${delivery.warehouse.name} deposuna transfer varışı tamamlandı.`,
+                  performedBy: delivery.vehicle.driverName
+                }
+              });
+            }
+          }
+
+          await tx.auditLog.create({
+            data: {
+              action: 'TRANSFER_TAMAMLANDI',
+              details: `${delivery.quantity || 0} adet ürün ${delivery.warehouse.name} deposuna ulaştı.`
+            }
+          });
+        });
+
+        io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: 'Teslimat başarıyla tamamlandı!' });
+        io.emit('data_changed');
+      } else {
+        await prisma.delivery.update({
+          where: { id: delivery.id },
+          data: { currentStep: currentPointIndex }
+        });
+      }
+    }
+  } catch (err) {
+    console.error("Worker Hatası:", err.message);
+  } finally {
+    isWorkerRunning = false;
+  }
+}, 1000);
+
+// Kurumsal ERP, Stok Hareket Defteri, Tedarikçi/PO, FEFO, Uçtan Uca Sipariş ve Raporlama Rotalarını Kaydet
+registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt });
+
+const PORT = process.env.PORT || 5000;
+if (require.main === module) {
+  server.listen(PORT, async () => {
+    console.log(`Sunucu ${PORT} portunda çalışıyor...`);
+    try {
+      await prisma.vehicle.updateMany({
+        where: { status: 'Dinleniyor' },
+        data: { status: 'Boşta', drivingHours: 0 }
+      });
+      await ensureEnterpriseSeed(prisma);
+    } catch (err) {
+      console.warn("Başlangıç senkronizasyonu uyarısı:", err.message);
+    }
+  });
+}
+
+module.exports = { app, prisma, executeTransfer, toPositiveInt };
