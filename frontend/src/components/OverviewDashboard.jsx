@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap } from 'react-leaflet';
 import { Map as MapIcon } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
@@ -8,6 +8,15 @@ import { PageHeader, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 const getJson = (path, auth) => fetch(`${API_URL}${path}`, auth ? { headers: authHeaders() } : undefined).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+function MapFocusController({ target }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) return;
+    map.flyTo([target.lat, target.lng], 8, { duration: 0.7 });
+  }, [map, target]);
+  return null;
+}
 
 export default function OverviewDashboard({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
@@ -18,6 +27,8 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [routes, setRoutes] = useState({});
   const [closures, setClosures] = useState([]);
   const [simSpeed, setSimSpeed] = useState(1);
+  const [selectedId, setSelectedId] = useState(null);
+  const [focusTarget, setFocusTarget] = useState(null);
 
   useEffect(() => {
     const load = () => {
@@ -76,6 +87,13 @@ export default function OverviewDashboard({ activeRoutes }) {
     ...(openOrders.length ? [{ key: 'orders', tone: 'warn', content: <>{openOrders.length} bekleyen sipariş</>, to: '/erp' }] : [])
   ];
 
+  const focusVehicle = (v) => {
+    setSelectedId(v.id);
+    if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude))) {
+      setFocusTarget({ lat: Number(v.latitude), lng: Number(v.longitude), seq: Date.now() });
+    }
+  };
+
   return (
     <div>
       <PageHeader
@@ -114,6 +132,7 @@ export default function OverviewDashboard({ activeRoutes }) {
         <div className="panel card-map" style={{ height: '520px', position: 'relative' }}>
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
+            <MapFocusController target={focusTarget} />
             {closures.map(c => <Circle key={c.id} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: cssVar('--crit'), fillOpacity: 0.2, weight: 1.5 }} />)}
             {uniqueRoutes(displayedRoutes).map(([id, r]) => <Polyline key={id} positions={r.positions} {...routeStyle(r)} opacity={0.8} />)}
             {warehouses.map(w => <Marker key={w.id} position={[w.latitude, w.longitude]} icon={warehouseIcon(w.name, { showLabel: false })}><Tooltip direction="top">{w.name}</Tooltip></Marker>)}
@@ -127,47 +146,72 @@ export default function OverviewDashboard({ activeRoutes }) {
         </div>
 
         <div className="panel" style={{ padding: 0, height: '520px', overflowY: 'auto' }}>
-          <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
-            <h2>Dikkat gerektirenler</h2>
-            <span className="panel-sub">{attentionItems.length}</span>
+          <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
+            <h2>Yoldaki araçlar</h2>
+            <span className="panel-sub">{moving.length} sefer</span>
           </div>
-          {attentionItems.length === 0 ? <div className="empty-state">Şu an müdahale gerektiren bir şey yok.</div> : (
+          {trips.length === 0 ? <div className="empty-state">Şu an yolda araç yok.</div> : (
             <div>
-              {attentionItems.map(item => (
-                <Link key={item.key} to={item.to} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px', borderBottom: '1px solid var(--line)', color: 'inherit', textDecoration: 'none', fontSize: '0.8125rem' }}>
-                  <span style={{ width: '7px', height: '7px', flex: '0 0 7px', borderRadius: '50%', background: `var(--${item.tone})` }} />
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.content}</span>
-                </Link>
-              ))}
+              {trips.map(({ v, to, pct }) => {
+                const isSelected = selectedId === v.id;
+                const modeKey = v.type === 'PLANE' ? 'plane' : v.type === 'DRONE' ? 'drone' : 'truck';
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => focusVehicle(v)}
+                    aria-pressed={isSelected}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '12px 16px 12px 13px',
+                      border: 'none',
+                      borderLeft: isSelected ? '3px solid var(--accent)' : '3px solid transparent',
+                      borderBottom: '1px solid var(--line)',
+                      background: isSelected ? 'var(--accent-soft)' : 'transparent',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
+                      <Plate value={v.plate} />
+                      <Mode type={v.type} />
+                    </div>
+                    <div style={{ fontSize: '0.8125rem', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: '6px' }}>
+                      {to}
+                    </div>
+                    {pct === null ? (
+                      <span className="muted" style={{ fontSize: '0.75rem' }}>—</span>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ flex: 1, height: '4px', background: 'var(--surface-3)', borderRadius: '2px', overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: `var(--mode-${modeKey})` }} />
+                        </div>
+                        <span className="muted" style={{ fontSize: '0.75rem', width: '32px', textAlign: 'right' }}>%{pct}</span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
       <div className="panel" style={{ padding: 0 }}>
-        <div className="panel-header" style={{ padding: '16px 16px 0' }}>
-          <h2>Yoldaki araçlar</h2>
-          <span className="panel-sub">{moving.length} sefer</span>
+        <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+          <h2>Dikkat gerektirenler</h2>
+          <span className="panel-sub">{attentionItems.length}</span>
         </div>
-        {trips.length === 0 ? <div className="empty-state">Şu an yolda araç yok.</div> : (
-          <table className="data-table">
-            <thead><tr><th>Plaka</th><th>Tür</th><th>Hedef</th><th>İlerleme</th></tr></thead>
-            <tbody>
-              {trips.map(({ v, to, pct }) => (
-                <tr key={v.id}>
-                  <td><Plate value={v.plate} /></td>
-                  <td><Mode type={v.type} /></td>
-                  <td>{to}</td>
-                  <td style={{ minWidth: '160px' }}>
-                    {pct === null ? <span className="muted">—</span> : <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <div style={{ flex: 1, height: '4px', background: 'var(--surface-3)', borderRadius: '2px', overflow: 'hidden' }}><div style={{ width: `${pct}%`, height: '100%', background: cssVar(`--mode-${v.type === 'PLANE' ? 'plane' : v.type === 'DRONE' ? 'drone' : 'truck'}`) }} /></div>
-                      <span className="muted" style={{ width: '32px', textAlign: 'right' }}>%{pct}</span>
-                    </div>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {attentionItems.length === 0 ? <div className="empty-state">Şu an müdahale gerektiren bir şey yok.</div> : (
+          <div className="grid-2" style={{ gap: '0 24px', padding: '0 16px' }}>
+            {attentionItems.map(item => (
+              <Link key={item.key} to={item.to} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 0', borderBottom: '1px solid var(--line)', color: 'inherit', textDecoration: 'none', fontSize: '0.8125rem' }}>
+                <span style={{ width: '7px', height: '7px', flex: '0 0 7px', borderRadius: '50%', background: `var(--${item.tone})` }} />
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.content}</span>
+              </Link>
+            ))}
+          </div>
         )}
       </div>
     </div>

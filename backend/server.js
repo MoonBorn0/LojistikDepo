@@ -526,6 +526,139 @@ app.get('/api/vehicles', async (req, res) => {
   }
 });
 
+// DORSE YÜK PLANI: Aktif durakları 3D yükleme motoruna gönderir.
+app.get('/api/vehicles/:id/load-plan', async (req, res) => {
+  try {
+    const vehicleId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(vehicleId)) return res.status(400).json({ error: 'Geçersiz araç kimliği.' });
+
+    const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!vehicle) return res.status(404).json({ error: 'Araç bulunamadı.' });
+
+    const deliveries = await prisma.delivery.findMany({
+      where: { vehicleId, status: { in: ['Yolda', 'Sırada'] } },
+      include: { product: true, warehouse: true },
+      orderBy: { id: 'asc' }
+    });
+    const activeDeliveries = deliveries.filter(d => d.product && d.quantity > 0);
+    const base = {
+      vehicle: { id: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status },
+      trailer: { lengthCm: 1360, widthCm: 245, heightCm: 270 },
+      stops: []
+    };
+    if (activeDeliveries.length === 0) return res.json({ ...base, packing: null });
+
+    const initialBoxes = activeDeliveries.map(d => {
+      const unitWeight = Number(d.product.weight) > 0 ? Number(d.product.weight) : 2;
+      const unitVolume = Number(d.product.volume) > 0 ? Number(d.product.volume) : 0.05;
+      const maxUnitsByWeight = Math.max(1, Math.floor(25 / unitWeight));
+      const maxUnitsByVolume = Math.max(1, Math.floor(0.12 / unitVolume));
+      return { delivery: d, unitWeight, unitVolume, unitsPerBox: Math.max(1, Math.min(maxUnitsByWeight, maxUnitsByVolume)) };
+    });
+    const totalBoxes = () => initialBoxes.reduce((sum, x) => sum + Math.ceil((x.delivery.quantity || 0) / x.unitsPerBox), 0);
+    if (totalBoxes() > 80) {
+      const multiplier = Math.ceil(totalBoxes() / 80);
+      initialBoxes.forEach(x => { x.unitsPerBox = Math.max(1, x.unitsPerBox * multiplier); });
+    }
+
+    const items = initialBoxes.map((x, stopIndex) => {
+      const boxCount = Math.ceil(x.delivery.quantity / x.unitsPerBox);
+      const volumePerBox = Math.max(0.001, x.unitVolume * x.unitsPerBox);
+      const edge = Math.cbrt(volumePerBox * 1000000);
+      const lengthCm = Math.max(20, Math.round(edge * 1.25));
+      const widthCm = Math.max(15, Math.round(edge));
+      const heightCm = Math.max(15, Math.round(edge * 0.8));
+      return {
+        id: `delivery-${x.delivery.id}`,
+        name: x.delivery.product.name,
+        sku: x.delivery.product.sku,
+        quantity: boxCount,
+        lengthCm, widthCm, heightCm,
+        weightKg: Math.max(0.1, x.unitWeight * x.unitsPerBox),
+        isFragile: false,
+        destinationStop: stopIndex + 1
+      };
+    });
+
+    const packingResponse = await fetch('http://localhost:8000/api/optimize/bin-packing-3d', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        truck: { lengthCm: 1360, widthCm: 245, heightCm: 270, maxWeightKg: vehicle.capacity || 5000 },
+        items
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!packingResponse.ok) {
+      let detail = 'Yükleme motoru plan oluşturamadı.';
+      try { detail = (await packingResponse.json()).detail || detail; } catch {}
+      return res.status(503).json({ error: `Yükleme motoruna ulaşılamadı: ${detail}` });
+    }
+    const packing = await packingResponse.json();
+    res.json({
+      ...base,
+      stops: initialBoxes.map((x, i) => ({
+        stop: i + 1,
+        deliveryId: x.delivery.id,
+        status: x.delivery.status,
+        warehouseName: x.delivery.warehouse.name,
+        productName: x.delivery.product.name,
+        quantity: x.delivery.quantity,
+        unitsPerBox: x.unitsPerBox,
+        boxCount: Math.ceil(x.delivery.quantity / x.unitsPerBox),
+        weightKg: Number((x.delivery.quantity * x.unitWeight).toFixed(1))
+      })),
+      packing
+    });
+  } catch (error) {
+    console.error('Dorse yük planı hatası:', error.message);
+    if (error.name === 'TimeoutError' || error.code === 'ECONNREFUSED' || error.cause?.code === 'ECONNREFUSED') {
+      return res.status(503).json({ error: 'Yükleme motoruna ulaşılamadı. Lütfen biraz sonra tekrar deneyin.' });
+    }
+    res.status(500).json({ error: 'Dorse yük planı oluşturulamadı.' });
+  }
+});
+
+// DRONE OPERASYONU: filo, aktif görevler ve son teslimatlar (Drone operasyonu sayfası için)
+app.get('/api/drones/overview', async (req, res) => {
+  try {
+    const drones = await prisma.vehicle.findMany({
+      where: { type: 'DRONE' },
+      include: { deliveries: { where: { status: { in: ['Yolda', 'Sırada'] } } } },
+      orderBy: { plate: 'asc' }
+    });
+    const warehouses = await prisma.warehouse.findMany({ select: { id: true, name: true, latitude: true, longitude: true } });
+    const history = await prisma.auditLog.findMany({
+      where: { action: 'DRONE_TESLIMAT' },
+      orderBy: { id: 'desc' },
+      take: 20
+    });
+    res.json({
+      limits: { maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM },
+      drones: drones.map(d => {
+        const mission = d.deliveries[0] || null;
+        const home = warehouses
+          .map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) }))
+          .sort((a, b) => a.km - b.km)[0];
+        return {
+          id: d.id, plate: d.plate, status: d.status, latitude: d.latitude, longitude: d.longitude,
+          homeWarehouse: mission ? warehouses.find(w => w.id === mission.warehouseId) || null : home?.w || null,
+          mission: mission ? {
+            deliveryId: mission.id,
+            progressPct: mission.totalSteps ? Math.min(100, Math.round((mission.currentStep / mission.totalSteps) * 100)) : 0,
+            distanceKm: mission.distanceKm,
+            phase: mission.currentStep < Math.floor(mission.totalSteps / 2) ? 'Müşteriye gidiyor' : 'Depoya dönüyor'
+          } : null
+        };
+      }),
+      warehouses,
+      history: history.map(h => ({ id: h.id, details: h.details, createdAt: h.createdAt }))
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // 8. YENİ ÜRÜN EKLEME (Yetkilendirilmiş, Depo Bazlı IDOR Korumalı & Stok Hareket Defterli)
 app.post('/api/products', authenticateToken, async (req, res) => {
   const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold } = req.body;
@@ -2165,6 +2298,9 @@ setInterval(async () => {
           const nearest = customers
             .map(c => ({ c, km: calculateHaversineDistance(currentLat, currentLng, c.latitude, c.longitude) }))
             .sort((a, b) => a.km - b.km)[0];
+          await prisma.auditLog.create({
+            data: { action: 'DRONE_TESLIMAT', details: `${delivery.vehicle.plate}, demo paketini ${nearest ? nearest.c.name : 'teslimat'} noktasına bıraktı.` }
+          });
           io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: nearest ? nearest.c.name : 'Teslimat noktası', orderNumber: null });
         }
       }

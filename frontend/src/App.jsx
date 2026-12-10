@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2 } from 'lucide-react';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane } from 'lucide-react';
 import WlpPlanner from './components/WlpPlanner';
 import WarehousePicker from './components/WarehousePicker';
 import CvrpRouter from './components/CvrpRouter';
@@ -10,6 +10,8 @@ import OverviewDashboard from './components/OverviewDashboard';
 import DriverMobileView from './components/DriverMobileView';
 import EnterpriseERPView from './components/EnterpriseERPView';
 import LoginView from './components/LoginView';
+import CargoView from './components/CargoView';
+import DroneOpsView from './components/DroneOpsView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -40,6 +42,8 @@ const NAV = [
   { title: 'Operasyon', items: [
     { to: '/', label: 'Genel bakış', icon: LayoutDashboard, end: true },
     { to: '/map', label: 'Canlı harita', icon: MapIcon },
+    { to: '/cargo', label: 'Dorse yükleri', icon: Container },
+    { to: '/drones', label: 'Drone operasyonu', icon: Plane },
     { to: '/alerts', label: 'Uyarılar', icon: Bell }
   ] },
   { title: 'Envanter ve siparişler', items: [
@@ -257,6 +261,8 @@ function App() {
               <Route path="/" element={<OverviewDashboard activeRoutes={activeRoutes} />} />
               <Route path="/erp" element={<EnterpriseERPView role={role} />} />
               <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
+            <Route path="/cargo" element={<CargoView />} />
+            <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
               <Route path="/inventory" element={<Inventory role={role} />} />
               <Route path="/alerts" element={<Alerts />} />
               <Route path="/warehouse/:id" element={<WarehouseDetail />} />
