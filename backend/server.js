@@ -684,6 +684,178 @@ async function executeTransfer({ fromWarehouseId, toWarehouseId, productId, quan
   return { message: 'Transfer başlatıldı, araç yola çıktı!', vehicleId: vehicle.id, distanceKm, fuelLiters, fuelCost };
 }
 
+// Bir etabın (iki nokta arası) rotasını ve yakıtını hesaplar. Yakıt, o etapta araçta kalan yüke göre hesaplanır.
+async function computeLegRoute(vehicle, from, to, cargoWeight) {
+  if (vehicle.type === 'PLANE') {
+    const distanceKm = Number(calculateHaversineDistance(from.latitude, from.longitude, to.latitude, to.longitude).toFixed(2));
+    const fuelLiters = Number((distanceKm * 4.5).toFixed(2));
+    return { coordinates: interpolateCoordinates(from, to, 150), distanceKm, fuelLiters };
+  }
+  const roadRoute = await getRoadRoute(from, to);
+  const distanceKm = Number(roadRoute.distanceKm) || 0;
+  const totalVehicleWeight = (vehicle.emptyWeight || 8000.0) + cargoWeight;
+  const extraWeightTons = Math.max(0, (totalVehicleWeight - 8000) / 1000);
+  const fuelLiters = Number((distanceKm * (0.35 + extraWeightTons * 0.02)).toFixed(2));
+  return { coordinates: roadRoute.coordinates, distanceKm, fuelLiters };
+}
+
+// DURAKLI TRANSFER: Araç kaynak depodan yüklenir, sırayla her durağa uğrayıp o durağın yükünü bırakır.
+// Her durak ayrı bir Delivery (etap) kaydıdır: ilk etap 'Yolda', diğerleri 'Sırada' bekler.
+async function executeMultiStopTransfer({ fromWarehouseId, vehicleId, stops }) {
+  const fromId = toPositiveInt(fromWarehouseId, 'kaynak depo');
+  const vehId = toPositiveInt(vehicleId, 'araç');
+  if (!Array.isArray(stops) || stops.length === 0) {
+    throw new Error('En az bir durak girilmelidir.');
+  }
+  if (stops.length > 10) {
+    throw new Error('Bir seferde en fazla 10 durak olabilir.');
+  }
+
+  const parsedStops = stops.map((s, i) => ({
+    warehouseId: toPositiveInt(s.warehouseId, `${i + 1}. durak deposu`),
+    productId: toPositiveInt(s.productId, `${i + 1}. durak ürünü`),
+    quantity: toPositiveInt(s.quantity, `${i + 1}. durak miktarı`)
+  }));
+
+  const [source, vehicle] = await Promise.all([
+    prisma.warehouse.findUnique({ where: { id: fromId } }),
+    prisma.vehicle.findUnique({ where: { id: vehId } })
+  ]);
+  if (!source || !vehicle) throw new Error('Kaynak depo veya araç bulunamadı.');
+  if (vehicle.status !== 'Boşta') {
+    throw new Error(`${vehicle.plate} plakalı araç şu an müsait değil (Durum: ${vehicle.status}).`);
+  }
+
+  const targetIds = [...new Set(parsedStops.map(s => s.warehouseId))];
+  const productIds = [...new Set(parsedStops.map(s => s.productId))];
+  const [targets, products] = await Promise.all([
+    prisma.warehouse.findMany({ where: { id: { in: targetIds } } }),
+    prisma.product.findMany({ where: { id: { in: productIds } } })
+  ]);
+  const targetById = new Map(targets.map(w => [w.id, w]));
+  const productById = new Map(products.map(p => [p.id, p]));
+
+  // Doğrulama: durak sırası, ürün sahipliği, toplam stok ve araç kapasitesi
+  const qtyByProduct = new Map();
+  let prevId = fromId;
+  parsedStops.forEach((s, i) => {
+    const target = targetById.get(s.warehouseId);
+    const product = productById.get(s.productId);
+    if (!target) throw new Error(`${i + 1}. durağın deposu bulunamadı.`);
+    if (!product) throw new Error(`${i + 1}. durağın ürünü bulunamadı.`);
+    if (s.warehouseId === prevId) throw new Error(`${i + 1}. durak bir önceki noktayla aynı depo olamaz.`);
+    if (product.warehouseId !== fromId) throw new Error(`${product.name} kaynak depoya ait değil.`);
+    qtyByProduct.set(s.productId, (qtyByProduct.get(s.productId) || 0) + s.quantity);
+    prevId = s.warehouseId;
+  });
+  for (const [pid, totalQty] of qtyByProduct) {
+    const product = productById.get(pid);
+    if (product.quantity < totalQty) {
+      throw new Error(`Yetersiz stok: ${product.name} (stok ${product.quantity}, istenen ${totalQty}).`);
+    }
+  }
+  const stopWeights = parsedStops.map(s => (productById.get(s.productId).weight || 2.0) * s.quantity);
+  const totalWeight = stopWeights.reduce((a, b) => a + b, 0);
+  if (totalWeight > (vehicle.capacity || 5000.0)) {
+    throw new Error(`Kapasite Aşıldı! Araç kapasitesi: ${vehicle.capacity} kg, Toplam yük: ${totalWeight} kg.`);
+  }
+
+  // Etap rotaları ağ çağrısı içerdiği için transaction DIŞINDA hesaplanır
+  const legs = [];
+  let from = source;
+  let remainingWeight = totalWeight;
+  for (let i = 0; i < parsedStops.length; i++) {
+    const target = targetById.get(parsedStops[i].warehouseId);
+    const leg = await computeLegRoute(vehicle, from, target, remainingWeight);
+    legs.push({ ...leg, stop: parsedStops[i], from, target });
+    remainingWeight -= stopWeights[i];
+    from = target;
+  }
+
+  const legHours = vehicle.type === 'PLANE' ? 2 : 5;
+  const reference = `MTRF-${source.id}-${Date.now().toString().slice(-4)}`;
+  const totalDistance = legs.reduce((a, l) => a + l.distanceKm, 0);
+  const totalFuel = legs.reduce((a, l) => a + l.fuelLiters, 0);
+  const totalSteps = vehicle.type === 'PLANE' ? 90 : 300;
+
+  await prisma.$transaction(async (tx) => {
+    const vehicleClaim = await tx.vehicle.updateMany({
+      where: { id: vehicle.id, status: 'Boşta' },
+      data: { latitude: source.latitude, longitude: source.longitude, status: 'Transferde' }
+    });
+    if (vehicleClaim.count === 0) {
+      throw new Error(`${vehicle.plate} plakalı araç az önce başka bir transfere atandı.`);
+    }
+
+    for (const [pid, totalQty] of qtyByProduct) {
+      const product = productById.get(pid);
+      const stockUpdate = await tx.product.updateMany({
+        where: { id: pid, quantity: { gte: totalQty } },
+        data: { quantity: { decrement: totalQty } }
+      });
+      if (stockUpdate.count === 0) {
+        throw new Error(`Yetersiz stok! (${product.name} stoğu işlem sırasında azaldı.)`);
+      }
+      await tx.stockMovement.create({
+        data: {
+          productId: pid,
+          warehouseId: source.id,
+          type: 'TRANSFER_OUT',
+          quantity: totalQty,
+          unitPrice: product.unitPrice || 150,
+          totalAmount: totalQty * (product.unitPrice || 150),
+          lotNumber: product.lotNumber,
+          expiryDate: product.expiryDate,
+          reference,
+          notes: `${source.name} çıkışlı ${legs.length} duraklı transfer (${vehicle.plate})`,
+          performedBy: vehicle.driverName
+        }
+      });
+    }
+
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      await tx.delivery.create({
+        data: {
+          vehicleId: vehicle.id,
+          warehouseId: leg.target.id,
+          sourceId: leg.from.id,
+          productId: leg.stop.productId,
+          quantity: leg.stop.quantity,
+          fuelCost: Math.round(leg.fuelLiters * 42.50),
+          distanceKm: leg.distanceKm,
+          promisedAt: new Date(Date.now() + (i + 1) * legHours * 3600 * 1000),
+          status: i === 0 ? 'Yolda' : 'Sırada',
+          routeJson: JSON.stringify(leg.coordinates),
+          currentStep: 0,
+          totalSteps: leg.coordinates.length - 1,
+          pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / totalSteps)),
+          isFlight: vehicle.type === 'PLANE'
+        }
+      });
+    }
+
+    await tx.auditLog.create({
+      data: {
+        action: 'TRANSFER_BASLADI',
+        details: `${vehicle.plate} ${source.name} deposundan ${legs.length} duraklı sefere çıktı: ${legs.map(l => l.target.name).join(' → ')} | Rota: ${totalDistance.toFixed(2)} km, Yakıt: ${totalFuel.toFixed(2)} L`
+      }
+    });
+  });
+
+  const firstRoute = legs[0].coordinates.map(c => [c[1], c[0]]);
+  io.emit('route_started', { vehicleId: vehicle.id, route: firstRoute, isFlight: vehicle.type === 'PLANE' });
+  io.emit('data_changed');
+
+  return {
+    message: `${legs.length} duraklı transfer başlatıldı: ${legs.map(l => l.target.name).join(' → ')}`,
+    vehicleId: vehicle.id,
+    distanceKm: Number(totalDistance.toFixed(2)),
+    fuelLiters: Number(totalFuel.toFixed(2)),
+    stops: legs.map(l => ({ warehouse: l.target.name, distanceKm: l.distanceKm }))
+  };
+}
+
 // 10. TRANSFER BAŞLATMA (Uç Nokta - Depo Bazlı IDOR Korumalı)
 app.post('/api/transfer', authenticateToken, async (req, res) => {
   try {
@@ -692,6 +864,20 @@ app.post('/api/transfer', authenticateToken, async (req, res) => {
       return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
     }
     const result = await executeTransfer(req.body);
+    res.json(result);
+  } catch (error) {
+    return sendProblem(res, 400, 'Transfer Başlatılamadı', error.message, req);
+  }
+});
+
+// 10b. DURAKLI TRANSFER BAŞLATMA
+app.post('/api/transfer/multi-stop', authenticateToken, async (req, res) => {
+  try {
+    const access = await checkWarehouseAccess(prisma, req.user, req.body.fromWarehouseId);
+    if (!access.allowed) {
+      return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
+    }
+    const result = await executeMultiStopTransfer(req.body);
     res.json(result);
   } catch (error) {
     return sendProblem(res, 400, 'Transfer Başlatılamadı', error.message, req);
@@ -1054,7 +1240,7 @@ app.get('/api/driver/active-shipment', async (req, res) => {
     }
 
     const deliveryWhere = targetVehicleId
-      ? { vehicleId: targetVehicleId }
+      ? { vehicleId: targetVehicleId, status: { not: 'Sırada' } } // duraklı seferde henüz başlamamış etapları atla
       : { status: 'Yolda' };
 
     let activeDelivery = await prisma.delivery.findFirst({
@@ -1474,7 +1660,8 @@ setInterval(async () => {
           continue;
         }
 
-        // Teslimat bitti: Atomik Transaction ile teslimatı kapat, aracı boşa çıkar, hedef stoğu artır ve StockMovement kaydet
+        // Teslimat bitti: Atomik Transaction ile teslimatı kapat, aracı boşa çıkar (ya da duraklı seferde sonraki etaba geçir), hedef stoğu artır ve StockMovement kaydet
+        let nextLeg = null;
         await prisma.$transaction(async (tx) => {
           const completed = await tx.delivery.updateMany({
             where: { id: delivery.id, status: 'Yolda' },
@@ -1488,12 +1675,24 @@ setInterval(async () => {
 
           if (completed.count === 0) return;
 
+          nextLeg = await tx.delivery.findFirst({
+            where: { vehicleId: delivery.vehicle.id, status: 'Sırada' },
+            orderBy: { id: 'asc' },
+            include: { warehouse: true }
+          });
+          if (nextLeg) {
+            await tx.delivery.update({
+              where: { id: nextLeg.id },
+              data: { status: 'Yolda', departedAt: new Date() }
+            });
+          }
+
           await tx.vehicle.update({
             where: { id: delivery.vehicle.id },
-            data: { 
-              latitude: delivery.warehouse.latitude, 
-              longitude: delivery.warehouse.longitude, 
-              status: 'Boşta'
+            data: {
+              latitude: delivery.warehouse.latitude,
+              longitude: delivery.warehouse.longitude,
+              status: nextLeg ? 'Transferde' : 'Boşta'
             }
           });
 
@@ -1551,7 +1750,13 @@ setInterval(async () => {
           });
         });
 
-        io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: 'Teslimat başarıyla tamamlandı!' });
+        if (nextLeg) {
+          io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: `📦 ${delivery.vehicle.plate}: ${delivery.warehouse.name} durağında yük bırakıldı. Sonraki durak: ${nextLeg.warehouse.name}` });
+          const nextRoute = JSON.parse(nextLeg.routeJson).map(c => [c[1], c[0]]);
+          io.emit('route_started', { vehicleId: delivery.vehicle.id, route: nextRoute, isFlight: nextLeg.isFlight });
+        } else {
+          io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: 'Teslimat başarıyla tamamlandı!' });
+        }
         io.emit('data_changed');
       } else {
         await prisma.delivery.update({

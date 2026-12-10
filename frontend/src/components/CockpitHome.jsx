@@ -253,14 +253,19 @@ export default function CockpitHome({ role: _role }) {
           </span>
         </div>
 
-        {/* Primary Cockpit Background Image (1920x1080) */}
-        <img 
-          src="/truck_cockpit_1920x1080.jpg" 
-          alt="Truck Cockpit 1920x1080" 
+        {/* Primary Cockpit Background Video (1920x1080) — public/intro.mp4 yoksa poster görseli görünür */}
+        <video
+          poster="/truck_cockpit_1920x1080.jpg"
+          autoPlay
+          muted
+          loop
+          playsInline
           width="1920"
           height="1080"
-          className="w-full h-auto object-cover select-none pointer-events-none block aspect-[16/9]" 
-        />
+          className="w-full h-auto object-cover select-none pointer-events-none block aspect-[16/9]"
+        >
+          <source src="/intro.mp4" type="video/mp4" />
+        </video>
 
         {/* Cockpit Subtle Overlay */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/30 pointer-events-none"></div>

@@ -382,7 +382,12 @@ function LiveMap({ activeRoutes }) {
 function Inventory({ role }) {
   const [warehouses, setWarehouses] = useState([]);
   const [vehicles, setVehicles] = useState([]);
-  const [transfer, setTransfer] = useState({ fromWarehouseId: '', toWarehouseId: '', productId: '', quantity: 1, vehicleId: '' });
+  const emptyStop = { warehouseId: '', productId: '', quantity: 1 };
+  const [transfer, setTransfer] = useState({ fromWarehouseId: '', vehicleId: '', stops: [emptyStop] });
+  const updateStop = (idx, field, value) => setTransfer(prev => ({ ...prev, stops: prev.stops.map((s, i) => i === idx ? { ...s, [field]: value } : s) }));
+  const addStop = () => setTransfer(prev => ({ ...prev, stops: [...prev.stops, emptyStop] }));
+  const removeStop = (idx) => setTransfer(prev => ({ ...prev, stops: prev.stops.filter((_, i) => i !== idx) }));
+  const sourceProducts = warehouses.find(w => w.id == transfer.fromWarehouseId)?.products || [];
   const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', quantity: 0, minQuantity: 0 });
 
   useEffect(() => {
@@ -397,14 +402,14 @@ function Inventory({ role }) {
 
   const handleTransfer = async (e) => {
     e.preventDefault();
-    if(!transfer.fromWarehouseId || !transfer.toWarehouseId || !transfer.productId || !transfer.vehicleId) { 
-      toast.error('Lütfen tüm alanları doldurun!'); 
-      return; 
+    if(!transfer.fromWarehouseId || !transfer.vehicleId || transfer.stops.some(s => !s.warehouseId || !s.productId || !(s.quantity > 0))) {
+      toast.error('Lütfen tüm alanları doldurun!');
+      return;
     }
-    
+
     const loadingToast = toast.loading('Transfer başlatılıyor...');
     try {
-      const response = await fetch(`${API_URL}/api/transfer`, { 
+      const response = await fetch(`${API_URL}/api/transfer/multi-stop`, {
         method: 'POST', 
         headers: { 
           'Content-Type': 'application/json', 
@@ -468,7 +473,7 @@ function Inventory({ role }) {
               const productId = e.dataTransfer.getData('productId');
               const fromWarehouseId = e.dataTransfer.getData('fromWarehouseId');
               if(productId && fromWarehouseId) {
-                setTransfer({ ...transfer, productId, fromWarehouseId });
+                setTransfer({ ...transfer, fromWarehouseId, stops: transfer.stops.map((s, i) => i === 0 ? { ...s, productId } : s) });
                 toast.success('📦 Ürün başarıyla panele sürüklendi! Şimdi miktar, araç ve hedef seçin.', { style: { border: '1px solid var(--primary)', padding: '16px', color: 'var(--primary)' } });
               }
             }}
@@ -476,12 +481,24 @@ function Inventory({ role }) {
             <h3 style={{ marginBottom: '15px', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>🚀 Ürün Transferi Başlat (Sürükle-Bırak)</h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '15px' }}>Aşağıdaki tablodan bir ürünü buraya sürükleyip bırakabilirsiniz.</p>
             <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-              <div><label>Kaynak Depo</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value})}><option value="">Seçiniz...</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-              <div><label>Ürün (Kaynak Depodan)</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.productId} onChange={e => setTransfer({...transfer, productId: e.target.value})}><option value="">Seçiniz...</option>{warehouses.find(w => w.id == transfer.fromWarehouseId)?.products.map(p => <option key={p.id} value={p.id}>{p.name} (Stok: {p.quantity})</option>)}</select></div>
-              <div><label>Hedef Depo</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} onChange={e => setTransfer({...transfer, toWarehouseId: e.target.value})}><option value="">Seçiniz...</option>{warehouses.filter(w => w.id != transfer.fromWarehouseId).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <div style={{ flex: 1 }}><label>Miktar</label><br/><input type="number" min="1" style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.quantity} onChange={e => setTransfer({...transfer, quantity: parseInt(e.target.value)})} /></div>
-                <div style={{ flex: 2 }}><label>Araç</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçiniz...</option>{vehicles.filter(v => v.status === 'Boşta').map(v => <option key={v.id} value={v.id}>{v.plate} ({v.driverName} - {v.status})</option>)}</select></div>
+                <div style={{ flex: 1 }}><label>Kaynak Depo</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçiniz...</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                <div style={{ flex: 1 }}><label>Araç</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçiniz...</option>{vehicles.filter(v => v.status === 'Boşta').map(v => <option key={v.id} value={v.id}>{v.plate} ({v.driverName} - {v.status})</option>)}</select></div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <label style={{ fontWeight: 'bold' }}>Duraklar (sırayla uğranır)</label>
+                {transfer.stops.map((stop, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', padding: '8px', border: '1px solid var(--border, #334155)', borderRadius: '6px' }}>
+                    <div style={{ fontWeight: 'bold', color: 'var(--primary)', paddingBottom: '8px' }}>{idx + 1}.</div>
+                    <div style={{ flex: 2 }}><label>Hedef Depo</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={stop.warehouseId} onChange={e => updateStop(idx, 'warehouseId', e.target.value)}><option value="">Seçiniz...</option>{warehouses.filter(w => w.id != (idx === 0 ? transfer.fromWarehouseId : transfer.stops[idx - 1].warehouseId)).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                    <div style={{ flex: 2 }}><label>Bırakılacak Ürün</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={stop.productId} onChange={e => updateStop(idx, 'productId', e.target.value)}><option value="">Seçiniz...</option>{sourceProducts.map(p => <option key={p.id} value={p.id}>{p.name} (Stok: {p.quantity})</option>)}</select></div>
+                    <div style={{ flex: 1 }}><label>Miktar</label><br/><input type="number" min="1" style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={stop.quantity} onChange={e => updateStop(idx, 'quantity', parseInt(e.target.value))} /></div>
+                    {transfer.stops.length > 1 && (
+                      <button type="button" onClick={() => removeStop(idx)} title="Durağı kaldır" style={{ padding: '8px 10px', background: 'transparent', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
+                    )}
+                  </div>
+                ))}
+                <button type="button" onClick={addStop} disabled={transfer.stops.length >= 10} style={{ padding: '7px', background: 'transparent', color: 'var(--primary)', border: '1px dashed var(--primary)', borderRadius: '4px', cursor: 'pointer' }}>+ Durak Ekle</button>
               </div>
               <button type="submit" style={{ padding: '9px 20px', backgroundColor: 'var(--primary)', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>Kamyonu Yola Çıkar</button>
             </form>
