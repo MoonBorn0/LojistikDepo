@@ -566,10 +566,21 @@ export default function CvrpRouter() {
                   <div className="card" style={{ padding: '12px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Aks Yükü Dengesi</span>
                     <h3 style={{ margin: '4px 0 0 0', color: '#8b5cf6', fontSize: '0.85rem' }}>
-                      Ön: {binPackingResult.axleBalance?.frontAxlePct} / Arka: {binPackingResult.axleBalance?.rearAxlePct}
+                      Ön: {binPackingResult.axleBalance?.frontAxlePct} ({binPackingResult.axleBalance?.frontAxleKg} kg) / Arka: {binPackingResult.axleBalance?.rearAxlePct} ({binPackingResult.axleBalance?.rearAxleKg} kg)
                     </h3>
+                    <span style={{ fontSize: '0.7rem', color: binPackingResult.axleBalance?.status?.startsWith('Dengeli') ? '#10b981' : '#ef4444' }}>
+                      {binPackingResult.axleBalance?.status}
+                    </span>
                   </div>
                 </div>
+
+                {/* Algoritma Özeti ve Yerleşemeyen Koliler */}
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>🤖 {binPackingResult.aiRecommendation}</p>
+                {binPackingResult.totalBoxesUnplaced > 0 && (
+                  <p style={{ fontSize: '0.8rem', color: '#f59e0b', margin: '0 0 12px 0' }}>
+                    ⚠ {binPackingResult.totalBoxesUnplaced} koli yerleştirilemedi: {[...new Set(binPackingResult.unplacedItems?.map(u => u.reason))].join(' · ')}
+                  </p>
+                )}
 
                 {/* 3D İZOMETRİK KAMYON KASA ÇİZİMİ (SVG 3D Wireframe) */}
                 <div style={{
@@ -688,7 +699,11 @@ export default function CvrpRouter() {
                           </td>
                           <td>{box.weightKg} kg</td>
                           <td>({box.posX}cm, {box.posY}cm, {box.posZ}cm)</td>
-                          <td><span style={{ color: '#10b981' }}>✓ Yüklendi</span></td>
+                          <td>
+                            <span style={{ color: '#10b981' }}>✓ Yüklendi</span>
+                            {box.rotated && <span style={{ color: '#3b82f6', marginLeft: '6px' }} title="Yatayda 90° döndürüldü">↻ Döndürüldü</span>}
+                            {box.isFragile && <span style={{ color: '#f59e0b', marginLeft: '6px' }} title="Üstüne koli konmaz">⚠ Kırılgan</span>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

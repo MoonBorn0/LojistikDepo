@@ -668,6 +668,8 @@ class BinPackingTruck(BaseModel):
     width: Optional[float] = None
     height: Optional[float] = None
     maxWeightKg: Optional[float] = 5000.0
+    frontAxleXCm: Optional[float] = None  # Ön aksın kasa önüne göre konumu (varsayılan: kabin altında, -100 cm)
+    rearAxleXCm: Optional[float] = None   # Arka aksın kasa önüne göre konumu (varsayılan: kasa boyunun %70'i)
 
 class BinPackingRequest(BaseModel):
     truck: Optional[BinPackingTruck] = None
@@ -718,20 +720,14 @@ def optimize_bin_packing_3d(req: BinPackingRequest):
             })
             box_id += 1
 
-    # Sıralama: En geç inecekler (stop büyük) en başa, sonra en ağırlar
-    unpacked_boxes.sort(key=lambda b: (-b["stop"], -b["weight"], -(b["l"] * b["w"] * b["h"])))
+    # Sıralama: En geç inecekler (stop büyük) kabin tarafına önce yerleşir (LIFO).
+    # Aynı durakta: kırılganlar en sona (üstlere), sonra ağırdan hafife, sonra büyükten küçüğe.
+    unpacked_boxes.sort(key=lambda b: (-b["stop"], b["fragile"], -b["weight"], -(b["l"] * b["w"] * b["h"])))
 
     placed_items = []
     unplaced_items = []
     total_loaded_weight = 0.0
     total_loaded_volume = 0.0
-
-    # 3D Izgara Yerleşim Motoru (Bottom-Left-Front-First with Shelf Slicing)
-    curr_x = 10.0 # cm (Kabin arkasından başla)
-    curr_y = 10.0 # cm (Sol duvardan)
-    curr_z = 0.0  # cm (Kamyon tabanından)
-    current_layer_max_h = 0.0
-    current_row_max_l = 0.0
 
     # Renk paleti (Durak bazlı)
     stop_colors = {
@@ -743,44 +739,84 @@ def optimize_bin_packing_3d(req: BinPackingRequest):
         6: "#06b6d4"  # Turkuaz (6. Durak)
     }
 
+    # Köşe Noktası (Extreme Point) Yerleşim Motoru
+    # Eksenler: x = kabinden kapıya (kapı x = t_length), y = enine, z = yukarı.
+    # Kurallar: çakışma yok, taban alanının en az %75'i desteklenir (havada koli yok), kırılgan kolinin
+    # üstüne koli konmaz, koli kendisinden %10'dan fazla hafif bir kolinin üstüne konmaz ve daha geç
+    # inecek bir koli daha önce inecek bir kolinin kapı tarafını kapatmaz. Koliler yalnızca yatayda döner.
+    SUPPORT_RATIO = 0.75
+    HEAVY_ON_LIGHT_TOLERANCE = 1.10
+    EPS = 0.01
+
+    def overlap(a0, a1, b0, b1):
+        return max(0.0, min(a1, b1) - max(a0, b0))
+
+    boxes_in_truck = []  # (x0, x1, y0, y1, z0, z1, weight, fragile, stop)
+    extreme_points = [(0.0, 0.0, 0.0)]
+
+    def can_place(x, y, z, l, w, h, b):
+        x1, y1, z1 = x + l, y + w, z + h
+        if x1 > t_length + EPS or y1 > t_width + EPS or z1 > t_height + EPS:
+            return False
+        supported_area = 0.0
+        for (px0, px1, py0, py1, pz0, pz1, pw, pfragile, pstop) in boxes_in_truck:
+            ox, oy = overlap(x, x1, px0, px1), overlap(y, y1, py0, py1)
+            if ox > EPS and oy > EPS and overlap(z, z1, pz0, pz1) > EPS:
+                return False  # çakışma
+            if z > EPS and abs(pz1 - z) < EPS and ox > EPS and oy > EPS:
+                if pfragile or b["weight"] > pw * HEAVY_ON_LIGHT_TOLERANCE:
+                    return False  # kırılgan üstü veya hafif koli üstüne ağır koli
+                supported_area += ox * oy
+            if abs(pz0 - z1) < EPS and ox > EPS and oy > EPS:
+                # Koli, daha önce yerleşmiş bir kolinin taşan kısmının altına giriyor: o koli bunun üstüne biner
+                if b["fragile"] or pw > b["weight"] * HEAVY_ON_LIGHT_TOLERANCE:
+                    return False
+            # Boşaltma sırası: daha geç inecek koli bu kolinin kapı tarafında ve aynı hizada olamaz
+            if pstop > b["stop"] and px0 >= x1 - EPS and oy > EPS and overlap(z, z1, pz0, pz1) > EPS:
+                return False
+        if z > EPS and supported_area < SUPPORT_RATIO * l * w:
+            return False  # havada kalır
+        return True
+
     for b in unpacked_boxes:
         if total_loaded_weight + b["weight"] > t_max_weight:
             unplaced_items.append({**b, "reason": "Ağırlık kapasitesi aşıldı"})
             continue
 
-        box_l, box_w, box_h = b["l"], b["w"], b["h"]
+        orientations = [(b["l"], b["w"], False)]
+        if abs(b["l"] - b["w"]) > EPS:
+            orientations.append((b["w"], b["l"], True))
 
-        # Y ekseninde (enine) yer var mı?
-        if curr_y + box_w <= t_width - 10.0:
-            pass
-        else:
-            # Y taştı, bir üst Z katına veya bir sonraki X sırasına geç
-            curr_y = 10.0
-            if curr_z + current_layer_max_h + box_h <= t_height - 10.0:
-                curr_z += current_layer_max_h
-                current_layer_max_h = 0.0
-            else:
-                # Z de doldu, X boyunca (kamyon boyuna doğru kapıya) ilerle
-                curr_z = 0.0
-                curr_x += max(box_l, current_row_max_l)
-                current_row_max_l = 0.0
-                current_layer_max_h = 0.0
+        best = None  # (x, z, y) en derin, en alçak, en soldaki konum
+        for (ex, ey, ez) in extreme_points:
+            for (l, w, rotated) in orientations:
+                key = (round(ex, 1), round(ez, 1), round(ey, 1))
+                if best is not None and key >= best[0]:
+                    continue
+                if can_place(ex, ey, ez, l, w, b["h"], b):
+                    best = (key, ex, ey, ez, l, w, rotated)
 
-        # X ekseninde (kamyon kapısına doğru) yer var mı?
-        if curr_x + box_l > t_length - 10.0:
-            unplaced_items.append({**b, "reason": "Kasa hacimsel olarak doldu"})
+        if best is None:
+            unplaced_items.append({**b, "reason": "Uygun konum yok (hacim, destek, kırılgan veya boşaltma sırası kuralı)"})
             continue
+
+        _, x, y, z, box_l, box_w, rotated = best
+        box_h = b["h"]
+        boxes_in_truck.append((x, x + box_l, y, y + box_w, z, z + box_h, b["weight"], b["fragile"], b["stop"]))
+        extreme_points.remove((x, y, z))
+        extreme_points.extend([(x + box_l, y, z), (x, y + box_w, z), (x, y, z + box_h)])
 
         placed_items.append({
             "boxId": b["boxId"],
             "name": b["name"],
             "sku": b["sku"],
-            "posX": round(curr_x, 1),
-            "posY": round(curr_y, 1),
-            "posZ": round(curr_z, 1),
+            "posX": round(x, 1),
+            "posY": round(y, 1),
+            "posZ": round(z, 1),
             "dimL": round(box_l, 1),
             "dimW": round(box_w, 1),
             "dimH": round(box_h, 1),
+            "rotated": rotated,
             "weightKg": round(b["weight"], 1),
             "destinationStop": b["stop"],
             "isFragile": b["fragile"],
@@ -789,24 +825,38 @@ def optimize_bin_packing_3d(req: BinPackingRequest):
 
         total_loaded_weight += b["weight"]
         total_loaded_volume += (box_l * box_w * box_h) / 1_000_000.0
-        current_layer_max_h = max(current_layer_max_h, box_h)
-        current_row_max_l = max(current_row_max_l, box_l)
-        curr_y += box_w + 5.0 # 5 cm emniyet aralığı
 
-    # Aks Yükü ve Ağırlık Merkezi Hesabı (Center of Gravity along X)
-    if placed_items:
+    # Aks Yükü Dengesi: yükün ağırlık merkezi kasa ortasına yakın olmalı. Yük kabin dibinden yığıldığı için
+    # ağırlık merkezi öne kayar; sıralamayı bozmadan tüm yük bloğu kapıya doğru kaydırılarak ortaya yaklaştırılır.
+    # Aks kg'ları kaldıraç modeliyle hesaplanır: ön aks kabin altında, arka aks kasanın arka kısmında.
+    front_axle_x = truck_cfg.frontAxleXCm if truck_cfg.frontAxleXCm is not None else -100.0
+    rear_axle_x = truck_cfg.rearAxleXCm if truck_cfg.rearAxleXCm is not None else t_length * 0.85
+    wheelbase = rear_axle_x - front_axle_x
+    load_shift = 0.0
+
+    if placed_items and total_loaded_weight > 0:
         cog_x = sum((item["posX"] + item["dimL"] / 2.0) * item["weightKg"] for item in placed_items) / total_loaded_weight
-        front_axle_pct = round(max(20.0, min(80.0, (1.0 - (cog_x / t_length)) * 100)), 1)
+        target_cog = t_length / 2.0
+        free_space_at_door = t_length - max(item["posX"] + item["dimL"] for item in placed_items)
+        load_shift = round(max(0.0, min(target_cog - cog_x, free_space_at_door)), 1)
+        if load_shift > 0:
+            for item in placed_items:
+                item["posX"] = round(item["posX"] + load_shift, 1)
+            cog_x += load_shift
+        rear_share = max(0.0, min(1.0, (cog_x - front_axle_x) / wheelbase))
+        front_axle_pct = round((1.0 - rear_share) * 100, 1)
         rear_axle_pct = round(100.0 - front_axle_pct, 1)
     else:
         cog_x = t_length / 2.0
         front_axle_pct = 50.0
         rear_axle_pct = 50.0
+    front_axle_kg = round(total_loaded_weight * front_axle_pct / 100.0, 1)
+    rear_axle_kg = round(total_loaded_weight - front_axle_kg, 1)
 
     axle_status = "Dengeli (İdeal Aks Dağılımı)"
-    if front_axle_pct > 65.0:
+    if cog_x < t_length * 0.35:
         axle_status = "Ön Aksamda Aşırı Yük Riski (Frenleme dengesizliği)"
-    elif rear_axle_pct > 70.0:
+    elif cog_x > t_length * 0.65:
         axle_status = "Arka Aksamda Aşırı Yük Riski (Direksiyon hakimiyeti kaybı)"
 
     vol_util_pct = round((total_loaded_volume / truck_volume_m3) * 100, 1)
@@ -824,6 +874,9 @@ def optimize_bin_packing_3d(req: BinPackingRequest):
         "axleLoadDistribution": {
             "frontAxlePercent": front_axle_pct,
             "rearAxlePercent": rear_axle_pct,
+            "frontAxleKg": front_axle_kg,
+            "rearAxleKg": rear_axle_kg,
+            "loadShiftCm": load_shift,
             "status": axle_status
         }
     }
@@ -849,12 +902,16 @@ def optimize_bin_packing_3d(req: BinPackingRequest):
         "axleBalance": {
             "frontAxlePct": f"%{front_axle_pct}",
             "rearAxlePct": f"%{rear_axle_pct}",
+            "frontAxleKg": front_axle_kg,
+            "rearAxleKg": rear_axle_kg,
+            "loadShiftCm": load_shift,
             "status": axle_status
         },
         "placedItems": placed_items,
         "unplacedItems": unplaced_items,
         "loadingPrinciple": "FILO (First-In, Last-Out: Kapıya en yakın koliler ilk inecek duraklara ait)",
-        "aiRecommendation": f"3D Bin Packing ile {len(placed_items)} koli kasaya dengeli yerleştirildi. Kasa hacim doluluğu %{vol_util_pct}, aks dağılımı: {axle_status}."
+        "aiRecommendation": f"Köşe noktası algoritmasıyla {len(placed_items)}/{len(unpacked_boxes)} koli destekli, kırılgan ve boşaltma sırası kurallarına uygun yerleştirildi. Kasa hacim doluluğu %{vol_util_pct}, aks dağılımı: {axle_status}."
+        + (f" Aks dengesi için yük bloğu kapıya doğru {load_shift} cm kaydırıldı; kabin tarafındaki boşluk takoz/spanzet ile sabitlenmeli." if load_shift > 0 else "")
     }
 
 # -------------------------------------------------------------
