@@ -318,7 +318,15 @@ function LiveMap({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [fetchedRoutes, setFetchedRoutes] = useState({});
-  const centerPosition = [39.9334, 32.8597]; 
+  const [simSpeed, setSimSpeed] = useState(1);
+  const centerPosition = [39.9334, 32.8597];
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
+    const handleSpeed = (data) => setSimSpeed(data.speed);
+    socket.on('simulation_speed', handleSpeed);
+    return () => { socket.off('simulation_speed', handleSpeed); };
+  }, []);
 
   useEffect(() => {
     fetch(`${API_URL}/api/vehicles`).then(res => res.json()).then(data => setVehicles(data));
@@ -340,9 +348,48 @@ function LiveMap({ activeRoutes }) {
 
   const displayedRoutes = { ...fetchedRoutes, ...(activeRoutes || {}) };
 
+  const changeSpeed = async (speed) => {
+    const res = await fetch(`${API_URL}/api/simulation/speed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+      body: JSON.stringify({ speed })
+    }).catch(() => null);
+    if (!res || !res.ok) toast.error('Simülasyon hızı değiştirilemedi (yönetici yetkisi gerekir).');
+  };
+
+  const startDemo = async () => {
+    const loadingToast = toast.loading('Demo senaryosu başlatılıyor...');
+    try {
+      const res = await fetch(`${API_URL}/api/simulation/demo`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      });
+      const data = await res.json();
+      if (!res.ok) toast.error(data.detail || data.error || 'Demo başlatılamadı.', { id: loadingToast });
+      else toast.success(data.message, { id: loadingToast });
+    } catch {
+      toast.error('Sunucuya bağlanılamadı!', { id: loadingToast });
+    }
+  };
+
+  const speedButtonStyle = (active) => ({
+    padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold',
+    border: '1px solid var(--primary)', background: active ? 'var(--primary)' : 'transparent', color: active ? '#fff' : 'var(--primary)'
+  });
+
   return (
     <div style={{ height: 'calc(100vh - 150px)', width: '100%' }}>
-      <h2 style={{ marginBottom: '15px' }}>Canlı Araç Takibi</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '15px' }}>
+        <h2 style={{ margin: 0 }}>Canlı Araç Takibi</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Simülasyon:</span>
+          <button type="button" onClick={() => changeSpeed(0)} style={speedButtonStyle(simSpeed === 0)}>⏸ Duraklat</button>
+          {[1, 5, 20].map(s => (
+            <button key={s} type="button" onClick={() => changeSpeed(s)} style={speedButtonStyle(simSpeed === s)}>{s === 1 ? '▶' : '⏩'} {s}x</button>
+          ))}
+          <button type="button" onClick={startDemo} style={{ ...speedButtonStyle(false), borderColor: '#a855f7', color: '#a855f7' }}>🎬 Demo Senaryosu</button>
+        </div>
+      </div>
       <div className="card card-map" style={{ height: '100%', padding: 0, overflow: 'hidden' }}>
         <MapContainer center={centerPosition} zoom={6} scrollWheelZoom={false}>
           <TileLayer attribution='&copy; Google Maps' url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}" />

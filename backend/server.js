@@ -946,6 +946,86 @@ app.post('/api/transfer/multi-stop', authenticateToken, async (req, res) => {
 });
 
 // ==========================================
+// CANLI SİMÜLASYON KONTROLÜ (Hız + Demo Senaryosu)
+// ==========================================
+const ALLOWED_SIM_SPEEDS = [0, 1, 5, 20];
+let simulationSpeed = 1;
+
+app.get('/api/simulation', (req, res) => {
+  res.json({ speed: simulationSpeed });
+});
+
+app.post('/api/simulation/speed', authenticateToken, authorizeAdmin, (req, res) => {
+  const speed = Number(req.body.speed);
+  if (!ALLOWED_SIM_SPEEDS.includes(speed)) {
+    return sendProblem(res, 400, 'Geçersiz Hız', `Hız şunlardan biri olmalı: ${ALLOWED_SIM_SPEEDS.join(', ')}`, req);
+  }
+  simulationSpeed = speed;
+  io.emit('simulation_speed', { speed });
+  res.json({ speed });
+});
+
+// Demo senaryosu: boştaki kamyonları şehirler arası seferlere (biri duraklı) çıkarır,
+// drone'ları da kendi depolarına yakın müşterilere gösterim uçuşuna gönderir (sipariş oluşturmaz).
+const DEMO_TRUCK_PLAN = [
+  { from: 'İstanbul', stops: ['Kocaeli', 'Bursa'] }, // duraklı sefer
+  { from: 'İzmir', stops: ['Antalya'] },
+  { from: 'Ankara', stops: ['Eskişehir'] },
+  { from: 'Bursa', stops: ['İstanbul'] }
+];
+const DEMO_QTY = 10;
+
+app.post('/api/simulation/demo', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
+    const byCity = (city) => warehouses.find(w => w.name.startsWith(city));
+    const idleTrucks = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: { not: 'DRONE' } }, orderBy: { id: 'asc' } });
+    const results = [];
+
+    for (const plan of DEMO_TRUCK_PLAN) {
+      if (idleTrucks.length === 0) break;
+      const source = byCity(plan.from);
+      const stopWarehouses = plan.stops.map(byCity);
+      if (!source || stopWarehouses.some(w => !w)) continue;
+      const product = source.products.find(p => p.quantity >= DEMO_QTY * plan.stops.length && (p.weight || 2) * DEMO_QTY * plan.stops.length <= 4000);
+      if (!product) continue;
+      const vehicle = idleTrucks.shift();
+      try {
+        await executeMultiStopTransfer({
+          fromWarehouseId: source.id,
+          vehicleId: vehicle.id,
+          stops: stopWarehouses.map(w => ({ warehouseId: w.id, productId: product.id, quantity: DEMO_QTY }))
+        });
+        results.push(`🚚 ${vehicle.plate}: ${source.name} → ${stopWarehouses.map(w => w.name).join(' → ')}`);
+      } catch (err) {
+        idleTrucks.unshift(vehicle); // bu araç kullanılamadı, sıradaki plana kalsın
+        console.warn('[DEMO] Sefer başlatılamadı:', err.message);
+      }
+    }
+
+    const customers = await prisma.customer.findMany();
+    for (const w of warehouses) {
+      const customer = customers
+        .map(c => ({ c, km: calculateHaversineDistance(w.latitude, w.longitude, c.latitude, c.longitude) }))
+        .filter(x => x.km <= DRONE_MAX_RANGE_KM && x.km > 0.2)
+        .sort((a, b) => b.km - a.km)[0]?.c;
+      if (!customer) continue;
+      const mission = await tryLaunchDroneDelivery({ customer, totalWeight: 0 }, w);
+      if (mission) results.push(`🚁 ${mission.drone.plate}: ${w.name} → ${customer.name} (${mission.distanceKm} km)`);
+    }
+
+    if (results.length === 0) {
+      return sendProblem(res, 409, 'Demo Başlatılamadı', 'Boşta kamyon veya drone yok; önce mevcut seferlerin bitmesini bekleyin.', req);
+    }
+    await prisma.auditLog.create({ data: { action: 'DEMO_SENARYOSU', details: `🎬 Demo senaryosu başlatıldı: ${results.length} araç yola çıktı.` } });
+    io.emit('data_changed');
+    res.json({ message: `Demo senaryosu başladı: ${results.length} araç yola çıktı.`, launched: results });
+  } catch (error) {
+    return sendProblem(res, 500, 'Demo Başlatılamadı', error.message, req);
+  }
+});
+
+// ==========================================
 // OPTİMİZASYON VE DİJİTAL İKİZ ROUTE'LARI
 // ==========================================
 
@@ -1664,9 +1744,10 @@ setInterval(async () => {
 }, 30000);
 
 // 3. OTONOM ARAÇ HAREKET WORKER'I (Yarış Koşulları Korumalı)
+// simulationSpeed: 0 = duraklatıldı, 1/5/20 = her saniyede atılan adım çarpanı
 let isWorkerRunning = false;
 setInterval(async () => {
-  if (isWorkerRunning) return;
+  if (isWorkerRunning || simulationSpeed === 0) return;
   isWorkerRunning = true;
   try {
     const activeDeliveries = await prisma.delivery.findMany({ 
@@ -1677,7 +1758,7 @@ setInterval(async () => {
     for (const delivery of activeDeliveries) {
       if (!delivery.routeJson) continue;
       const coordinates = JSON.parse(delivery.routeJson);
-      let currentPointIndex = delivery.currentStep + delivery.pointsPerStep;
+      let currentPointIndex = delivery.currentStep + delivery.pointsPerStep * simulationSpeed;
 
       if (currentPointIndex >= delivery.totalSteps) {
         currentPointIndex = delivery.totalSteps;
