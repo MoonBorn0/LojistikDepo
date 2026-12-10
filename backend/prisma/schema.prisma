@@ -108,6 +108,7 @@ model Delivery {
   totalSteps    Int       @default(0)
   pointsPerStep Int       @default(1)
   isFlight      Boolean   @default(false)
+  orderId       Int?      // Aktarma merkezi seferinde taşınan müşteri siparişi
 
   createdAt     DateTime  @default(now())
   departedAt    DateTime  @default(now())

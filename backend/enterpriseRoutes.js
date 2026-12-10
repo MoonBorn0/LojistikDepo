@@ -273,6 +273,26 @@ async function ensureEnterpriseSeed(prisma) {
       }
     }
 
+    // 6c. Uzun mesafe aktarma için iki kargo uçağı ekle (hiç uçak yoksa): İstanbul ve Ankara depolarında
+    const planeCount = await prisma.vehicle.count({ where: { type: 'PLANE' } });
+    if (planeCount === 0) {
+      const planeBases = ['İstanbul', 'Ankara'].map(city => warehouses.find(w => w.name.startsWith(city))).filter(Boolean);
+      for (let i = 0; i < planeBases.length; i++) {
+        await prisma.vehicle.create({
+          data: {
+            plate: `UCAK-0${i + 1}`,
+            driverName: i === 0 ? 'Pilot Ayşe Kaya' : 'Pilot Murat Şen',
+            latitude: planeBases[i].latitude,
+            longitude: planeBases[i].longitude,
+            type: 'PLANE',
+            capacity: 10000.0,
+            emptyWeight: 40000.0,
+            status: 'Boşta'
+          }
+        });
+      }
+    }
+
     // 7. Sürücü (DRIVER) ve Depo Personeli (STAFF) örnek kullanıcılarını kontrol et
     const vehicles = await prisma.vehicle.findMany();
     const driverExists = await prisma.user.findUnique({ where: { username: 'sofor1' } });
@@ -308,7 +328,7 @@ async function ensureEnterpriseSeed(prisma) {
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
  */
-function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery }) {
+function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery }) {
 
   // =========================================================
   // 1. STOK HAREKET DEFTERİ (StockMovement: IN / OUT / TRANSFER / SALE / ADJUST)
@@ -764,9 +784,13 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         const sourceWarehouseId = Number(items[0]?.warehouseId);
         const sourceWarehouse = sourceWarehouseId ? await prisma.warehouse.findUnique({ where: { id: sourceWarehouseId } }) : null;
         const droneMission = await tryLaunchDroneDelivery(order, sourceWarehouse);
+        // Müşteri başka şehirdeyse: kamyon/uçakla aktarma merkezine, oradan drone ile
+        const hubMission = droneMission ? null : await tryLaunchHubDelivery(order, sourceWarehouse);
         const vehicle = droneMission
           ? droneMission.drone
-          : (await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: { not: 'DRONE' } } }) || await prisma.vehicle.findFirst({ where: { type: { not: 'DRONE' } } }));
+          : hubMission
+            ? hubMission.vehicle
+            : (await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: { notIn: ['DRONE', 'PLANE'] } } }) || await prisma.vehicle.findFirst({ where: { type: { notIn: ['DRONE', 'PLANE'] } } }));
         if (vehicle) assignedVehicleId = vehicle.id;
 
         // Sipariş kalemlerini stoktan düş ve StockMovement (OUT) oluştur
@@ -798,7 +822,9 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         }
         stepSummary = droneMission
           ? `🚁 Sipariş hafif ve yakın olduğu için ${vehicle.plate} drone'una atandı (${droneMission.distanceKm} km). Drone teslimat için havalandı.`
-          : `VRP rota optimizasyonu tamamlandı, sipariş ${vehicle ? vehicle.plate : 'filo'} aracına yüklendi ve dağıtıma çıkarıldı.`;
+          : hubMission
+            ? `🔁 Müşteri başka şehirde: sipariş ${hubMission.mode} (${vehicle.plate}) ile ${hubMission.hub.name} aktarma merkezine taşınıyor (${hubMission.distanceKm} km). Varışta drone ile teslim edilecek.`
+            : `VRP rota optimizasyonu tamamlandı, sipariş ${vehicle ? vehicle.plate : 'filo'} aracına yüklendi ve dağıtıma çıkarıldı.`;
       } else if (nextStage === 'POD_TESLIM_EDILDI') {
         stepSummary = `Sürücü mobil panelinde barkod okutuldu ve dijital teslimat imzası (PoD) alınarak sipariş eksiksiz tamamlandı.`;
       }

@@ -65,6 +65,10 @@ function App() {
       toast.success(`🚁 ${data.vehiclePlate} paketi ${data.customerName} noktasına bıraktı (${data.orderNumber || 'sipariş'}).`, { duration: 6000 });
     };
 
+    const handleHubHandoff = (data) => {
+      toast.success(`🔁 ${data.orderNumber || 'Sipariş'} ${data.hubName} aktarma merkezinde ${data.dronePlate} drone'una aktarıldı.`, { duration: 6000 });
+    };
+
     const handleProximityAlert = (data) => {
       toast.custom(() => (
         <div style={{ padding: '16px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--primary)', borderRadius: '12px', boxShadow: 'var(--card-shadow)', display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -103,9 +107,11 @@ function App() {
     socket.on('low_stock_alert', handleLowStockAlert);
     socket.on('transfer_completed', handleTransferCompleted);
     socket.on('drone_dropped', handleDroneDropped);
+    socket.on('hub_handoff', handleHubHandoff);
 
     return () => {
       socket.off('drone_dropped', handleDroneDropped);
+      socket.off('hub_handoff', handleHubHandoff);
       socket.off('new_sale', handleNewSale);
       socket.off('route_started', handleRouteStarted);
       socket.off('proximity_alert', handleProximityAlert);
