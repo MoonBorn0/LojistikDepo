@@ -2159,6 +2159,13 @@ setInterval(async () => {
           });
           io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: order.customer.name, orderNumber: order.orderNumber });
           io.emit('data_changed');
+        } else {
+          // Siparişsiz (demo) uçuş: bırakma noktasına en yakın müşteriyi bildir ki arayüzde görünsün
+          const customers = await prisma.customer.findMany();
+          const nearest = customers
+            .map(c => ({ c, km: calculateHaversineDistance(currentLat, currentLng, c.latitude, c.longitude) }))
+            .sort((a, b) => a.km - b.km)[0];
+          io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: nearest ? nearest.c.name : 'Teslimat noktası', orderNumber: null });
         }
       }
 

@@ -44,6 +44,19 @@ const svg = (glyph, size) =>
 
 const markerCache = {};
 
+// Depoda bekleyen drone: depo simgesinin sağ üst köşesinde küçük rozet (depo adını kapatmasın diye)
+let idleDroneCache;
+export function idleDroneIcon() {
+  if (!idleDroneCache) idleDroneCache = L.divIcon({
+    html: `<div class="map-marker" style="width:18px;height:18px;background:var(--mode-drone)">${svg('drone', 11)}</div>`,
+    className: 'custom-icon',
+    iconSize: [18, 18],
+    iconAnchor: [-6, 24],
+    popupAnchor: [15, -24]
+  });
+  return idleDroneCache;
+}
+
 // Araç işareti: taşıma türü rengiyle dolu daire, arızalı araç amber
 export function vehicleIcon(vehicle) {
   const broken = vehicle.status === 'Bakımda';
@@ -64,8 +77,17 @@ export function vehicleIcon(vehicle) {
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Depo işareti: kare simge + kısa ad etiketi
+// Depo işareti: kare simge + kısa ad etiketi.
+// Aynı simge önbellekten döner; her veri güncellemesinde yeni nesne üretmek Leaflet'in
+// işaretleri söküp yeniden takmasına, yani haritanın "göz kırpmasına" yol açıyordu.
+const warehouseIconCache = {};
 export function warehouseIcon(name, { showLabel = true, tone = 'var(--text-2)' } = {}) {
+  const key = `${name}|${showLabel}|${tone}`;
+  if (!warehouseIconCache[key]) warehouseIconCache[key] = buildWarehouseIcon(name, showLabel, tone);
+  return warehouseIconCache[key];
+}
+
+function buildWarehouseIcon(name, showLabel, tone) {
   const short = (name || 'Depo').split(' ')[0];
   return L.divIcon({
     html: `<div style="display:flex;flex-direction:column;align-items:center;gap:3px">

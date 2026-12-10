@@ -10,7 +10,7 @@ import OverviewDashboard from './components/OverviewDashboard';
 import DriverMobileView from './components/DriverMobileView';
 import EnterpriseERPView from './components/EnterpriseERPView';
 import LoginView from './components/LoginView';
-import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji } from './components/ui';
+import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
 import { API_URL } from './config';
@@ -294,17 +294,32 @@ function LiveMap({ activeRoutes }) {
   const [simSpeed, setSimSpeed] = useState(1);
   const [closures, setClosures] = useState([]);
   const [closeMode, setCloseMode] = useState(false);
+  const [visibleTypes, setVisibleTypes] = useState({ TRUCK: true, PLANE: true, DRONE: true });
+  const [droneDeliveries, setDroneDeliveries] = useState([]);
+  const [dronePanelOpen, setDronePanelOpen] = useState(true);
   const centerPosition = [39.0, 35.2];
 
   useEffect(() => {
     fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
     fetch(`${API_URL}/api/road-closures`).then(res => res.json()).then(data => setClosures(data)).catch(() => {});
     const handleSpeed = (data) => setSimSpeed(data.speed);
+    const handleDroneDropped = (data) => {
+      const time = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setDroneDeliveries(prev => [{
+        id: `${Date.now()}-${Math.random()}`,
+        vehiclePlate: data?.vehiclePlate || 'IHA',
+        customerName: data?.customerName || 'Müşteri',
+        orderNumber: data?.orderNumber || '',
+        time
+      }, ...prev].slice(0, 5));
+    };
     socket.on('simulation_speed', handleSpeed);
     socket.on('road_closures', setClosures);
+    socket.on('drone_dropped', handleDroneDropped);
     return () => {
       socket.off('simulation_speed', handleSpeed);
       socket.off('road_closures', setClosures);
+      socket.off('drone_dropped', handleDroneDropped);
     };
   }, []);
 
@@ -350,9 +365,16 @@ function LiveMap({ activeRoutes }) {
     return () => { socket.off('location_updated', handleLocationUpdate); };
   }, []);
 
+  const toggleType = (type) => setVisibleTypes(prev => ({ ...prev, [type]: !prev[type] }));
+  const vehicleType = (v) => (v.type === 'PLANE' ? 'PLANE' : v.type === 'DRONE' ? 'DRONE' : 'TRUCK');
+  const routeType = (route) => (route.isDrone ? 'DRONE' : route.isFlight ? 'PLANE' : 'TRUCK');
+
   const displayedRoutes = { ...fetchedRoutes, ...(activeRoutes || {}) };
   const onMap = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Bakımda');
-  const countBy = (type) => onMap.filter(v => v.type === type && v.status !== 'Bakımda').length;
+  const idleDrones = vehicles.filter(v => v.type === 'DRONE' && v.status === 'Boşta' && v.latitude != null && v.longitude != null);
+  const countBy = (type) => onMap.filter(v => vehicleType(v) === type && v.status !== 'Bakımda').length;
+  const activeDroneCount = countBy('DRONE');
+  const visibleOnMap = onMap.filter(v => visibleTypes[vehicleType(v)]);
 
   const changeSpeed = async (speed) => {
     const res = await fetch(`${API_URL}/api/simulation/speed`, {
@@ -399,12 +421,41 @@ function LiveMap({ activeRoutes }) {
         </>}
       />
 
-      <div style={{ display: 'flex', gap: '20px', alignItems: 'center', marginBottom: '10px', fontSize: '0.8125rem', flexWrap: 'wrap' }}>
-        <span className="mode mode-truck">Kamyon · {countBy('TRUCK')}</span>
-        <span className="mode mode-plane">Uçak · {countBy('PLANE')}</span>
-        <span className="mode mode-drone">Drone · {countBy('DRONE')}</span>
-        <span className="mode" style={{ color: 'var(--warn)' }}>Bakımda · {onMap.filter(v => v.status === 'Bakımda').length}</span>
-        <span className="mode" style={{ color: 'var(--crit)' }}>Kapalı yol · {closures.length}</span>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px', fontSize: '0.8125rem', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${visibleTypes.TRUCK ? 'is-active' : ''}`}
+          aria-pressed={visibleTypes.TRUCK}
+          onClick={() => toggleType('TRUCK')}
+        >
+          <span className="mode mode-truck" aria-hidden="true" />
+          Kamyon · {countBy('TRUCK')}
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${visibleTypes.PLANE ? 'is-active' : ''}`}
+          aria-pressed={visibleTypes.PLANE}
+          onClick={() => toggleType('PLANE')}
+        >
+          <span className="mode mode-plane" aria-hidden="true" />
+          Uçak · {countBy('PLANE')}
+        </button>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${visibleTypes.DRONE ? 'is-active' : ''}`}
+            aria-pressed={visibleTypes.DRONE}
+            onClick={() => toggleType('DRONE')}
+          >
+            <span className="mode mode-drone" aria-hidden="true" />
+            Drone · {activeDroneCount + idleDrones.length}
+          </button>
+          <span className="muted" style={{ fontSize: '0.75rem' }}>
+            {activeDroneCount} uçuşta / {idleDrones.length} depoda
+          </span>
+        </span>
+        <span className="mode" style={{ color: 'var(--warn)', marginLeft: '8px' }}>Bakımda · {onMap.filter(v => v.status === 'Bakımda').length}</span>
+        <span className="mode" style={{ color: 'var(--crit)', marginLeft: '8px' }}>Kapalı yol · {closures.length}</span>
       </div>
 
       <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: closeMode ? 'crosshair' : undefined }}>
@@ -420,14 +471,31 @@ function LiveMap({ activeRoutes }) {
               </Popup>
             </Circle>
           ))}
-          {Object.entries(displayedRoutes).map(([vId, route]) => route.oldPositions && route.oldPositions.length > 1 && (
+          {Object.entries(displayedRoutes).map(([vId, route]) => visibleTypes[routeType(route)] && route.oldPositions && route.oldPositions.length > 1 && (
             <Polyline key={`old-${vId}`} positions={route.oldPositions} color={cssVar('--text-3')} weight={3} dashArray="6, 8" opacity={0.8} />
           ))}
-          {uniqueRoutes(displayedRoutes).map(([vId, route]) => (
+          {uniqueRoutes(displayedRoutes).filter(([, route]) => visibleTypes[routeType(route)]).map(([vId, route]) => (
             <Polyline key={vId} positions={route.positions} {...routeStyle(route)} opacity={0.85} />
           ))}
-          {onMap.map(v => (
-            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)}>
+          {warehouses.map(w => (
+            <Marker key={w.id} position={[w.latitude, w.longitude]} icon={warehouseIcon(w.name)}>
+              <Popup>
+                <strong>{w.name}</strong><br />
+                <Link to={`/warehouse/${w.id}`}>Depo raporunu aç</Link>
+              </Popup>
+            </Marker>
+          ))}
+          {visibleTypes.DRONE && idleDrones.map(v => (
+            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={idleDroneIcon()} opacity={0.8} zIndexOffset={100}>
+              <Popup>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}><Plate value={v.plate} /> <Mode type={v.type} /></div>
+                <div>Depoda bekliyor</div>
+                <div className="muted">Menzil 15 km · en fazla 5 kg</div>
+              </Popup>
+            </Marker>
+          ))}
+          {visibleOnMap.map(v => (
+            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)} zIndexOffset={200}>
               <Popup>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}><Plate value={v.plate} /> <Mode type={v.type} /></div>
                 <div>Durum: {v.status}</div>
@@ -442,15 +510,59 @@ function LiveMap({ activeRoutes }) {
               </Popup>
             </Marker>
           ))}
-          {warehouses.map(w => (
-            <Marker key={w.id} position={[w.latitude, w.longitude]} icon={warehouseIcon(w.name)}>
-              <Popup>
-                <strong>{w.name}</strong><br />
-                <Link to={`/warehouse/${w.id}`}>Depo raporunu aç</Link>
-              </Popup>
-            </Marker>
-          ))}
         </MapContainer>
+
+        <div
+          className="panel"
+          style={{
+            position: 'absolute',
+            top: '12px',
+            right: '12px',
+            zIndex: 500,
+            width: dronePanelOpen ? '272px' : 'auto',
+            maxWidth: 'calc(100% - 24px)',
+            padding: '10px 12px',
+            boxShadow: 'var(--shadow-pop)',
+            cursor: 'default'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', fontWeight: 600 }}>
+              <span className="mode mode-drone" aria-hidden="true" />
+              Drone teslimatları{droneDeliveries.length > 0 ? ` (${droneDeliveries.length})` : ''}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-expanded={dronePanelOpen}
+              onClick={() => setDronePanelOpen(o => !o)}
+              style={{ height: '24px', padding: '0 6px', color: 'var(--text-2)' }}
+            >
+              {dronePanelOpen ? 'Gizle' : 'Aç'}
+            </button>
+          </div>
+          {dronePanelOpen && (
+            droneDeliveries.length === 0 ? (
+              <p className="muted" style={{ fontSize: '0.75rem', marginTop: '8px', lineHeight: 1.45 }}>
+                Henüz drone teslimatı yok. Demo senaryosu drone uçuşlarını da başlatır.
+              </p>
+            ) : (
+              <ul style={{ listStyle: 'none', marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {droneDeliveries.map(d => (
+                  <li key={d.id} style={{ paddingTop: '6px', borderTop: '1px solid var(--line)', fontSize: '0.75rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <span className="mono" style={{ fontWeight: 600, color: 'var(--mode-drone)' }}>{d.vehiclePlate}</span>
+                      <span className="mono muted">{d.time}</span>
+                    </div>
+                    <div style={{ color: 'var(--text-1)', marginTop: '2px' }}>
+                      {d.customerName}{d.orderNumber ? <span className="muted"> · {d.orderNumber}</span> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+        </div>
       </div>
     </div>
   );
