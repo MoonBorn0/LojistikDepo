@@ -45,43 +45,27 @@ export default function DigitalTwinConsole() {
 
   const getRiskColor = (level) => {
     switch (level) {
-      case 'DÜŞÜK': return '#10b981';
-      case 'ORTA': return '#f59e0b';
-      case 'KRİTİK': return '#ef4444';
-      default: return '#6366f1';
+      case 'DÜŞÜK': return 'var(--ok)';
+      case 'ORTA': return 'var(--warn)';
+      case 'KRİTİK': return 'var(--crit)';
+      default: return 'var(--violet)';
     }
   };
 
   return (
-    <div style={{ padding: '24px', maxWidth: '1400px', margin: '0 auto' }}>
+    <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
         <div>
-          <h1 style={{ color: 'var(--primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Cpu size={32} /> Dijital İkiz (Digital Twin) & What-If Simülasyonu
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '6px 0 0 0' }}>
-            Gerçek operasyonu durdurmadan, sanal ikiz üzerinde kriz senaryolarını test edin ve darboğazları önceden görün.
-          </p>
+          <h1>Senaryo analizi</h1>
+          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Talep artışı, yakıt fiyatı, araç arızası ve depo kapanması gibi senaryoları gerçek operasyonu etkilemeden dener.</p>
         </div>
 
         <button
           onClick={runSimulation}
           disabled={loading}
-          style={{
-            padding: '12px 24px',
-            background: loading ? 'var(--text-muted)' : 'var(--primary)',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '8px',
-            fontWeight: 'bold',
-            cursor: loading ? 'not-allowed' : 'pointer',
-            fontSize: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}
+          className="btn btn-primary"
         >
-          <Activity size={18} /> {loading ? 'Sanal Model Simüle Ediliyor...' : '🔮 What-If Simülasyonunu Koştur'}
+          <Activity size={18} /> {loading ? 'Senaryo hesaplanıyor...' : 'Senaryoyu çalıştır'}
         </button>
       </div>
 
@@ -95,7 +79,7 @@ export default function DigitalTwinConsole() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <label style={{ fontSize: '0.9rem', fontWeight: 'bold' }}>📈 Beklenen Talep / Sipariş Artışı:</label>
+                <label style={{ fontSize: '0.9rem', fontWeight: 'bold' }}> Beklenen Talep / Sipariş Artışı:</label>
                 <span style={{ color: 'var(--primary)', fontWeight: 'bold' }}>%{Math.round((demandMultiplier - 1) * 100)}</span>
               </div>
               <input
@@ -111,8 +95,8 @@ export default function DigitalTwinConsole() {
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <label style={{ fontSize: '0.9rem', fontWeight: 'bold' }}>⛽ Akaryakıt / Lojistik Maliyet Artışı:</label>
-                <span style={{ color: '#f59e0b', fontWeight: 'bold' }}>%{Math.round((fuelCostMultiplier - 1) * 100)}</span>
+                <label style={{ fontSize: '0.9rem', fontWeight: 'bold' }}> Akaryakıt / Lojistik Maliyet Artışı:</label>
+                <span style={{ color: 'var(--warn)', fontWeight: 'bold' }}>%{Math.round((fuelCostMultiplier - 1) * 100)}</span>
               </div>
               <input
                 type="range"
@@ -126,9 +110,7 @@ export default function DigitalTwinConsole() {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.9rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
-                🚨 Kaza / Arıza Senaryosu (Devre Dışı Araç):
-              </label>
+              <label style={{ fontSize: '0.9rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}> Kaza / Arıza Senaryosu (Devre Dışı Araç): </label>
               <select
                 value={brokenVehicle}
                 onChange={(e) => setBrokenVehicle(e.target.value)}
@@ -141,9 +123,7 @@ export default function DigitalTwinConsole() {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.9rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
-                🏢 Depo Kapanma Senaryosu:
-              </label>
+              <label style={{ fontSize: '0.9rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}> Depo Kapanma Senaryosu: </label>
               <select
                 value={closedWarehouse}
                 onChange={(e) => setClosedWarehouse(e.target.value)}
@@ -169,16 +149,16 @@ export default function DigitalTwinConsole() {
                   </h1>
                 </div>
 
-                <div className="card" style={{ textAlign: 'center', borderTop: '4px solid #6366f1' }}>
+                <div className="card" style={{ textAlign: 'center', borderTop: '4px solid var(--violet)' }}>
                   <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Tahmini Toplam Maliyet</span>
-                  <h2 style={{ margin: '12px 0 0 0', color: 'var(--primary)' }}>
+                  <h2 style={{ margin: '12px 0 0 0' }}>
                     ₺{simResult.estimatedCostTL.toLocaleString('tr-TR')}
                   </h2>
                 </div>
 
-                <div className="card" style={{ textAlign: 'center', borderTop: '4px solid #f59e0b' }}>
+                <div className="card" style={{ textAlign: 'center', borderTop: '4px solid var(--warn)' }}>
                   <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Ortalama Teslimat Gecikmesi</span>
-                  <h2 style={{ margin: '12px 0 0 0', color: '#f59e0b' }}>
+                  <h2 style={{ margin: '12px 0 0 0', color: 'var(--warn)' }}>
                     +{simResult.estimatedAvgDelayHours} Saat
                   </h2>
                 </div>
@@ -187,12 +167,12 @@ export default function DigitalTwinConsole() {
               {/* Erken Uyarılar ve Yapay Zeka Tavsiyesi */}
               <div className="card">
                 <h3 style={{ margin: '0 0 12px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <AlertTriangle size={20} color={getRiskColor(simResult.riskLevel)} /> 
+                  <AlertTriangle size={20} style={{ color: getRiskColor(simResult.riskLevel) }} /> 
                   Sanal İkiz Tarafından Tespit Edilen Darboğazlar
                 </h3>
 
                 {simResult.warnings.length === 0 ? (
-                  <p style={{ color: '#10b981' }}>Mükemmel! Bu senaryoda sistem hiçbir darboğaza girmeden çalışabilir.</p>
+                  <p style={{ color: 'var(--ok)' }}>Mükemmel! Bu senaryoda sistem hiçbir darboğaza girmeden çalışabilir.</p>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {simResult.warnings.map((w, idx) => (
@@ -201,8 +181,8 @@ export default function DigitalTwinConsole() {
                   </ul>
                 )}
 
-                <div style={{ marginTop: '16px', padding: '12px', background: 'var(--surface-light)', borderRadius: '8px', borderLeft: '4px solid var(--primary)' }}>
-                  <b>💡 Dijital İkiz Stratejik Tavsiyesi:</b>
+                <div style={{ marginTop: '16px', padding: '12px', background: 'var(--surface-light)', borderRadius: '8px' }}>
+                  <b> Dijital İkiz Stratejik Tavsiyesi:</b>
                   <p style={{ margin: '4px 0 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
                     {simResult.recommendation}
                   </p>

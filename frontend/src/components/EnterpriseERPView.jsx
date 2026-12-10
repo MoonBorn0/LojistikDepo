@@ -3,9 +3,11 @@ import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import {
   Layers, ArrowRight, RefreshCw, Download, Plus, CheckCircle, AlertTriangle,
-  Truck, Warehouse, Users, Bell, Calendar, Edit3, Trash2, ShoppingCart, Package, ShieldAlert
+  Truck, Warehouse, Users, Bell, Calendar, Edit3, Trash2, ShoppingCart, Package, ShieldAlert,
+  Workflow, ArrowLeftRight, CalendarClock, Settings2, BarChart3
 } from 'lucide-react';
 import { API_URL } from '../config';
+import { PageHeader } from './ui';
 
 export default function EnterpriseERPView({ warehouses: initialWarehouses = [], vehicles: initialVehicles = [], role = 'ADMIN' }) {
   const navigate = useNavigate();
@@ -267,7 +269,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       });
       const data = await res.json();
       if (!res.ok) return toast.error(data.error || 'Mal kabul yapılamadı');
-      toast.success('📥 Mal kabul tamamlandı, depo stoğu ve Lot/SKT güncellendi!');
+      toast.success('Mal kabul tamamlandı, depo stoğu ve Lot/SKT güncellendi!');
       loadSupplyChain();
       loadMovements(true);
       loadFefo();
@@ -366,51 +368,38 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   };
 
   const WORKFLOW_STEPS = [
-    { key: 'SIPARIS_ALINDI', label: '1. Sipariş Alındı', route: null },
-    { key: 'TSP_TOPLAMA', label: '2. TSP Toplama (FEFO)', route: '/warehouse-picking' },
-    { key: 'BIN_PACKING_3D', label: '3. 3D Kamyon Yükleme', route: '/bin-packing' },
-    { key: 'VRP_DAGITIM', label: '4. VRP Rota Dağıtım', route: '/cvrp' },
-    { key: 'POD_TESLIM_EDILDI', label: '5. İmzalı Teslimat (PoD)', route: '/driver' }
+    { key: 'SIPARIS_ALINDI', label: 'Sipariş alındı', route: null },
+    { key: 'TSP_TOPLAMA', label: 'Depoda toplama', route: '/warehouse-picking' },
+    { key: 'BIN_PACKING_3D', label: 'Araca yükleme', route: '/cvrp' },
+    { key: 'VRP_DAGITIM', label: 'Dağıtım', route: '/cvrp' },
+    { key: 'POD_TESLIM_EDILDI', label: 'İmzalı teslim', route: '/driver' }
   ];
 
   return (
-    <div style={{ maxWidth: '1450px', margin: '0 auto', paddingBottom: '40px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ margin: 0, color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '1.6rem' }}>
-            <Layers size={28} /> Kurumsal ERP, Tedarik Zinciri & Uçtan Uca Operasyon Merkezi
-          </h1>
-          <p style={{ margin: '4px 0 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-            Uçtan uca sipariş akışı, stok hareket defteri, dış tedarikçi satın alma (PO), FEFO/SKT yönetimi, RBAC/IDOR yetkilendirme ve raporlama.
-          </p>
-        </div>
-      </div>
+    <div>
+      <PageHeader
+        title="Sipariş ve tedarik"
+        description="Müşteri siparişlerinin uçtan uca akışı, stok hareketleri, tedarikçi siparişleri ve son kullanma tarihi takibi."
+      />
 
-      {/* Sekme Menüsü */}
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
+      <div className="tabs" role="tablist">
         {[
-          { id: 'pipeline', label: '🔄 1. Uçtan Uca Sipariş Akışı' },
-          { id: 'movements', label: '📒 2. Stok Hareket Defteri' },
-          { id: 'supply', label: '🛒 3. Tedarikçi & Satın Alma (PO)' },
-          { id: 'fefo', label: '⏳ 4. Lot & SKT (FEFO) Takibi' },
-          { id: 'crud', label: '🛠️ 5. CRUD & Depo/Rol Yetkileri' },
-          { id: 'reports', label: '📊 6. Raporlama & Bildirimler' }
+          { id: 'pipeline', label: 'Sipariş akışı', icon: Workflow },
+          { id: 'movements', label: 'Stok hareketleri', icon: ArrowLeftRight },
+          { id: 'supply', label: 'Tedarikçi siparişleri', icon: ShoppingCart },
+          { id: 'fefo', label: 'Lot ve SKT', icon: CalendarClock },
+          { id: 'crud', label: 'Depo, ürün ve kullanıcılar', icon: Settings2 },
+          { id: 'reports', label: 'Raporlar', icon: BarChart3 }
         ].map(tab => (
           <button
             key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            className={activeTab === tab.id ? 'is-active' : ''}
             onClick={() => setActiveTab(tab.id)}
-            style={{
-              padding: '10px 16px',
-              borderRadius: '10px',
-              border: activeTab === tab.id ? '1px solid var(--primary)' : '1px solid var(--border)',
-              background: activeTab === tab.id ? 'var(--primary)' : 'rgba(255,255,255,0.03)',
-              color: activeTab === tab.id ? '#fff' : 'var(--text-main)',
-              fontWeight: 'bold',
-              cursor: 'pointer',
-              fontSize: '0.85rem'
-            }}
           >
-            {tab.label}
+            <tab.icon size={15} /> {tab.label}
           </button>
         ))}
       </div>
@@ -420,39 +409,37 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       {/* ========================================================= */}
       {activeTab === 'pipeline' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div className="card" style={{ borderLeft: '4px solid var(--primary)' }}>
-            <h3 style={{ marginTop: 0, color: 'var(--primary)' }}>➕ Yeni Uçtan Uca Müşteri Siparişi Başlat</h3>
+          <div className="panel">
+            <div className="panel-header"><h2>Yeni müşteri siparişi</h2></div>
             <form onSubmit={handleCreateOrder} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', alignItems: 'end' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem' }}>Müşteri Noktası</label>
-                <select required value={newOrder.customerId} onChange={e => setNewOrder({ ...newOrder, customerId: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '6px' }}>
-                  <option value="">Müşteri Seçin...</option>
+              <div className="field">
+                <label>Müşteri</label>
+                <select required value={newOrder.customerId} onChange={e => setNewOrder({ ...newOrder, customerId: e.target.value })}>
+                  <option value="">Seçin</option>
                   {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
-              <div>
-                <label style={{ fontSize: '0.8rem' }}>Çıkış Deposu</label>
-                <select required value={newOrder.warehouseId} onChange={e => setNewOrder({ ...newOrder, warehouseId: e.target.value, productId: '' })} style={{ width: '100%', padding: '8px', borderRadius: '6px' }}>
-                  <option value="">Depo Seçin...</option>
+              <div className="field">
+                <label>Çıkış deposu</label>
+                <select required value={newOrder.warehouseId} onChange={e => setNewOrder({ ...newOrder, warehouseId: e.target.value, productId: '' })}>
+                  <option value="">Seçin</option>
                   {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
               </div>
-              <div>
-                <label style={{ fontSize: '0.8rem' }}>Sipariş Ürünü</label>
-                <select required value={newOrder.productId} onChange={e => setNewOrder({ ...newOrder, productId: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '6px' }}>
-                  <option value="">Ürün Seçin...</option>
+              <div className="field">
+                <label>Ürün</label>
+                <select required value={newOrder.productId} onChange={e => setNewOrder({ ...newOrder, productId: e.target.value })}>
+                  <option value="">Seçin</option>
                   {(warehouses.find(w => w.id == newOrder.warehouseId)?.products || allProducts).map(p => (
                     <option key={p.id} value={p.id}>{p.name} (Stok: {p.quantity}, Lot: {p.lotNumber || 'STD'})</option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label style={{ fontSize: '0.8rem' }}>Adet</label>
-                <input type="number" min="1" required value={newOrder.quantity} onChange={e => setNewOrder({ ...newOrder, quantity: parseInt(e.target.value) || 1 })} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
+              <div className="field">
+                <label>Adet</label>
+                <input type="number" min="1" required value={newOrder.quantity} onChange={e => setNewOrder({ ...newOrder, quantity: parseInt(e.target.value) || 1 })} />
               </div>
-              <button type="submit" style={{ padding: '10px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
-                🚀 Sipariş Akışını Başlat
-              </button>
+              <button type="submit" className="btn btn-primary">Siparişi oluştur</button>
             </form>
           </div>
 
@@ -462,64 +449,47 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               const currentIdx = Math.max(0, WORKFLOW_STEPS.findIndex(s => s.key === currentStage));
 
               return (
-                <div key={order.id} className="card" style={{ padding: '18px' }}>
+                <div key={order.id} className="panel" style={{ padding: '14px 16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
-                    <div>
-                      <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1.05rem' }}>
-                        {order.orderNumber || `ORD-2026-00${order.id}`}
-                      </span>
-                      <span style={{ marginLeft: '10px', fontWeight: 600 }}>{order.customer?.name || 'Kurumsal Müşteri'}</span>
-                      <span style={{ marginLeft: '10px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                        ({order.totalWeight || 50} kg • Depo: {order.warehouseName || 'Merkez Depo'})
-                      </span>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', flexWrap: 'wrap' }}>
+                      <span className="mono" style={{ fontWeight: 600 }}>{order.orderNumber || `ORD-2026-00${order.id}`}</span>
+                      <span style={{ fontWeight: 500 }}>{order.customer?.name || 'Kurumsal müşteri'}</span>
+                      <span className="muted" style={{ fontSize: '0.8125rem' }}>{order.totalWeight || 50} kg · {order.warehouseName || 'Merkez depo'}</span>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      {currentIdx < WORKFLOW_STEPS.length - 1 ? (
-                        <button
-                          onClick={() => handleAdvanceOrder(order.id)}
-                          style={{ padding: '7px 14px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.82rem' }}
-                        >
-                          Sonraki Aşamaya İlerlet ➔
-                        </button>
-                      ) : (
-                        <span style={{ padding: '5px 12px', background: 'rgba(16,185,129,0.15)', color: '#10b981', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem' }}>
-                          ✓ Uçtan Uca Tamamlandı ({order.recipientName || 'İmzalı PoD'})
-                        </span>
-                      )}
-                    </div>
+                    {currentIdx < WORKFLOW_STEPS.length - 1 ? (
+                      <button type="button" className="btn btn-sm" onClick={() => handleAdvanceOrder(order.id)}>
+                        {WORKFLOW_STEPS[currentIdx + 1].label} adımına geç <ArrowRight size={14} />
+                      </button>
+                    ) : (
+                      <span className="badge badge-ok">Teslim edildi · {order.recipientName || 'imzalı'}</span>
+                    )}
                   </div>
 
-                  {/* 5 Aşamalı Pipeline Çubuğu */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '8px' }}>
+                  {/* 5 adımlı sipariş akışı */}
+                  <ol style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', listStyle: 'none', gap: '0' }}>
                     {WORKFLOW_STEPS.map((step, idx) => {
-                      const done = idx <= currentIdx;
-                      const active = idx === currentIdx;
+                      const done = idx < currentIdx || currentIdx === WORKFLOW_STEPS.length - 1;
+                      const active = idx === currentIdx && !done;
+                      const color = done ? 'var(--ok)' : active ? 'var(--accent)' : 'var(--text-3)';
                       return (
-                        <div
-                          key={step.key}
-                          onClick={() => step.route && navigate(step.route)}
-                          style={{
-                            padding: '10px',
-                            borderRadius: '8px',
-                            border: active ? '2px solid #00e5ff' : (done ? '1px solid #10b981' : '1px solid var(--border)'),
-                            background: done ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255,255,255,0.02)',
-                            cursor: step.route ? 'pointer' : 'default',
-                            textAlign: 'center'
-                          }}
-                          title={step.route ? 'İlgili modülü açmak için tıklayın' : ''}
-                        >
-                          <div style={{ fontSize: '0.78rem', fontWeight: 'bold', color: done ? '#10b981' : 'var(--text-muted)' }}>
-                            {done ? '✓ ' : ''}{step.label}
-                          </div>
-                          {step.route && (
-                            <div style={{ fontSize: '0.7rem', color: 'var(--primary)', marginTop: '4px' }}>
-                              Modülü Aç ↗
-                            </div>
-                          )}
-                        </div>
+                        <li key={step.key} style={{ position: 'relative', paddingTop: '4px' }}>
+                          <div style={{ position: 'absolute', top: '15px', left: '26px', right: 0, height: '2px', background: idx < WORKFLOW_STEPS.length - 1 ? (idx < currentIdx ? 'var(--ok)' : 'var(--line)') : 'transparent' }} />
+                          <button
+                            type="button"
+                            onClick={() => step.route && navigate(step.route)}
+                            disabled={!step.route}
+                            title={step.route ? 'İlgili ekranı aç' : undefined}
+                            style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface)', border: 'none', padding: '0 10px 0 0', color: 'inherit', opacity: 1, cursor: step.route ? 'pointer' : 'default', textAlign: 'left' }}
+                          >
+                            <span style={{ width: '22px', height: '22px', borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: '0.7rem', fontWeight: 600, background: done ? 'var(--ok)' : active ? 'var(--accent)' : 'var(--surface-3)', color: done || active ? '#fff' : 'var(--text-2)', flexShrink: 0 }}>
+                              {done ? <CheckCircle size={13} /> : idx + 1}
+                            </span>
+                            <span style={{ fontSize: '0.8125rem', fontWeight: active ? 600 : 500, color: active ? 'var(--text-1)' : color }}>{step.label}</span>
+                          </button>
+                        </li>
                       );
                     })}
-                  </div>
+                  </ol>
                 </div>
               );
             })}
@@ -532,8 +502,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       {/* ========================================================= */}
       {activeTab === 'movements' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div className="card" style={{ borderLeft: '4px solid #10b981' }}>
-            <h3 style={{ marginTop: 0, color: '#10b981' }}>📝 Stok Hareketi İşle (Giriş / Çıkış / Sayım Düzeltme - ADJUST)</h3>
+          <div className="card" >
+            <h3 style={{ marginTop: 0 }}> Stok Hareketi İşle (Giriş / Çıkış / Sayım Düzeltme - ADJUST)</h3>
             <form onSubmit={handleStockAdjust} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', alignItems: 'end' }}>
               <div>
                 <label style={{ fontSize: '0.8rem' }}>Ürün Seçin</label>
@@ -560,7 +530,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 <label style={{ fontSize: '0.8rem' }}>Açıklama / Not</label>
                 <input type="text" placeholder="Örn: Periyodik envanter sayımı" value={adjustForm.notes} onChange={e => setAdjustForm({ ...adjustForm, notes: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
               </div>
-              <button type="submit" style={{ padding: '10px 16px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
+              <button type="submit" className="btn btn-primary">
                 Hareketi Kaydet
               </button>
             </form>
@@ -568,7 +538,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
 
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0 }}>📒 Stok Hareket Defteri (İzlenebilirlik & AI Veri Kaynağı)</h3>
+              <h3 style={{ margin: 0 }}> Stok Hareket Defteri (İzlenebilirlik & AI Veri Kaynağı)</h3>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <select value={movementFilter.type} onChange={e => setMovementFilter({ ...movementFilter, type: e.target.value })} style={{ padding: '6px 10px', borderRadius: '6px' }}>
                   <option value="ALL">Tüm Hareket Tipleri</option>
@@ -599,10 +569,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                       m.notes || '-'
                     ])
                   )}
-                  style={{ padding: '6px 12px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
-                >
-                  📥 Excel (CSV) İndir
-                </button>
+                  style={{ padding: '6px 12px', background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+                > Excel (CSV) İndir </button>
               </div>
             </div>
 
@@ -622,7 +590,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 </thead>
                 <tbody>
                   {movements.map(m => (
-                    <tr key={m.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <tr key={m.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
                       <td style={{ padding: '10px', fontFamily: 'monospace' }}>#{m.id}</td>
                       <td style={{ padding: '10px' }}>{new Date(m.createdAt).toLocaleString('tr-TR')}</td>
                       <td style={{ padding: '10px' }}>{m.warehouse?.name}</td>
@@ -635,14 +603,14 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                           borderRadius: '4px',
                           fontSize: '0.75rem',
                           fontWeight: 'bold',
-                          background: m.type.includes('IN') ? 'rgba(16,185,129,0.15)' : (m.type === 'SALE' ? 'rgba(59,130,246,0.15)' : 'rgba(245,158,11,0.15)'),
-                          color: m.type.includes('IN') ? '#10b981' : (m.type === 'SALE' ? '#60a5fa' : '#fbbf24')
+                          background: m.type.includes('IN') ? 'var(--ok-soft)' : (m.type === 'SALE' ? 'var(--accent-soft)' : 'var(--warn-soft)'),
+                          color: m.type.includes('IN') ? 'var(--ok)' : (m.type === 'SALE' ? 'var(--accent)' : 'var(--warn)')
                         }}>
                           {m.type}
                         </span>
                       </td>
                       <td style={{ padding: '10px', fontWeight: 'bold' }}>{m.quantity} Adet</td>
-                      <td style={{ padding: '10px', color: '#10b981' }}>₺{Number(m.totalAmount || 0).toLocaleString('tr-TR')}</td>
+                      <td style={{ padding: '10px', color: 'var(--ok)' }}>₺{Number(m.totalAmount || 0).toLocaleString('tr-TR')}</td>
                       <td style={{ padding: '10px', color: 'var(--text-muted)' }}>{m.reference} — {m.notes}</td>
                     </tr>
                   ))}
@@ -654,7 +622,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <div style={{ textAlign: 'center', marginTop: '14px' }}>
                 <button
                   onClick={() => loadMovements(false, movementCursor)}
-                  style={{ padding: '8px 20px', background: 'rgba(255,255,255,0.08)', color: '#fff', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer' }}
+                  style={{ padding: '8px 20px', background: 'var(--surface-2)', color: '#fff', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer' }}
                 >
                   Daha Fazla Yükle (Keyset Cursor #{movementCursor})
                 </button>
@@ -671,7 +639,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '20px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div className="card">
-              <h3 style={{ marginTop: 0, color: 'var(--primary)' }}>🛒 Dış Tedarikçiden Satın Alma Siparişi (PO) Aç</h3>
+              <h3 style={{ marginTop: 0 }}> Dış Tedarikçiden Satın Alma Siparişi (PO) Aç</h3>
               <form onSubmit={handleCreatePo} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <select required value={newPo.supplierId} onChange={e => setNewPo({ ...newPo, supplierId: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }}>
                   <option value="">Tedarikçi Seçin...</option>
@@ -695,7 +663,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                   <input type="text" placeholder="Lot No (Örn: LOT-2026-B9)" value={newPo.lotNumber} onChange={e => setNewPo({ ...newPo, lotNumber: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                   <input type="date" value={newPo.expiryDate} onChange={e => setNewPo({ ...newPo, expiryDate: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} title="Son Kullanma Tarihi (SKT)" />
                 </div>
-                <button type="submit" style={{ padding: '10px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
+                <button type="submit" className="btn btn-primary">
                   Satın Alma Siparişi Oluştur
                 </button>
               </form>
@@ -703,14 +671,14 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
 
             {role === 'ADMIN' && (
               <div className="card">
-                <h3 style={{ marginTop: 0 }}>🏢 Yeni Tedarikçi Firma Ekle</h3>
+                <h3 style={{ marginTop: 0 }}> Yeni Tedarikçi Firma Ekle</h3>
                 <form onSubmit={handleCreateSupplier} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <input type="text" required placeholder="Firma Adı" value={newSupplier.name} onChange={e => setNewSupplier({ ...newSupplier, name: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <input type="text" placeholder="İlgili Kişi" value={newSupplier.contactName} onChange={e => setNewSupplier({ ...newSupplier, contactName: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                     <input type="text" placeholder="Telefon" value={newSupplier.phone} onChange={e => setNewSupplier({ ...newSupplier, phone: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                   </div>
-                  <button type="submit" style={{ padding: '9px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
+                  <button type="submit" className="btn btn-primary">
                     Tedarikçiyi Kaydet
                   </button>
                 </form>
@@ -719,10 +687,10 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
           </div>
 
           <div className="card">
-            <h3 style={{ marginTop: 0 }}>📦 Satın Alma Siparişleri (PO) ve Mal Kabul</h3>
+            <h3 style={{ marginTop: 0 }}> Satın Alma Siparişleri (PO) ve Mal Kabul</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {purchaseOrders.map(po => (
-                <div key={po.id} style={{ padding: '14px', borderRadius: '10px', border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                <div key={po.id} style={{ padding: '14px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                   <div>
                     <div style={{ fontWeight: 'bold', color: 'var(--primary)' }}>
                       {po.poNumber} — {po.supplier?.name}
@@ -736,16 +704,14 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                   </div>
                   <div>
                     {po.status === 'TESLIM_ALINDI' ? (
-                      <span style={{ padding: '6px 12px', borderRadius: '6px', background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 'bold', fontSize: '0.8rem' }}>
+                      <span style={{ padding: '6px 12px', borderRadius: '6px', background: 'var(--ok-soft)', color: 'var(--ok)', fontWeight: 'bold', fontSize: '0.8rem' }}>
                         ✓ Depoya Teslim Alındı
                       </span>
                     ) : (
                       <button
                         onClick={() => handleReceivePo(po.id)}
-                        style={{ padding: '8px 14px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.82rem' }}
-                      >
-                        📥 Mal Kabul Yap (Stoğa Ekle)
-                      </button>
+                        style={{ padding: '8px 14px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.82rem' }}
+                      > Mal Kabul Yap (Stoğa Ekle) </button>
                     )}
                   </div>
                 </div>
@@ -762,7 +728,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
             <div>
-              <h3 style={{ margin: 0 }}>⏳ FEFO (First-Expired, First-Out) Lot & Son Kullanma Tarihi Sıralaması</h3>
+              <h3 style={{ margin: 0 }}> FEFO (First-Expired, First-Out) Lot & Son Kullanma Tarihi Sıralaması</h3>
               <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 Soğuk zincir ve raf ömürlü ürünler SKT yakınlığına göre otomatik sıralanır; sevkiyatta en yakın SKT'li Lot önceliklendirilir.
               </p>
@@ -785,16 +751,16 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               </thead>
               <tbody>
                 {fefoProducts.map(p => (
-                  <tr key={p.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                  <tr key={p.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
                     <td style={{ padding: '10px', fontWeight: 'bold' }}>#{p.fefoRank}</td>
                     <td style={{ padding: '10px' }}>{p.warehouse?.name}</td>
                     <td style={{ padding: '10px' }}>
                       <b>{p.name}</b> <span style={{ color: 'var(--text-muted)' }}>({p.sku})</span>
-                      {p.requiresCold && <span style={{ marginLeft: '6px', color: '#38bdf8', fontSize: '0.75rem' }}>❄️ Soğuk Zincir</span>}
+                      {p.requiresCold && <span style={{ marginLeft: '6px', color: 'var(--accent)', fontSize: '0.75rem' }}> Soğuk Zincir</span>}
                     </td>
                     <td style={{ padding: '10px', fontFamily: 'monospace' }}>{p.lotNumber || 'LOT-STD'}</td>
                     <td style={{ padding: '10px' }}>{p.expiryDate ? new Date(p.expiryDate).toLocaleDateString('tr-TR') : '-'}</td>
-                    <td style={{ padding: '10px', fontWeight: 'bold', color: p.daysRemaining <= 15 ? '#ef4444' : (p.daysRemaining <= 45 ? '#f59e0b' : '#10b981') }}>
+                    <td style={{ padding: '10px', fontWeight: 'bold', color: p.daysRemaining <= 15 ? 'var(--crit)' : (p.daysRemaining <= 45 ? 'var(--warn)' : 'var(--ok)') }}>
                       {p.daysRemaining} Gün
                     </td>
                     <td style={{ padding: '10px' }}>{p.quantity} Adet</td>
@@ -804,8 +770,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                         borderRadius: '6px',
                         fontSize: '0.75rem',
                         fontWeight: 'bold',
-                        background: p.daysRemaining <= 15 ? 'rgba(239,68,68,0.15)' : (p.daysRemaining <= 45 ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)'),
-                        color: p.daysRemaining <= 15 ? '#ef4444' : (p.daysRemaining <= 45 ? '#fbbf24' : '#10b981')
+                        background: p.daysRemaining <= 15 ? 'var(--crit-soft)' : (p.daysRemaining <= 45 ? 'var(--warn-soft)' : 'var(--ok-soft)'),
+                        color: p.daysRemaining <= 15 ? 'var(--crit)' : (p.daysRemaining <= 45 ? 'var(--warn)' : 'var(--ok)')
                       }}>
                         {p.fefoStatus}
                       </span>
@@ -825,9 +791,9 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Ürün Düzenleme (PUT) */}
           <div className="card">
-            <h3 style={{ marginTop: 0, color: 'var(--primary)' }}>✏️ Ürün Düzenleme (PUT /api/products/:id)</h3>
+            <h3 style={{ marginTop: 0 }}> Ürün Düzenleme (PUT /api/products/:id)</h3>
             {editingProduct ? (
-              <form onSubmit={handleUpdateProduct} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', alignItems: 'end', marginBottom: '16px', padding: '14px', background: 'rgba(59,130,246,0.08)', borderRadius: '10px' }}>
+              <form onSubmit={handleUpdateProduct} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', alignItems: 'end', marginBottom: '16px', padding: '14px', background: 'var(--accent-soft)', borderRadius: '8px' }}>
                 <div>
                   <label style={{ fontSize: '0.75rem' }}>Ürün Adı</label>
                   <input type="text" value={editingProduct.name} onChange={e => setEditingProduct({ ...editingProduct, name: e.target.value })} style={{ width: '100%', padding: '7px', borderRadius: '6px' }} />
@@ -849,8 +815,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                   <input type="text" value={editingProduct.lotNumber || ''} onChange={e => setEditingProduct({ ...editingProduct, lotNumber: e.target.value })} style={{ width: '100%', padding: '7px', borderRadius: '6px' }} />
                 </div>
                 <div style={{ display: 'flex', gap: '6px' }}>
-                  <button type="submit" style={{ flex: 1, padding: '8px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Kaydet</button>
-                  <button type="button" onClick={() => setEditingProduct(null)} style={{ padding: '8px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>İptal</button>
+                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>Kaydet</button>
+                  <button type="button" onClick={() => setEditingProduct(null)} style={{ padding: '8px', background: 'var(--crit)', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>İptal</button>
                 </div>
               </form>
             ) : (
@@ -871,16 +837,14 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 </thead>
                 <tbody>
                   {allProducts.map(p => (
-                    <tr key={p.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <tr key={p.id} style={{ borderBottom: '1px solid var(--surface-2)' }}>
                       <td style={{ padding: '8px' }}>{p.warehouseName}</td>
                       <td style={{ padding: '8px', fontWeight: 'bold' }}>{p.name}</td>
                       <td style={{ padding: '8px' }}>{p.sku}</td>
                       <td style={{ padding: '8px', fontFamily: 'monospace' }}>{p.lotNumber || '-'}</td>
                       <td style={{ padding: '8px' }}>{p.quantity} / {p.minQuantity}</td>
                       <td style={{ padding: '8px' }}>
-                        <button onClick={() => setEditingProduct(p)} style={{ padding: '4px 10px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.78rem' }}>
-                          ✏️ Düzenle
-                        </button>
+                        <button onClick={() => setEditingProduct(p)} style={{ padding: '4px 10px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.78rem' }}> Düzenle </button>
                       </td>
                     </tr>
                   ))}
@@ -893,31 +857,31 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
               {/* Araç Ekleme */}
               <div className="card">
-                <h3 style={{ marginTop: 0 }}>🚚 Yeni Filo Aracı Ekle</h3>
+                <h3 style={{ marginTop: 0 }}> Yeni Filo Aracı Ekle</h3>
                 <form onSubmit={handleCreateVehicle} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <input type="text" required placeholder="Plaka (Örn: 34 MNB 99)" value={newVehicle.plate} onChange={e => setNewVehicle({ ...newVehicle, plate: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <input type="text" required placeholder="Sürücü Adı" value={newVehicle.driverName} onChange={e => setNewVehicle({ ...newVehicle, driverName: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <input type="number" placeholder="Kapasite (kg)" value={newVehicle.capacity} onChange={e => setNewVehicle({ ...newVehicle, capacity: parseInt(e.target.value) || 5000 })} style={{ padding: '8px', borderRadius: '6px' }} />
-                  <button type="submit" style={{ padding: '9px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Aracı Filoya Ekle</button>
+                  <button type="submit" className="btn btn-primary">Aracı Filoya Ekle</button>
                 </form>
               </div>
 
               {/* Depo Ekleme */}
               <div className="card">
-                <h3 style={{ marginTop: 0 }}>🏭 Yeni Lojistik Depo Ekle</h3>
+                <h3 style={{ marginTop: 0 }}> Yeni Lojistik Depo Ekle</h3>
                 <form onSubmit={handleCreateWarehouse} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <input type="text" required placeholder="Depo Adı (Örn: Kocaeli Lojistik Üssü)" value={newWarehouse.name} onChange={e => setNewWarehouse({ ...newWarehouse, name: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <input type="number" step="0.0001" placeholder="Enlem (Lat)" value={newWarehouse.latitude} onChange={e => setNewWarehouse({ ...newWarehouse, latitude: parseFloat(e.target.value) })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                     <input type="number" step="0.0001" placeholder="Boylam (Lon)" value={newWarehouse.longitude} onChange={e => setNewWarehouse({ ...newWarehouse, longitude: parseFloat(e.target.value) })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                   </div>
-                  <button type="submit" style={{ padding: '9px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Depoyu Kaydet</button>
+                  <button type="submit" className="btn btn-primary">Depoyu Kaydet</button>
                 </form>
               </div>
 
               {/* Kullanıcı & Depo/Araç Yetki Atama (IDOR Önlemi) */}
               <div className="card">
-                <h3 style={{ marginTop: 0 }}>🔐 Kullanıcı & Depo/Araç Yetkilendirme (IDOR)</h3>
+                <h3 style={{ marginTop: 0 }}> Kullanıcı & Depo/Araç Yetkilendirme (IDOR)</h3>
                 <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <input type="text" required placeholder="Kullanıcı Adı" value={newUser.username} onChange={e => setNewUser({ ...newUser, username: e.target.value })} style={{ flex: 1, padding: '7px', borderRadius: '6px' }} />
@@ -940,12 +904,12 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                       {vehicles.map(v => <option key={v.id} value={v.id}>{v.plate} ({v.driverName})</option>)}
                     </select>
                   )}
-                  <button type="submit" style={{ padding: '8px', background: '#8b5cf6', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Kullanıcı Oluştur</button>
+                  <button type="submit" className="btn">Kullanıcı Oluştur</button>
                 </form>
 
                 <div style={{ fontSize: '0.78rem', maxHeight: '130px', overflowY: 'auto' }}>
                   {users.map(u => (
-                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--surface-2)' }}>
                       <span><b>{u.username}</b> ({u.role})</span>
                       <span style={{ color: 'var(--text-muted)' }}>
                         {u.warehouseId ? `Depo #${u.warehouseId}` : (u.vehicleId ? `Araç #${u.vehicleId}` : 'Tüm Depolar')}
@@ -966,17 +930,15 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
         <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: '20px' }}>
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
-              <h3 style={{ margin: 0 }}>📊 Denetim Logları & Raporlama (Keyset Pagination)</h3>
+              <h3 style={{ margin: 0 }}> Denetim Logları & Raporlama (Keyset Pagination)</h3>
               <button
                 onClick={() => exportToExcelCsv(
                   'Denetim_Log_Raporu',
                   ['ID', 'Tarih', 'İşlem Türü', 'Detaylar'],
                   pagedLogs.map(l => [l.id, new Date(l.createdAt).toLocaleString('tr-TR'), l.action, l.details])
                 )}
-                style={{ padding: '7px 14px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
-              >
-                📥 Excel (CSV) İndir
-              </button>
+                style={{ padding: '7px 14px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
+              > Excel (CSV) İndir </button>
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
@@ -987,7 +949,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
 
             <div style={{ maxHeight: '380px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {pagedLogs.map(log => (
-                <div key={log.id} style={{ padding: '10px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                <div key={log.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: '0.82rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', marginBottom: '4px' }}>
                     <span>#{log.id} • {new Date(log.createdAt).toLocaleString('tr-TR')}</span>
                     <span style={{ color: 'var(--primary)', fontWeight: 'bold' }}>{log.action}</span>
@@ -1001,7 +963,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <div style={{ textAlign: 'center', marginTop: '12px' }}>
                 <button
                   onClick={() => loadLogsAndNotifications(false, logCursor)}
-                  style={{ padding: '8px 18px', background: 'rgba(255,255,255,0.08)', color: '#fff', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer' }}
+                  style={{ padding: '8px 18px', background: 'var(--surface-2)', color: '#fff', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer' }}
                 >
                   Daha Fazla Log Yükle (Keyset Cursor #{logCursor})
                 </button>
@@ -1010,7 +972,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
           </div>
 
           <div className="card">
-            <h3 style={{ marginTop: 0, color: '#f59e0b' }}>🚨 Kritik Stok E-posta & Telegram Bildirim Merkezi</h3>
+            <h3 style={{ marginTop: 0, color: 'var(--warn)' }}> Kritik Stok E-posta & Telegram Bildirim Merkezi</h3>
             <form onSubmit={handleTestNotification} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
               <select value={notifForm.channel} onChange={e => setNotifForm({ ...notifForm, channel: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }}>
                 <option value="TELEGRAM">Telegram Bot API Bildirimi</option>
@@ -1019,18 +981,16 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <input type="text" placeholder="Alıcı (Chat ID veya E-posta)" value={notifForm.recipient} onChange={e => setNotifForm({ ...notifForm, recipient: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
               <input type="text" placeholder="Başlık" value={notifForm.subject} onChange={e => setNotifForm({ ...notifForm, subject: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
               <textarea rows={3} placeholder="Bildirim mesajı" value={notifForm.message} onChange={e => setNotifForm({ ...notifForm, message: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
-              <button type="submit" style={{ padding: '10px', background: '#f59e0b', color: '#000', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
-                🔔 Anlık Bildirim Gönder
-              </button>
+              <button type="submit" className="btn"> Anlık Bildirim Gönder </button>
             </form>
 
             <h4 style={{ marginBottom: '8px', fontSize: '0.85rem' }}>Son Gönderilen Uyarılar</h4>
             <div style={{ maxHeight: '200px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {notifications.map(n => (
-                <div key={n.id} style={{ padding: '8px', borderRadius: '6px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', fontSize: '0.78rem' }}>
+                <div key={n.id} style={{ padding: '8px', borderRadius: '6px', background: 'var(--warn-soft)', border: '1px solid var(--warn-soft)', fontSize: '0.78rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                     <span>[{n.channel}] {n.subject}</span>
-                    <span style={{ color: '#10b981' }}>{n.status}</span>
+                    <span style={{ color: 'var(--ok)' }}>{n.status}</span>
                   </div>
                   <div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>{n.message}</div>
                 </div>

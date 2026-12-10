@@ -64,7 +64,7 @@ export default function DriverMobileView() {
 
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.strokeStyle = '#0284c7';
+    ctx.strokeStyle = '#1f6fe0';
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
     setIsDrawing(true);
@@ -150,7 +150,7 @@ export default function DriverMobileView() {
               setScannedBarcodeValue(code);
               setBarcodeScanned(true);
               stopCameraScanner();
-              toast.success(`📷 Kamera ile Barkod Okundu: [${code}]`);
+              toast.success(`Kamera ile Barkod Okundu: [${code}]`);
             }
           } catch {}
         }, 350);
@@ -167,7 +167,7 @@ export default function DriverMobileView() {
     setScannedBarcodeValue(code);
     setBarcodeScanned(true);
     stopCameraScanner();
-    toast.success(`📦 Koli Barkodu / QR Başarıyla Okundu: [${code}]`);
+    toast.success(`Koli Barkodu / QR Başarıyla Okundu: [${code}]`);
   };
 
   // Teslimatı İmzalı Olarak Tamamla
@@ -210,7 +210,7 @@ export default function DriverMobileView() {
         return;
       }
 
-      toast.success('🎉 Teslimat tamamlandı ve dijital imza merkeze iletildi!');
+      toast.success('Teslimat tamamlandı ve dijital imza merkeze iletildi!');
       // Formu sıfırla ve veriyi tazele
       clearSignature();
       setBarcodeScanned(false);
@@ -234,20 +234,16 @@ export default function DriverMobileView() {
   };
 
   return (
-    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '20px' }}>
+    <div style={{ maxWidth: '1000px' }}>
       {/* Üst Başlık */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h1 style={{ color: 'var(--primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Smartphone size={30} /> Sürücü Mobil Teslimat Paneli (Driver PoD)
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
-            Saha sürücülerinin rota takibi, koli barkod taraması ve dijital teslimat imzası (Proof-of-Delivery).
-          </p>
+          <h1>Sürücü ekranı</h1>
+          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Sürücünün durak listesi, koli barkodu okutma ve imzalı teslim adımları.</p>
         </div>
 
         {/* Araç ve Şoför Durum Rozeti (Sürücüye Atanmış Araç Seçimi) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'rgba(255,255,255,0.05)', padding: '8px 16px', borderRadius: '12px', border: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--surface-2)', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border)' }}>
           <Truck size={22} color="var(--primary)" />
           <div>
             <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>{activeVehicle.plate}</div>
@@ -270,7 +266,7 @@ export default function DriverMobileView() {
               ))}
             </select>
           )}
-          <span style={{ marginLeft: '4px', padding: '3px 8px', borderRadius: '4px', background: '#10b981', color: '#fff', fontSize: '0.75rem', fontWeight: 'bold' }}>
+          <span style={{ marginLeft: '4px', padding: '3px 8px', borderRadius: '4px', background: 'var(--ok)', color: '#fff', fontSize: '0.75rem', fontWeight: 'bold' }}>
             GÖREVDE
           </span>
         </div>
@@ -281,7 +277,7 @@ export default function DriverMobileView() {
         {/* SOL: Mağaza Teslimat Durakları Listesi */}
         <div className="card">
           <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <MapPin size={20} color="#3b82f6" /> Dağıtım Durakları Listesi
+            <MapPin size={20} style={{ color: 'var(--accent)' }} /> Dağıtım Durakları Listesi
           </h3>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -295,13 +291,13 @@ export default function DriverMobileView() {
                   onClick={() => { setSelectedOrder(ord); setBarcodeScanned(false); clearSignature(); }}
                   style={{
                     padding: '14px',
-                    borderRadius: '10px',
+                    borderRadius: '8px',
                     background: isSelected 
-                      ? 'rgba(59, 130, 246, 0.15)' 
-                      : (isDelivered ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255,255,255,0.02)'),
+                      ? 'var(--accent-soft)' 
+                      : (isDelivered ? 'var(--ok-soft)' : 'var(--surface-2)'),
                     border: isSelected 
-                      ? '2px solid #3b82f6' 
-                      : (isDelivered ? '1px solid #10b981' : '1px solid var(--border)'),
+                      ? '2px solid var(--accent)' 
+                      : (isDelivered ? '1px solid var(--ok)' : '1px solid var(--border)'),
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
@@ -314,7 +310,7 @@ export default function DriverMobileView() {
                       width: '32px',
                       height: '32px',
                       borderRadius: '50%',
-                      background: isDelivered ? '#10b981' : '#3b82f6',
+                      background: isDelivered ? 'var(--ok)' : 'var(--accent)',
                       color: '#fff',
                       display: 'flex',
                       alignItems: 'center',
@@ -329,18 +325,18 @@ export default function DriverMobileView() {
                         {ord.customerName}
                       </div>
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                        📍 {ord.customerAddress} • {ord.demandKg} kg
+                        {ord.customerAddress} • {ord.demandKg} kg
                       </div>
                     </div>
                   </div>
 
                   <div>
                     {isDelivered ? (
-                      <span style={{ fontSize: '0.75rem', background: '#10b981', color: '#fff', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.75rem', background: 'var(--ok)', color: '#fff', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
                         TESLİM EDİLDİ
                       </span>
                     ) : (
-                      <span style={{ fontSize: '0.75rem', background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.75rem', background: 'var(--warn-soft)', color: 'var(--warn)', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
                         BEKLİYOR
                       </span>
                     )}
@@ -352,25 +348,25 @@ export default function DriverMobileView() {
         </div>
 
         {/* SAĞ: Barkod Okutma ve Dijital İmza (Proof-of-Delivery) */}
-        <div className="card" style={{ border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-          <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px', color: '#3b82f6' }}>
+        <div className="card" style={{ border: '1px solid var(--accent-soft)' }}>
+          <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <PenTool size={20} /> Teslimat Onayı & İmzası (PoD)
           </h3>
 
           {selectedOrder ? (
             <div>
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
+              <div style={{ background: 'var(--surface-2)', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Seçili Teslimat Noktası:</div>
                 <div style={{ fontSize: '1.05rem', fontWeight: 'bold', marginTop: '2px' }}>
                   {selectedOrder.customerName}
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#10b981', marginTop: '4px' }}>
+                <div style={{ fontSize: '0.8rem', color: 'var(--ok)', marginTop: '4px' }}>
                   Yük Ağırlığı: {selectedOrder.demandKg} kg • Durum: {selectedOrder.status}
                 </div>
               </div>
 
               {selectedOrder.status === 'TESLIM_EDILDI' ? (
-                <div style={{ textAlign: 'center', padding: '30px 10px', color: '#10b981' }}>
+                <div style={{ textAlign: 'center', padding: '30px 10px', color: 'var(--ok)' }}>
                   <CheckCircle2 size={48} style={{ margin: '0 auto 12px auto' }} />
                   <h3>Bu teslimat tamamlandı ve imzası sisteme işlendi.</h3>
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Sonraki durağı seçebilirsiniz.</p>
@@ -384,14 +380,14 @@ export default function DriverMobileView() {
                     </label>
 
                     <div style={{
-                      border: barcodeScanned ? '2px solid #10b981' : '2px dashed #475569',
+                      border: barcodeScanned ? '2px solid var(--ok)' : '2px dashed var(--line-strong)',
                       borderRadius: '8px',
                       padding: '16px',
                       textAlign: 'center',
-                      background: barcodeScanned ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0,0,0,0.2)'
+                      background: barcodeScanned ? 'var(--ok-soft)' : 'rgba(0,0,0,0.2)'
                     }}>
                       {barcodeScanned ? (
-                        <div style={{ color: '#10b981', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                        <div style={{ color: 'var(--ok)', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
                           <CheckCircle2 size={20} /> Koli QR Okundu ({scannedBarcodeValue || `SKU-${selectedOrder.id}-VERIFIED`})
                         </div>
                       ) : (
@@ -401,22 +397,20 @@ export default function DriverMobileView() {
                           </p>
                           {isCameraOpen ? (
                             <div style={{ marginBottom: '10px' }}>
-                              <div style={{ position: 'relative', maxWidth: '280px', margin: '0 auto 8px auto', borderRadius: '8px', overflow: 'hidden', border: '2px solid #00e5ff', background: '#000' }}>
+                              <div style={{ position: 'relative', maxWidth: '280px', margin: '0 auto 8px auto', borderRadius: '8px', overflow: 'hidden', border: '2px solid var(--accent)', background: '#000' }}>
                                 <video ref={videoRef} style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }} playsInline muted />
-                                <div style={{ position: 'absolute', left: '10%', right: '10%', top: '50%', height: '2px', background: '#ef4444', boxShadow: '0 0 8px #ef4444' }} />
+                                <div style={{ position: 'absolute', left: '10%', right: '10%', top: '50%', height: '2px', background: 'var(--crit)', boxShadow: 'none' }} />
                               </div>
                               <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                                 <button
                                   type="button"
                                   onClick={() => handleSimulateBarcodeScan(`CAM-SKU-${selectedOrder.id}`)}
-                                  style={{ padding: '6px 12px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
-                                >
-                                  📸 Vizördeki Barkodu Yakala
-                                </button>
+                                  style={{ padding: '6px 12px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                                > Vizördeki Barkodu Yakala </button>
                                 <button
                                   type="button"
                                   onClick={stopCameraScanner}
-                                  style={{ padding: '6px 12px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+                                  className="btn btn-danger"
                                 >
                                   Kapat
                                 </button>
@@ -427,21 +421,8 @@ export default function DriverMobileView() {
                               <button
                                 type="button"
                                 onClick={startCameraScanner}
-                                style={{
-                                  padding: '8px 14px',
-                                  background: '#0284c7',
-                                  color: '#fff',
-                                  border: 'none',
-                                  borderRadius: '6px',
-                                  fontWeight: 'bold',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '6px'
-                                }}
-                              >
-                                📷 Gerçek Kamera ile Tara
-                              </button>
+                                className="btn btn-primary"
+                              > Gerçek Kamera ile Tara </button>
                               <button
                                 type="button"
                                 onClick={() => handleSimulateBarcodeScan()}
@@ -482,7 +463,7 @@ export default function DriverMobileView() {
                         padding: '10px 12px',
                         borderRadius: '8px',
                         border: '1px solid var(--border)',
-                        background: 'var(--surface-light, rgba(255,255,255,0.06))',
+                        background: 'var(--surface-light, var(--surface-2))',
                         color: 'var(--text)',
                         fontSize: '0.9rem'
                       }}
@@ -501,7 +482,7 @@ export default function DriverMobileView() {
                         style={{
                           background: 'transparent',
                           border: 'none',
-                          color: '#f43f5e',
+                          color: 'var(--crit)',
                           fontSize: '0.75rem',
                           cursor: 'pointer',
                           display: 'flex',
@@ -514,7 +495,7 @@ export default function DriverMobileView() {
                     </div>
 
                     <div style={{
-                      border: '1px solid #475569',
+                      border: '1px solid var(--line-strong)',
                       borderRadius: '8px',
                       background: '#ffffff',
                       overflow: 'hidden',
@@ -544,22 +525,7 @@ export default function DriverMobileView() {
                     type="button"
                     onClick={handleCompleteDelivery}
                     disabled={submitting}
-                    style={{
-                      width: '100%',
-                      padding: '12px',
-                      background: '#10b981',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '8px',
-                      fontWeight: 'bold',
-                      fontSize: '0.95rem',
-                      cursor: submitting ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '8px',
-                      boxShadow: '0 4px 14px rgba(16, 185, 129, 0.4)'
-                    }}
+                    className="btn btn-primary" style={{ width: '100%' }}
                   >
                     <Send size={18} />
                     {submitting ? 'Kaydediliyor...' : 'Teslimatı İmzala ve Tamamla'}

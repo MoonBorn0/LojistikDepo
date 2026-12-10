@@ -7,51 +7,19 @@ import {
   Clock, Leaf, Box, ShieldCheck, CheckCircle2, AlertCircle, X, ChevronRight 
 } from 'lucide-react';
 import { API_URL } from '../config';
+import { warehouseIcon } from './ui';
 
-const createDepotMarkerIcon = (name) => new L.divIcon({
-  html: `
-    <div style="display: flex; flex-direction: column; align-items: center; cursor: pointer; user-select: none;">
-      <div style="
-        width: 40px;
-        height: 40px;
-        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border: 2px solid #ef4444;
-        border-radius: 9px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: 0 4px 14px rgba(239, 68, 68, 0.5);
-      ">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 8.35V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.35A2 2 0 0 1 3.26 6.5l8-3.2a2 2 0 0 1 1.48 0l8 3.2A2 2 0 0 1 22 8.35Z" fill="#ef4444" fill-opacity="0.25"/>
-          <path d="M7 13.5h10v8.5H7z" fill="#ef4444" fill-opacity="0.85"/>
-          <line x1="7" y1="16" x2="17" y2="16" stroke="#ffffff" stroke-width="1"/>
-          <line x1="7" y1="18.5" x2="17" y2="18.5" stroke="#ffffff" stroke-width="1"/>
-          <path d="M2 8.5L12 4.5l10 4"/>
-        </svg>
-      </div>
-      <div style="width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #ef4444; margin-top: -1px;"></div>
-      <div style="background: rgba(15, 23, 42, 0.95); color: #fecaca; border: 1px solid rgba(239, 68, 68, 0.7); border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; white-space: nowrap; margin-top: 2px;">
-        ${name || 'Çıkış Deposu'}
-      </div>
-    </div>
-  `,
-  className: 'custom-warehouse-marker',
-  iconSize: [40, 60],
-  iconAnchor: [20, 46],
-  popupAnchor: [0, -46]
+const createDepotMarkerIcon = (name) => warehouseIcon(name);
+
+const customerMarkerIcon = L.divIcon({
+  html: '<div class="map-marker" style="width:14px;height:14px;background:var(--accent)"></div>',
+  className: 'custom-icon',
+  iconSize: [14, 14],
+  iconAnchor: [7, 7],
+  popupAnchor: [0, -8]
 });
 
-const customerMarkerIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-  iconSize: [22, 35],
-  iconAnchor: [11, 35],
-  popupAnchor: [1, -30],
-  shadowSize: [35, 35]
-});
-
-const ROUTE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+const ROUTE_COLORS = ['#3b8bf5', '#2eb872', '#f0a030', '#9d8cf2', '#e0659a', '#22b8cf', '#8a99ac'];
 
 export default function CvrpRouter() {
   const [loading, setLoading] = useState(false);
@@ -160,42 +128,29 @@ export default function CvrpRouter() {
   const totalDemand = customers.reduce((s, c) => s + (c.demand || 0), 0);
 
   return (
-    <div style={{ padding: '24px', maxWidth: '1400px', margin: '0 auto' }}>
+    <div>
       {/* Üst Başlık ve Kontroller */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h1 style={{ color: 'var(--primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Truck size={32} /> VRPTW Filo Rotalama, Yeşil Lojistik & 3D Kamyon Yükleme
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '6px 0 0 0' }}>
-            Google OR-Tools Guided Local Search ile zaman pencereli dağıtım, Euro 6 CO2 emisyon hesabı ve 3D koli yükleme (Bin Packing).
-          </p>
+          <h1>Rota ve yükleme</h1>
+          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Seçilen depodan mağazalara zaman pencereli dağıtım rotası ve her araç için 3B yükleme planı.</p>
         </div>
 
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
           {/* Çıkış Deposu Seçici */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Building2 size={18} color="#ef4444" />
             <select
               value={selectedDepotId || ''}
               onChange={(e) => {
                 setSelectedDepotId(Number(e.target.value));
                 setResult(null);
               }}
-              style={{
-                padding: '9px 14px',
-                borderRadius: '8px',
-                border: '1px solid var(--border)',
-                background: 'var(--surface-light, rgba(255,255,255,0.06))',
-                color: 'var(--text)',
-                fontWeight: 600,
-                fontSize: '0.88rem'
-              }}
-              title="Çıkış / Dağıtım Deposu"
+              aria-label="Çıkış deposu"
+              title="Çıkış deposu"
             >
               {warehouses.map(w => (
-                <option key={w.id} value={w.id} style={{ background: '#1e293b', color: '#fff' }}>
-                  🏢 Çıkış: {w.name}
+                <option key={w.id} value={w.id}>
+                  {w.name}
                 </option>
               ))}
             </select>
@@ -204,22 +159,9 @@ export default function CvrpRouter() {
           <button
             onClick={runCvrp}
             disabled={loading}
-            style={{
-              padding: '11px 22px',
-              background: loading ? 'var(--text-muted)' : 'var(--primary)',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: 'bold',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              fontSize: '0.95rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: '0 4px 12px var(--primary-glow)'
-            }}
+            className="btn btn-primary"
           >
-            <Navigation2 size={18} /> {loading ? 'OR-Tools Çözüyor...' : '⚡ OR-Tools VRPTW Çalıştır'}
+            <Navigation2 size={18} /> {loading ? 'Rotalar hesaplanıyor...' : 'Rotaları hesapla'}
           </button>
         </div>
       </div>
@@ -229,7 +171,7 @@ export default function CvrpRouter() {
         marginBottom: '20px',
         padding: '12px 18px',
         borderRadius: '8px',
-        background: 'var(--surface-light, rgba(255,255,255,0.04))',
+        background: 'var(--surface-light, var(--surface-2))',
         border: '1px solid var(--border)',
         display: 'flex',
         justifyContent: 'space-between',
@@ -239,8 +181,8 @@ export default function CvrpRouter() {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', fontWeight: 600 }}>
-            <Building2 size={18} color="#ef4444" />
-            Ana Dağıtım Deposu: <b style={{ color: 'var(--primary)' }}>{currentDepot?.name || 'Yükleniyor...'}</b>
+            <Building2 size={16} className="muted" />
+            Çıkış deposu: <b>{currentDepot?.name || 'Yükleniyor...'}</b>
           </span>
           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             ({currentDepot?.latitude?.toFixed(4)}, {currentDepot?.longitude?.toFixed(4)})
@@ -249,12 +191,12 @@ export default function CvrpRouter() {
 
         <div style={{ display: 'flex', gap: '18px', fontSize: '0.85rem' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Store size={16} color="#3b82f6" />
-            Toplam Teslimat Noktası: <b>{customers.length} Mağaza / Şube</b>
+            <Store size={16} className="muted" />
+            Teslimat noktası: <b>{customers.length}</b>
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Scale size={16} color="#10b981" />
-            Toplam Dağıtılacak Yük: <b style={{ color: '#10b981' }}>{totalDemand.toLocaleString('tr-TR')} kg</b>
+            <Scale size={16} className="muted" />
+            Toplam yük: <b>{totalDemand.toLocaleString('tr-TR')} kg</b>
           </span>
         </div>
       </div>
@@ -263,29 +205,29 @@ export default function CvrpRouter() {
       {result && (
         <div style={{ marginBottom: '24px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '16px' }}>
-            <div className="card" style={{ borderLeft: '4px solid #10b981' }}>
+            <div className="card" >
               <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Toplam Filo Mesafesi</span>
-              <h2 style={{ margin: '6px 0 0 0', color: '#10b981' }}>{result.totalDistanceKm} KM</h2>
+              <h2 style={{ margin: '6px 0 0 0' }}>{result.totalDistanceKm} KM</h2>
             </div>
-            <div className="card" style={{ borderLeft: '4px solid #3b82f6' }}>
+            <div className="card" >
               <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Görevlendirilen Araç</span>
-              <h2 style={{ margin: '6px 0 0 0', color: '#3b82f6' }}>{result.activeVehicleCount} Araç</h2>
+              <h2 style={{ margin: '6px 0 0 0' }}>{result.activeVehicleCount} Araç</h2>
             </div>
-            <div className="card" style={{ borderLeft: '4px solid #f59e0b' }}>
+            <div className="card" >
               <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Tahmini Toplam Yakıt</span>
-              <h2 style={{ margin: '6px 0 0 0', color: '#f59e0b' }}>{result.totalFuelLiters || '---'} L</h2>
+              <h2 style={{ margin: '6px 0 0 0', color: 'var(--warn)' }}>{result.totalFuelLiters || '---'} L</h2>
             </div>
-            <div className="card" style={{ borderLeft: '4px solid #10b981' }}>
+            <div className="card" >
               <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Euro 6 Yeşil Filo Skoru</span>
-              <h2 style={{ margin: '6px 0 0 0', color: '#10b981' }}>{result.greenLogisticsScore || '94/100'}</h2>
+              <h2 style={{ margin: '6px 0 0 0' }}>{result.greenLogisticsScore || '94/100'}</h2>
             </div>
           </div>
 
           {/* YEŞİL LOJİSTİK & ESG KARBON AYAK İZİ BANNER'I */}
           <div style={{
-            background: 'linear-gradient(135deg, rgba(6, 78, 59, 0.4) 0%, rgba(15, 23, 42, 0.8) 100%)',
-            border: '1px solid rgba(16, 185, 129, 0.4)',
-            borderRadius: '12px',
+            background: 'var(--surface-2)',
+            border: '1px solid var(--ok-soft)',
+            borderRadius: '8px',
             padding: '12px 20px',
             display: 'flex',
             alignItems: 'center',
@@ -294,19 +236,17 @@ export default function CvrpRouter() {
             gap: '12px'
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Leaf size={24} color="#10b981" />
+              <Leaf size={24} style={{ color: 'var(--ok)' }} />
               <div>
                 <span style={{ fontWeight: 'bold', color: '#a7f3d0', fontSize: '0.95rem' }}>
                   Çevre Dostu Rota Optimizasyonu (Green Logistics ESG)
                 </span>
-                <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#cbd5e1' }}>
-                  Toplam Salınan CO2: <b>{result.totalCo2Kg} kg</b> • Karbonu Sıfırlamak İçin Gereken Ağaç: <b style={{ color: '#34d399' }}>{result.treesOffsetNeeded} Ağaç/Yıl</b>
+                <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-1)' }}>
+                  Toplam Salınan CO2: <b>{result.totalCo2Kg} kg</b> • Karbonu Sıfırlamak İçin Gereken Ağaç: <b style={{ color: 'var(--ok)' }}>{result.treesOffsetNeeded} Ağaç/Yıl</b>
                 </p>
               </div>
             </div>
-            <span style={{ fontSize: '0.8rem', background: 'rgba(16, 185, 129, 0.25)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.5)', padding: '4px 10px', borderRadius: '6px', fontWeight: 'bold' }}>
-              🌱 %18.4 Yakıt ve Emisyon Tasarrufu
-            </span>
+            <span style={{ fontSize: '0.8rem', background: 'var(--ok-soft)', color: '#6ee7b7', border: '1px solid var(--ok-soft)', padding: '4px 10px', borderRadius: '6px', fontWeight: 'bold' }}> %18.4 Yakıt ve Emisyon Tasarrufu </span>
           </div>
         </div>
       )}
@@ -325,8 +265,8 @@ export default function CvrpRouter() {
               >
                 <Popup>
                   <div style={{ minWidth: '180px' }}>
-                    <b style={{ color: '#ef4444', fontSize: '0.95rem' }}>🏢 {currentDepot.name}</b><br />
-                    <span style={{ fontSize: '0.85rem', color: '#475569' }}>
+                    <b style={{ color: 'var(--crit)', fontSize: '0.95rem' }}>{currentDepot.name}</b><br />
+                    <span style={{ fontSize: '0.85rem', color: 'var(--line-strong)' }}>
                       <b>Rol:</b> Ana Sevkiyat / Çıkış Deposu<br />
                       <b>Kapasite:</b> {(currentDepot.capacity || 20000).toLocaleString('tr-TR')} kg<br />
                       <b>Koordinatlar:</b> {currentDepot.latitude?.toFixed(4)}, {currentDepot.longitude?.toFixed(4)}
@@ -341,10 +281,10 @@ export default function CvrpRouter() {
               <Marker key={`cust-${c.id}`} position={[c.latitude, c.longitude]} icon={customerMarkerIcon}>
                 <Popup>
                   <div style={{ minWidth: '180px' }}>
-                    <b style={{ color: '#0f172a' }}>🛒 {c.name}</b><br />
-                    <span style={{ fontSize: '0.85rem', color: '#475569' }}>
+                    <b style={{ color: 'var(--surface)' }}>{c.name}</b><br />
+                    <span style={{ fontSize: '0.85rem', color: 'var(--line-strong)' }}>
                       <b>Adres:</b> {c.address || 'Şube'}<br />
-                      <b>Bekleyen Talep:</b> <span style={{ color: '#10b981', fontWeight: 'bold' }}>{c.demand} kg</span>
+                      <b>Bekleyen Talep:</b> <span style={{ color: 'var(--ok)', fontWeight: 'bold' }}>{c.demand} kg</span>
                     </span>
                   </div>
                 </Popup>
@@ -370,15 +310,15 @@ export default function CvrpRouter() {
                       >
                         <Popup>
                           <div style={{ minWidth: '200px' }}>
-                            <b style={{ color: '#0f172a' }}>{stop.name}</b><br />
-                            <span style={{ fontSize: '0.85rem', color: '#475569' }}>
+                            <b style={{ color: 'var(--surface)' }}>{stop.name}</b><br />
+                            <span style={{ fontSize: '0.85rem', color: 'var(--line-strong)' }}>
                               <b>Atanan Araç:</b> <span style={{ color: routeColor, fontWeight: 'bold' }}>{r.plate}</span><br />
-                              <b>Durak:</b> {sIdx === 0 ? '🏁 Çıkış Deposu' : (sIdx === r.stops.length - 1 ? '🏁 Dönüş Deposu' : `📍 ${sIdx}. Teslimat Durağı`)}<br />
-                              <b>Varış Saati:</b> <span style={{ color: '#3b82f6', fontWeight: 'bold' }}>{stop.estimatedArrival || '---'}</span><br />
+                              <b>Durak:</b> {sIdx === 0 ? 'Çıkış Deposu' : (sIdx === r.stops.length - 1 ? 'Dönüş Deposu' : `${sIdx}. Teslimat Durağı`)}<br />
+                              <b>Varış Saati:</b> <span style={{ color: 'var(--accent)', fontWeight: 'bold' }}>{stop.estimatedArrival || '---'}</span><br />
                               <b>Pencere:</b> {stop.timeWindow || '09:00 - 18:00'}<br />
                               {stop.demand > 0 && (
                                 <>
-                                  <b>Teslim Yük:</b> <span style={{ color: '#10b981', fontWeight: 'bold' }}>{stop.demand} kg</span>
+                                  <b>Teslim Yük:</b> <span style={{ color: 'var(--ok)', fontWeight: 'bold' }}>{stop.demand} kg</span>
                                 </>
                               )}
                             </span>
@@ -397,12 +337,11 @@ export default function CvrpRouter() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', maxHeight: '620px' }}>
           {!result ? (
             <div className="card">
-              <h3 style={{ margin: '0 0 12px 0' }}>📋 Dağıtım Planı</h3>
+              <h3 style={{ margin: '0 0 12px 0' }}> Dağıtım Planı</h3>
               <p style={{ color: 'var(--text-muted)', lineHeight: 1.6, fontSize: '0.9rem' }}>
                 Harita üzerinde çıkış deposu ve teslimat bekleyen <b>{customers.length} mağaza</b> işaretlenmiştir.
               </p>
-              <div style={{ marginTop: '16px', padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px dashed var(--border)' }}>
-                ℹ️ <b>"⚡ OR-Tools VRPTW Çalıştır"</b> butonuna basarak araç kapasiteleri ve müşteri kabul saatlerine göre optimum rotaları oluşturabilirsiniz.
+              <div style={{ marginTop: '16px', padding: '12px', background: 'var(--surface-2)', borderRadius: '8px', border: '1px dashed var(--border)' }}> <b>" OR-Tools VRPTW Çalıştır"</b> butonuna basarak araç kapasiteleri ve müşteri kabul saatlerine göre optimum rotaları oluşturabilirsiniz.
               </div>
             </div>
           ) : (
@@ -423,9 +362,9 @@ export default function CvrpRouter() {
                   </div>
 
                   {/* Çıkış - Varış Saatleri & CO2 */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', background: 'rgba(255,255,255,0.03)', padding: '6px 10px', borderRadius: '6px', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', background: 'var(--surface-2)', padding: '6px 10px', borderRadius: '6px', marginBottom: '10px' }}>
                     <span>Sefer: <b>{r.departureTime || '08:00'} ➔ {r.returnTime || '16:30'}</b></span>
-                    <span style={{ color: '#10b981' }}>🌱 {r.co2EmissionKg} kg CO2</span>
+                    <span style={{ color: 'var(--ok)' }}>{r.co2EmissionKg} kg CO2</span>
                   </div>
 
                   {/* 3D Kasa Yükleme Planı Açma Butonu */}
@@ -434,10 +373,10 @@ export default function CvrpRouter() {
                     style={{
                       width: '100%',
                       padding: '8px 12px',
-                      background: 'rgba(59, 130, 246, 0.15)',
-                      border: '1px solid rgba(59, 130, 246, 0.4)',
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--accent-soft)',
                       borderRadius: '6px',
-                      color: '#60a5fa',
+                      color: 'var(--accent)',
                       fontSize: '0.8rem',
                       fontWeight: 'bold',
                       cursor: 'pointer',
@@ -449,13 +388,12 @@ export default function CvrpRouter() {
                       transition: 'all 0.2s ease'
                     }}
                   >
-                    <Box size={16} /> 📦 3D Kasa Yükleme Planı (Bin Packing)
-                  </button>
+                    <Box size={16} /> 3D Kasa Yükleme Planı (Bin Packing) </button>
 
                   {/* Durak Listesi (VRPTW Zaman Pencereli) */}
                   <div style={{ fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {r.stops.map((st, idx) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '4px' }}>
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--surface-2)', paddingBottom: '4px' }}>
                         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                           <span style={{ 
                             width: '18px', 
@@ -476,11 +414,11 @@ export default function CvrpRouter() {
                           </span>
                         </div>
                         <div style={{ display: 'flex', gap: '6px', alignItems: 'center', fontSize: '0.75rem' }}>
-                          <span style={{ color: '#3b82f6', fontWeight: 'bold' }}>{st.estimatedArrival}</span>
+                          <span style={{ color: 'var(--accent)', fontWeight: 'bold' }}>{st.estimatedArrival}</span>
                           {st.onTime ? (
-                            <span style={{ color: '#10b981' }} title="Zaman penceresi içinde varış">✓</span>
+                            <span style={{ color: 'var(--ok)' }} title="Zaman penceresi içinde varış">✓</span>
                           ) : (
-                            <span style={{ color: '#ef4444' }} title="Pencere dışı">⚠️</span>
+                            <span style={{ color: 'var(--crit)' }} title="Pencere dışı"></span>
                           )}
                         </div>
                       </div>
@@ -499,7 +437,6 @@ export default function CvrpRouter() {
           position: 'fixed',
           inset: 0,
           background: 'rgba(0,0,0,0.8)',
-          backdropFilter: 'blur(8px)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -507,15 +444,15 @@ export default function CvrpRouter() {
           padding: '20px'
         }}>
           <div style={{
-            background: 'var(--bg-card, #121A2F)',
+            background: 'var(--bg-card, var(--surface))',
             border: '1px solid var(--primary)',
-            borderRadius: '16px',
+            borderRadius: '8px',
             maxWidth: '900px',
             width: '100%',
             maxHeight: '90vh',
             overflowY: 'auto',
             padding: '24px',
-            boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
+            boxShadow: 'none',
             position: 'relative'
           }}>
             <button
@@ -535,7 +472,7 @@ export default function CvrpRouter() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
               <Box size={26} color="var(--primary)" />
-              <h2 style={{ margin: 0, color: 'var(--primary)' }}>
+              <h2 style={{ margin: 0 }}>
                 3D Kamyon Yükleme Planı (FILO & Aks Dengesi): {selectedVehicleFor3D.plate}
               </h2>
             </div>
@@ -553,32 +490,32 @@ export default function CvrpRouter() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', marginBottom: '20px' }}>
                   <div className="card" style={{ padding: '12px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Toplam Yerleşen Koli</span>
-                    <h3 style={{ margin: '4px 0 0 0', color: '#10b981' }}>{binPackingResult.totalBoxesPlaced} / {binPackingResult.totalBoxesPlanned} Koli</h3>
+                    <h3 style={{ margin: '4px 0 0 0' }}>{binPackingResult.totalBoxesPlaced} / {binPackingResult.totalBoxesPlanned} Koli</h3>
                   </div>
                   <div className="card" style={{ padding: '12px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Hacim Doluluğu</span>
-                    <h3 style={{ margin: '4px 0 0 0', color: '#3b82f6' }}>{binPackingResult.volumeUtilizationPct}</h3>
+                    <h3 style={{ margin: '4px 0 0 0' }}>{binPackingResult.volumeUtilizationPct}</h3>
                   </div>
                   <div className="card" style={{ padding: '12px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Ağırlık Doluluğu</span>
-                    <h3 style={{ margin: '4px 0 0 0', color: '#f59e0b' }}>{binPackingResult.weightUtilizationPct}</h3>
+                    <h3 style={{ margin: '4px 0 0 0', color: 'var(--warn)' }}>{binPackingResult.weightUtilizationPct}</h3>
                   </div>
                   <div className="card" style={{ padding: '12px' }}>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Aks Yükü Dengesi</span>
-                    <h3 style={{ margin: '4px 0 0 0', color: '#8b5cf6', fontSize: '0.85rem' }}>
+                    <h3 style={{ margin: '4px 0 0 0', fontSize: '0.85rem' }}>
                       Ön: {binPackingResult.axleBalance?.frontAxlePct} ({binPackingResult.axleBalance?.frontAxleKg} kg) / Arka: {binPackingResult.axleBalance?.rearAxlePct} ({binPackingResult.axleBalance?.rearAxleKg} kg)
                     </h3>
-                    <span style={{ fontSize: '0.7rem', color: binPackingResult.axleBalance?.status?.startsWith('Dengeli') ? '#10b981' : '#ef4444' }}>
+                    <span style={{ fontSize: '0.7rem', color: binPackingResult.axleBalance?.status?.startsWith('Dengeli') ? 'var(--ok)' : 'var(--crit)' }}>
                       {binPackingResult.axleBalance?.status}
                     </span>
                   </div>
                 </div>
 
                 {/* Algoritma Özeti ve Yerleşemeyen Koliler */}
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>🤖 {binPackingResult.aiRecommendation}</p>
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>{binPackingResult.aiRecommendation}</p>
                 {binPackingResult.totalBoxesUnplaced > 0 && (
-                  <p style={{ fontSize: '0.8rem', color: '#f59e0b', margin: '0 0 12px 0' }}>
-                    ⚠ {binPackingResult.totalBoxesUnplaced} koli yerleştirilemedi: {[...new Set(binPackingResult.unplacedItems?.map(u => u.reason))].join(' · ')}
+                  <p style={{ fontSize: '0.8rem', color: 'var(--warn)', margin: '0 0 12px 0' }}>
+                    {binPackingResult.totalBoxesUnplaced} koli yerleştirilemedi: {[...new Set(binPackingResult.unplacedItems?.map(u => u.reason))].join(' · ')}
                   </p>
                 )}
 
@@ -587,9 +524,9 @@ export default function CvrpRouter() {
                   position: 'relative',
                   width: '100%',
                   height: '280px',
-                  background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
-                  borderRadius: '12px',
-                  border: '1px solid #334155',
+                  background: 'var(--surface-2)',
+                  borderRadius: '8px',
+                  border: '1px solid var(--line-strong)',
                   overflow: 'hidden',
                   marginBottom: '20px',
                   display: 'flex',
@@ -614,8 +551,8 @@ export default function CvrpRouter() {
                     <line x1="680" y1="80" x2="750" y2="30" stroke="#475569" strokeWidth="1.5" />
 
                     {/* Etiketler */}
-                    <text x="130" y="245" fill="#94a3b8" fontSize="11" fontWeight="bold">⬅ Sürücü Kabini (Ön Duvar)</text>
-                    <text x="640" y="245" fill="#f97316" fontSize="11" fontWeight="bold">Kasa Kapısı (Arka) ➡</text>
+                    <text x="130" y="245" fill="#94a3b8" fontSize="11" fontWeight="bold"> Sürücü Kabini (Ön Duvar)</text>
+                    <text x="640" y="245" fill="#f97316" fontSize="11" fontWeight="bold">Kasa Kapısı (Arka) </text>
 
                     {/* Yerleştirilen Koliler (3D İzo Çizim) */}
                     {binPackingResult.placedItems?.map((box, idx) => {
@@ -700,9 +637,9 @@ export default function CvrpRouter() {
                           <td>{box.weightKg} kg</td>
                           <td>({box.posX}cm, {box.posY}cm, {box.posZ}cm)</td>
                           <td>
-                            <span style={{ color: '#10b981' }}>✓ Yüklendi</span>
-                            {box.rotated && <span style={{ color: '#3b82f6', marginLeft: '6px' }} title="Yatayda 90° döndürüldü">↻ Döndürüldü</span>}
-                            {box.isFragile && <span style={{ color: '#f59e0b', marginLeft: '6px' }} title="Üstüne koli konmaz">⚠ Kırılgan</span>}
+                            <span style={{ color: 'var(--ok)' }}>✓ Yüklendi</span>
+                            {box.rotated && <span style={{ color: 'var(--accent)', marginLeft: '6px' }} title="Yatayda 90° döndürüldü">↻ Döndürüldü</span>}
+                            {box.isFragile && <span style={{ color: 'var(--warn)', marginLeft: '6px' }} title="Üstüne koli konmaz"> Kırılgan</span>}
                           </td>
                         </tr>
                       ))}
