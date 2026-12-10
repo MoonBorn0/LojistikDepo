@@ -81,6 +81,11 @@ function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
   return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
+// Şehir içi drone sınırları
+const DRONE_MAX_PAYLOAD_KG = 5;
+const DRONE_MAX_RANGE_KM = 15; // depodan müşteriye tek yön, kuş uçuşu
+const DRONE_HOME_RADIUS_KM = 1; // drone bu mesafedeki depoya bağlı sayılır
+
 function interpolateCoordinates(source, target, numPoints = 150) {
   const coordinates = [];
   for (let i = 0; i <= numPoints; i++) {
@@ -198,12 +203,12 @@ const io = new Server(server, {
 io.on('connection', async (socket) => {
   // İstemci sayfayı yenilese bile yoldaki araçların rotalarını hemen geri çizdir
   try {
-    const activeDeliveries = await prisma.delivery.findMany({ where: { status: 'Yolda' } });
+    const activeDeliveries = await prisma.delivery.findMany({ where: { status: 'Yolda' }, include: { vehicle: true } });
     activeDeliveries.forEach(delivery => {
       if (delivery.routeJson) {
         const coordinates = JSON.parse(delivery.routeJson);
         const routeLatLons = coordinates.map(c => [c[1], c[0]]);
-        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight });
+        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight, isDrone: delivery.vehicle.type === 'DRONE' });
       }
     });
   } catch(err) {
@@ -227,7 +232,8 @@ app.get('/api/active-routes', async (req, res) => {
           const coordinates = JSON.parse(d.routeJson);
           routes[d.vehicleId] = {
             positions: coordinates.map(c => [c[1], c[0]]),
-            isFlight: d.isFlight
+            isFlight: d.isFlight,
+            isDrone: d.vehicle.type === 'DRONE'
           };
         } catch {
           // parse error
@@ -573,6 +579,9 @@ async function executeTransfer({ fromWarehouseId, toWarehouseId, productId, quan
   if (productToTransfer.warehouseId !== source.id) {
     throw new Error('Seçilen ürün kaynak depoya ait değil.');
   }
+  if (vehicle.type === 'DRONE') {
+    throw new Error('Drone\'lar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
+  }
   if (vehicle.status !== 'Boşta') {
     throw new Error(`${vehicle.plate} plakalı araç şu an müsait değil (Durum: ${vehicle.status}).`);
   }
@@ -699,6 +708,55 @@ async function computeLegRoute(vehicle, from, to, cargoWeight) {
   return { coordinates: roadRoute.coordinates, distanceKm, fuelLiters };
 }
 
+// ŞEHİR İÇİ DRONE TESLİMATI: Sipariş drone sınırlarına uyuyorsa depodaki boşta bir drone'u
+// depo → müşteri → depo görevine çıkarır. Uymuyorsa null döner (sipariş kamyona kalır).
+async function tryLaunchDroneDelivery(order, warehouse) {
+  const customer = order.customer;
+  if (!warehouse || !customer) return null;
+  if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
+  const distanceKm = calculateHaversineDistance(warehouse.latitude, warehouse.longitude, customer.latitude, customer.longitude);
+  if (distanceKm > DRONE_MAX_RANGE_KM) return null;
+
+  const idleDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' } });
+  const drone = idleDrones.find(d =>
+    calculateHaversineDistance(d.latitude, d.longitude, warehouse.latitude, warehouse.longitude) <= DRONE_HOME_RADIUS_KM
+  );
+  if (!drone) return null;
+
+  const outbound = interpolateCoordinates(warehouse, customer, 60);
+  const inbound = interpolateCoordinates(customer, warehouse, 60).slice(1);
+  const coordinates = [...outbound, ...inbound];
+
+  const claimed = await prisma.$transaction(async (tx) => {
+    const claim = await tx.vehicle.updateMany({
+      where: { id: drone.id, status: 'Boşta' },
+      data: { status: 'Transferde' }
+    });
+    if (claim.count === 0) return false;
+    await tx.delivery.create({
+      data: {
+        vehicleId: drone.id,
+        warehouseId: warehouse.id, // görev sonunda drone bu depoya döner
+        sourceId: warehouse.id,
+        distanceKm: Number((distanceKm * 2).toFixed(2)),
+        fuelCost: 0,
+        promisedAt: new Date(Date.now() + 3600 * 1000),
+        status: 'Yolda',
+        routeJson: JSON.stringify(coordinates),
+        currentStep: 0,
+        totalSteps: coordinates.length - 1,
+        pointsPerStep: 1,
+        isFlight: false
+      }
+    });
+    return true;
+  });
+  if (!claimed) return null;
+
+  io.emit('route_started', { vehicleId: drone.id, route: coordinates.map(c => [c[1], c[0]]), isFlight: false, isDrone: true });
+  return { drone, distanceKm: Number(distanceKm.toFixed(2)) };
+}
+
 // DURAKLI TRANSFER: Araç kaynak depodan yüklenir, sırayla her durağa uğrayıp o durağın yükünü bırakır.
 // Her durak ayrı bir Delivery (etap) kaydıdır: ilk etap 'Yolda', diğerleri 'Sırada' bekler.
 async function executeMultiStopTransfer({ fromWarehouseId, vehicleId, stops }) {
@@ -722,6 +780,9 @@ async function executeMultiStopTransfer({ fromWarehouseId, vehicleId, stops }) {
     prisma.vehicle.findUnique({ where: { id: vehId } })
   ]);
   if (!source || !vehicle) throw new Error('Kaynak depo veya araç bulunamadı.');
+  if (vehicle.type === 'DRONE') {
+    throw new Error('Drone\'lar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
+  }
   if (vehicle.status !== 'Boşta') {
     throw new Error(`${vehicle.plate} plakalı araç şu an müsait değil (Durum: ${vehicle.status}).`);
   }
@@ -1053,7 +1114,7 @@ app.get('/api/optimization/vrp', async (req, res) => {
     const depot = depotId 
       ? await prisma.warehouse.findUnique({ where: { id: depotId } })
       : await prisma.warehouse.findFirst({ where: { isOpen: true } });
-    const vehicles = await prisma.vehicle.findMany();
+    const vehicles = await prisma.vehicle.findMany({ where: { type: { not: 'DRONE' } } }); // drone'lar ayrı, şehir içi teslimat yapar
     const customers = await prisma.customer.findMany();
 
     if (!depot || vehicles.length === 0 || customers.length === 0) {
@@ -1256,7 +1317,7 @@ app.get('/api/driver/active-shipment', async (req, res) => {
       });
     }
 
-    const vehicles = await prisma.vehicle.findMany({ orderBy: { id: 'asc' } });
+    const vehicles = await prisma.vehicle.findMany({ where: { type: { not: 'DRONE' } }, orderBy: { id: 'asc' } }); // sürücüsüz drone'lar listelenmez
     const orders = await prisma.customerOrder.findMany({
       where: targetVehicleId ? { OR: [{ assignedVehicleId: targetVehicleId }, { assignedVehicleId: null }] } : {},
       include: { customer: true },
@@ -1458,7 +1519,7 @@ setInterval(async () => {
 // 2. YAPAY ZEKA OTONOM TRANSFER YÖNETİCİSİ (Akıllı Stok Dengeleme & Kısmi İkmal Algoritması)
 async function runAutonomousBalancing() {
   const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
-  const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta' } });
+  const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: { not: 'DRONE' } } });
   if (vehicles.length === 0) return { status: 'NO_VEHICLES', message: 'Boşta araç bulunamadı.' };
 
   const actions = [];
@@ -1634,6 +1695,27 @@ setInterval(async () => {
         io.emit('data_changed');
       }
 
+      // Drone teslimatı: rotanın yarısı müşteri noktasıdır; orada paket bırakılır ve sipariş teslim edilmiş sayılır
+      const dropIndex = Math.floor(delivery.totalSteps / 2);
+      if (delivery.vehicle.type === 'DRONE' && currentPointIndex >= dropIndex && delivery.currentStep < dropIndex) {
+        const order = await prisma.customerOrder.findFirst({
+          where: { assignedVehicleId: delivery.vehicle.id, status: 'DAGITIMDA' },
+          orderBy: { id: 'desc' },
+          include: { customer: true }
+        });
+        if (order) {
+          await prisma.customerOrder.update({
+            where: { id: order.id },
+            data: { status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', recipientName: 'Drone teslimatı (temassız)', deliveredAt: new Date() }
+          });
+          await prisma.auditLog.create({
+            data: { action: 'DRONE_TESLIMAT', details: `🚁 ${delivery.vehicle.plate}, ${order.orderNumber || '#' + order.id} siparişini ${order.customer.name} noktasına bıraktı.` }
+          });
+          io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: order.customer.name, orderNumber: order.orderNumber });
+          io.emit('data_changed');
+        }
+      }
+
       const currentWeatherData = await getWeather(currentLat, currentLng);
 
       io.emit('location_updated', {
@@ -1745,7 +1827,9 @@ setInterval(async () => {
           await tx.auditLog.create({
             data: {
               action: 'TRANSFER_TAMAMLANDI',
-              details: `${delivery.quantity || 0} adet ürün ${delivery.warehouse.name} deposuna ulaştı.`
+              details: delivery.vehicle.type === 'DRONE'
+                ? `🚁 ${delivery.vehicle.plate} teslimat görevini bitirip ${delivery.warehouse.name} deposuna döndü.`
+                : `${delivery.quantity || 0} adet ürün ${delivery.warehouse.name} deposuna ulaştı.`
             }
           });
         });
@@ -1755,7 +1839,10 @@ setInterval(async () => {
           const nextRoute = JSON.parse(nextLeg.routeJson).map(c => [c[1], c[0]]);
           io.emit('route_started', { vehicleId: delivery.vehicle.id, route: nextRoute, isFlight: nextLeg.isFlight });
         } else {
-          io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: 'Teslimat başarıyla tamamlandı!' });
+          const doneMessage = delivery.vehicle.type === 'DRONE'
+            ? `🚁 ${delivery.vehicle.plate} görevini tamamlayıp ${delivery.warehouse.name} deposuna döndü.`
+            : 'Teslimat başarıyla tamamlandı!';
+          io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: doneMessage });
         }
         io.emit('data_changed');
       } else {
@@ -1773,7 +1860,7 @@ setInterval(async () => {
 }, 1000);
 
 // Kurumsal ERP, Stok Hareket Defteri, Tedarikçi/PO, FEFO, Uçtan Uca Sipariş ve Raporlama Rotalarını Kaydet
-registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt });
+registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery });
 
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {

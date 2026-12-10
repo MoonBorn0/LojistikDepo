@@ -253,9 +253,28 @@ async function ensureEnterpriseSeed(prisma) {
       }
     }
 
+    // 6b. Şehir içi teslimat için her depoya bir drone ekle (hiç drone yoksa)
+    const warehouses = await prisma.warehouse.findMany();
+    const droneCount = await prisma.vehicle.count({ where: { type: 'DRONE' } });
+    if (droneCount === 0) {
+      for (const w of warehouses) {
+        await prisma.vehicle.create({
+          data: {
+            plate: `IHA-${w.id}-01`,
+            driverName: 'Otonom Drone',
+            latitude: w.latitude,
+            longitude: w.longitude,
+            type: 'DRONE',
+            capacity: 5.0,
+            emptyWeight: 15.0,
+            status: 'Boşta'
+          }
+        });
+      }
+    }
+
     // 7. Sürücü (DRIVER) ve Depo Personeli (STAFF) örnek kullanıcılarını kontrol et
     const vehicles = await prisma.vehicle.findMany();
-    const warehouses = await prisma.warehouse.findMany();
     const driverExists = await prisma.user.findUnique({ where: { username: 'sofor1' } });
     if (!driverExists && vehicles.length > 0) {
       const hashedPassword = await bcrypt.hash('123456', 10);
@@ -289,7 +308,7 @@ async function ensureEnterpriseSeed(prisma) {
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
  */
-function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt }) {
+function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery }) {
 
   // =========================================================
   // 1. STOK HAREKET DEFTERİ (StockMovement: IN / OUT / TRANSFER / SALE / ADJUST)
@@ -738,12 +757,19 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       } else if (nextStage === 'BIN_PACKING_3D') {
         stepSummary = `Toplanan koliler (${order.totalWeight} kg) 3D Bin Packing algoritmasıyla dorse yerleşim planına eklendi.`;
       } else if (nextStage === 'VRP_DAGITIM') {
-        const vehicle = await prisma.vehicle.findFirst({ where: { status: 'Boşta' } }) || await prisma.vehicle.findFirst();
+        let items = [];
+        try { if (order.itemsJson) items = JSON.parse(order.itemsJson); } catch {}
+
+        // Önce şehir içi drone dene (hafif yük + yakın müşteri + depoda boşta drone); olmazsa kamyon ata
+        const sourceWarehouseId = Number(items[0]?.warehouseId);
+        const sourceWarehouse = sourceWarehouseId ? await prisma.warehouse.findUnique({ where: { id: sourceWarehouseId } }) : null;
+        const droneMission = await tryLaunchDroneDelivery(order, sourceWarehouse);
+        const vehicle = droneMission
+          ? droneMission.drone
+          : (await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: { not: 'DRONE' } } }) || await prisma.vehicle.findFirst({ where: { type: { not: 'DRONE' } } }));
         if (vehicle) assignedVehicleId = vehicle.id;
 
         // Sipariş kalemlerini stoktan düş ve StockMovement (OUT) oluştur
-        let items = [];
-        try { if (order.itemsJson) items = JSON.parse(order.itemsJson); } catch {}
         for (const item of items) {
           if (item.productId && item.quantity) {
             const p = await prisma.product.findUnique({ where: { id: Number(item.productId) } });
@@ -770,7 +796,9 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
             }
           }
         }
-        stepSummary = `VRP rota optimizasyonu tamamlandı, sipariş ${vehicle ? vehicle.plate : 'filo'} aracına yüklendi ve dağıtıma çıkarıldı.`;
+        stepSummary = droneMission
+          ? `🚁 Sipariş hafif ve yakın olduğu için ${vehicle.plate} drone'una atandı (${droneMission.distanceKm} km). Drone teslimat için havalandı.`
+          : `VRP rota optimizasyonu tamamlandı, sipariş ${vehicle ? vehicle.plate : 'filo'} aracına yüklendi ve dağıtıma çıkarıldı.`;
       } else if (nextStage === 'POD_TESLIM_EDILDI') {
         stepSummary = `Sürücü mobil panelinde barkod okutuldu ve dijital teslimat imzası (PoD) alınarak sipariş eksiksiz tamamlandı.`;
       }

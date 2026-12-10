@@ -56,9 +56,13 @@ function App() {
 
     const handleRouteStarted = (data) => {
       if (data.vehicleId && data.route) {
-        setActiveRoutes(prev => ({ ...prev, [data.vehicleId]: { positions: data.route, isFlight: data.isFlight } }));
+        setActiveRoutes(prev => ({ ...prev, [data.vehicleId]: { positions: data.route, isFlight: data.isFlight, isDrone: data.isDrone } }));
       }
-      toast.success(data.isFlight ? "Uçuş planı oluşturuldu: Kargo uçağı havalanıyor!" : "Gerçek otoyol rotası hesaplandı ve haritaya çizildi!", { duration: 5000 });
+      toast.success(data.isDrone ? "🚁 Drone şehir içi teslimat için havalandı!" : data.isFlight ? "Uçuş planı oluşturuldu: Kargo uçağı havalanıyor!" : "Gerçek otoyol rotası hesaplandı ve haritaya çizildi!", { duration: 5000 });
+    };
+
+    const handleDroneDropped = (data) => {
+      toast.success(`🚁 ${data.vehiclePlate} paketi ${data.customerName} noktasına bıraktı (${data.orderNumber || 'sipariş'}).`, { duration: 6000 });
     };
 
     const handleProximityAlert = (data) => {
@@ -98,8 +102,10 @@ function App() {
     socket.on('proximity_alert', handleProximityAlert);
     socket.on('low_stock_alert', handleLowStockAlert);
     socket.on('transfer_completed', handleTransferCompleted);
+    socket.on('drone_dropped', handleDroneDropped);
 
-    return () => { 
+    return () => {
+      socket.off('drone_dropped', handleDroneDropped);
       socket.off('new_sale', handleNewSale);
       socket.off('route_started', handleRouteStarted);
       socket.off('proximity_alert', handleProximityAlert);
@@ -301,6 +307,13 @@ const planeIcon = new L.divIcon({
   iconAnchor: [16, 28] 
 });
 
+const droneIcon = new L.divIcon({
+  html: '<div style="font-size: 24px; line-height: 24px; text-shadow: 0 2px 4px rgba(0,0,0,0.4); user-select: none;">🚁</div>',
+  className: 'custom-icon',
+  iconSize: [28, 28],
+  iconAnchor: [14, 24]
+});
+
 function LiveMap({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
@@ -345,21 +358,21 @@ function LiveMap({ activeRoutes }) {
               seenPaths.add(pathKey);
               
               const colors = ['#f97316', '#3b82f6', '#10b981', '#eab308', '#ec4899', '#8b5cf6', '#14b8a6'];
-              const color = route.isFlight ? "#ef4444" : colors[parseInt(vId) % colors.length];
+              const color = route.isDrone ? "#a855f7" : route.isFlight ? "#ef4444" : colors[parseInt(vId) % colors.length];
               return (
-                <Polyline 
-                  key={vId} 
-                  positions={route.positions} 
-                  color={color} 
-                  weight={route.isFlight ? 3 : 5} 
-                  dashArray={route.isFlight ? "12, 12" : undefined}
+                <Polyline
+                  key={vId}
+                  positions={route.positions}
+                  color={color}
+                  weight={route.isDrone ? 2 : route.isFlight ? 3 : 5}
+                  dashArray={route.isDrone ? "4, 6" : route.isFlight ? "12, 12" : undefined}
                   opacity={0.9} 
                 />
               );
             });
           })()}
           {vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda').map(v => (
-            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={v.type === 'PLANE' ? planeIcon : truckIcon}>
+            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={v.type === 'PLANE' ? planeIcon : v.type === 'DRONE' ? droneIcon : truckIcon}>
               <Popup><b>Araç: {v.plate}</b> <br /> Durum: {v.status} <br /> Şoför/Pilot: {v.driverName} {v.weather && <><br /><b>Anlık Hava:</b> {v.weather}</>}</Popup>
             </Marker>
           ))}
@@ -483,7 +496,7 @@ function Inventory({ role }) {
             <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <div style={{ flex: 1 }}><label>Kaynak Depo</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçiniz...</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                <div style={{ flex: 1 }}><label>Araç</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçiniz...</option>{vehicles.filter(v => v.status === 'Boşta').map(v => <option key={v.id} value={v.id}>{v.plate} ({v.driverName} - {v.status})</option>)}</select></div>
+                <div style={{ flex: 1 }}><label>Araç</label><br/><select style={{ width: '100%', padding: '8px', borderRadius: '4px' }} value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçiniz...</option>{vehicles.filter(v => v.status === 'Boşta' && v.type !== 'DRONE').map(v => <option key={v.id} value={v.id}>{v.plate} ({v.driverName} - {v.status})</option>)}</select></div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <label style={{ fontWeight: 'bold' }}>Duraklar (sırayla uğranır)</label>
