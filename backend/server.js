@@ -190,6 +190,86 @@ async function getRoadRoute(source, target) {
   return { coordinates, distanceKm };
 }
 
+// ==========================================
+// DİNAMİK YENİDEN ROTALAMA: Yol kapanmaları ve dolaşma rotaları
+// ==========================================
+let roadClosures = []; // { id, latitude, longitude, radiusKm, createdAt }
+let nextClosureId = 1;
+
+// Rota (koordinatlar [lng, lat]) aktif bir kapalı bölgeden geçiyor mu?
+function routeHitsClosure(coordinates, closures = roadClosures) {
+  return closures.some(c => coordinates.some(([lng, lat]) =>
+    calculateHaversineDistance(lat, lng, c.latitude, c.longitude) <= c.radiusKm));
+}
+
+function routeLengthKm(coordinates) {
+  let km = 0;
+  for (let i = 1; i < coordinates.length; i++) {
+    km += calculateHaversineDistance(coordinates[i - 1][1], coordinates[i - 1][0], coordinates[i][1], coordinates[i][0]);
+  }
+  return km;
+}
+
+// OSRM'den ara noktalı (via) karayolu rotası; ulaşılamazsa düz çizgi parçalarıyla yedek rota
+async function fetchViaRoute(points) {
+  try {
+    const coords = points.map(p => `${p.longitude},${p.latitude}`).join(';');
+    const osrmRes = await fetch(`http://router.project-osrm.org/route/v1/driving/${coords}?geometries=geojson&overview=full`, {
+      signal: AbortSignal.timeout(12000),
+      headers: { 'User-Agent': 'LojistikDepo/2.0 (Logistics System)' }
+    });
+    if (osrmRes.ok) {
+      const data = await osrmRes.json();
+      if (data.routes && data.routes.length > 0) {
+        return { coordinates: data.routes[0].geometry.coordinates, distanceKm: Number((data.routes[0].distance / 1000).toFixed(2)), source: 'osrm' };
+      }
+    }
+  } catch (err) {
+    console.warn('[YENİDEN ROTALAMA] OSRM ara noktalı rota alınamadı:', err.message);
+  }
+  const coordinates = [];
+  for (let i = 1; i < points.length; i++) {
+    const segment = interpolateCoordinates(points[i - 1], points[i], 60);
+    coordinates.push(...(i === 1 ? segment : segment.slice(1)));
+  }
+  return { coordinates, distanceKm: Number((routeLengthKm(coordinates) * 1.25).toFixed(2)), source: 'yedek' };
+}
+
+// Kapalı bölgeyi dolaşan rota: bölgenin iki yanında, giderek uzaklaşan ara noktalar denenir; en kısası seçilir
+async function computeDetourRoute(from, to, closure) {
+  const kmPerDegLat = 111.0;
+  const kmPerDegLng = 111.0 * Math.cos(closure.latitude * Math.PI / 180);
+  const dx = (to.longitude - from.longitude) * kmPerDegLng;
+  const dy = (to.latitude - from.latitude) * kmPerDegLat;
+  const len = Math.hypot(dx, dy) || 1;
+  const perp = { x: -dy / len, y: dx / len };
+
+  let best = null;
+  for (const offsetKm of [closure.radiusKm * 2 + 15, closure.radiusKm * 4 + 30]) {
+    for (const side of [1, -1]) {
+      const waypoint = {
+        latitude: closure.latitude + (perp.y * offsetKm * side) / kmPerDegLat,
+        longitude: closure.longitude + (perp.x * offsetKm * side) / kmPerDegLng
+      };
+      const candidate = await fetchViaRoute([from, waypoint, to]);
+      if (!routeHitsClosure(candidate.coordinates) && (!best || candidate.distanceKm < best.distanceKm)) {
+        best = candidate;
+      }
+    }
+    if (best) break; // yakın ara noktayla çözüldüyse daha uzağını deneme
+  }
+  return best;
+}
+
+// Tüm yeni seferler için: rota kapalı bölgeden geçiyorsa dolaşma rotası kullanılır
+async function getRoadRouteAvoiding(source, target) {
+  const route = await getRoadRoute(source, target);
+  const hit = roadClosures.find(c => routeHitsClosure(route.coordinates, [c]));
+  if (!hit) return route;
+  const detour = await computeDetourRoute(source, target, hit);
+  return detour || route;
+}
+
 const app = express();
 const prisma = new PrismaClient();
 
@@ -607,7 +687,7 @@ async function executeTransfer({ fromWarehouseId, toWarehouseId, productId, quan
     fuelCost = Math.round(fuelLiters * 42.50).toLocaleString('tr-TR');
     coordinates = interpolateCoordinates(source, target, 150);
   } else {
-    const roadRoute = await getRoadRoute(source, target);
+    const roadRoute = await getRoadRouteAvoiding(source, target);
     coordinates = roadRoute.coordinates;
     distanceKm = roadRoute.distanceKm;
 
@@ -701,7 +781,7 @@ async function computeLegRoute(vehicle, from, to, cargoWeight) {
     const fuelLiters = Number((distanceKm * 4.5).toFixed(2));
     return { coordinates: interpolateCoordinates(from, to, 150), distanceKm, fuelLiters };
   }
-  const roadRoute = await getRoadRoute(from, to);
+  const roadRoute = await getRoadRouteAvoiding(from, to);
   const distanceKm = Number(roadRoute.distanceKm) || 0;
   const totalVehicleWeight = (vehicle.emptyWeight || 8000.0) + cargoWeight;
   const extraWeightTons = Math.max(0, (totalVehicleWeight - 8000) / 1000);
@@ -1107,6 +1187,204 @@ app.post('/api/simulation/demo', authenticateToken, authorizeAdmin, async (req, 
     res.json({ message: `Demo senaryosu başladı: ${results.length} araç yola çıktı.`, launched: results });
   } catch (error) {
     return sendProblem(res, 500, 'Demo Başlatılamadı', error.message, req);
+  }
+});
+
+// ==========================================
+// DİNAMİK YENİDEN ROTALAMA UÇ NOKTALARI (Yol Kapanması + Araç Arızası)
+// ==========================================
+
+// Hareket worker'ı aynı teslimatın currentStep alanını yazdığı için rota değişiklikleri worker dururken uygulanır
+async function withWorkerPaused(fn) {
+  while (isWorkerRunning) await new Promise(r => setTimeout(r, 50));
+  isWorkerRunning = true;
+  try {
+    return await fn();
+  } finally {
+    isWorkerRunning = false;
+  }
+}
+
+// Kapalı bölgeden geçen yoldaki ve sıradaki kamyon etaplarını, aracın bulunduğu noktadan itibaren yeniden rotalar
+async function rerouteAffectedDeliveries(closure) {
+  const deliveries = await prisma.delivery.findMany({
+    where: { status: { in: ['Yolda', 'Sırada'] }, isFlight: false },
+    include: { vehicle: true, warehouse: true }
+  });
+  const plans = [];
+  for (const d of deliveries) {
+    if (d.vehicle.type === 'DRONE' || !d.routeJson) continue;
+    const coords = JSON.parse(d.routeJson);
+    const remaining = coords.slice(d.status === 'Yolda' ? d.currentStep : 0);
+    if (remaining.length < 2 || !routeHitsClosure(remaining, [closure])) continue;
+    const from = { latitude: remaining[0][1], longitude: remaining[0][0] };
+    const detour = await computeDetourRoute(from, d.warehouse, closure);
+    plans.push({ d, remaining, detour });
+  }
+
+  const results = [];
+  await withWorkerPaused(async () => {
+    for (const { d, remaining, detour } of plans) {
+      if (!detour) {
+        await prisma.auditLog.create({ data: { action: 'YENIDEN_ROTA_BULUNAMADI', details: `🚧 ${d.vehicle.plate} için kapalı bölgeyi dolaşan alternatif rota bulunamadı; araç mevcut rotada kalıyor.` } });
+        results.push({ plate: d.vehicle.plate, rerouted: false });
+        continue;
+      }
+      const oldKm = routeLengthKm(remaining) || 1;
+      const newKm = routeLengthKm(detour.coordinates);
+      const extraKm = newKm - oldKm;
+      const newDistance = Math.max(0, Number(d.distanceKm) + extraKm);
+      const fuelPerKm = d.distanceKm > 0 ? d.fuelCost / d.distanceKm : 0;
+      // Araç hızını korumak için adım boyu, yeni yolun uzunluğuna göre ayarlanır
+      const oldTicks = remaining.length / d.pointsPerStep;
+      const newTicks = Math.max(1, oldTicks * (newKm / oldKm));
+      await prisma.delivery.update({
+        where: { id: d.id },
+        data: {
+          routeJson: JSON.stringify(detour.coordinates),
+          currentStep: 0,
+          totalSteps: detour.coordinates.length - 1,
+          pointsPerStep: Math.max(1, Math.round(detour.coordinates.length / newTicks)),
+          distanceKm: Number(newDistance.toFixed(2)),
+          fuelCost: Math.round(fuelPerKm * newDistance)
+        }
+      });
+      await prisma.auditLog.create({
+        data: { action: 'YENIDEN_ROTALAMA', details: `🚧 ${d.vehicle.plate} kapalı yolu dolaşacak şekilde yeniden rotalandı (${extraKm >= 0 ? '+' : ''}${extraKm.toFixed(1)} km, hedef: ${d.warehouse.name}).` }
+      });
+      if (d.status === 'Yolda') {
+        io.emit('route_rerouted', {
+          vehicleId: d.vehicleId,
+          route: detour.coordinates.map(c => [c[1], c[0]]),
+          oldRoute: remaining.map(c => [c[1], c[0]]),
+          isFlight: false
+        });
+      }
+      results.push({ plate: d.vehicle.plate, rerouted: true, extraKm: Number(extraKm.toFixed(1)), queuedLeg: d.status === 'Sırada' });
+    }
+  });
+  return results;
+}
+
+app.get('/api/road-closures', (req, res) => {
+  res.json(roadClosures);
+});
+
+app.post('/api/road-closures', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const latitude = Number(req.body.latitude);
+    const longitude = Number(req.body.longitude);
+    const radiusKm = req.body.radiusKm === undefined ? 10 : Number(req.body.radiusKm);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      return sendProblem(res, 400, 'Geçersiz Konum', 'Enlem ve boylam geçerli sayılar olmalıdır.', req);
+    }
+    if (!Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 50) {
+      return sendProblem(res, 400, 'Geçersiz Yarıçap', 'Kapalı bölge yarıçapı 1-50 km arasında olmalıdır.', req);
+    }
+    const closure = { id: nextClosureId++, latitude, longitude, radiusKm, createdAt: new Date().toISOString() };
+    roadClosures.push(closure);
+    io.emit('road_closures', roadClosures);
+    await prisma.auditLog.create({ data: { action: 'YOL_KAPANDI', details: `🚧 (${latitude.toFixed(3)}, ${longitude.toFixed(3)}) çevresinde ${radiusKm} km yarıçaplı yol kapanması bildirildi.` } });
+
+    const rerouted = await rerouteAffectedDeliveries(closure);
+    io.emit('data_changed');
+    res.json({ closure, rerouted, message: `Yol kapatıldı. Etkilenen ${rerouted.length} sefer: ${rerouted.filter(r => r.rerouted).length} tanesi yeniden rotalandı.` });
+  } catch (error) {
+    return sendProblem(res, 500, 'Yol Kapatılamadı', error.message, req);
+  }
+});
+
+app.delete('/api/road-closures/:id', authenticateToken, authorizeAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const before = roadClosures.length;
+  roadClosures = roadClosures.filter(c => c.id !== id);
+  if (roadClosures.length === before) {
+    return sendProblem(res, 404, 'Kapanma Bulunamadı', 'Bu kimlikte aktif bir yol kapanması yok.', req);
+  }
+  io.emit('road_closures', roadClosures);
+  await prisma.auditLog.create({ data: { action: 'YOL_ACILDI', details: `✅ #${id} numaralı yol kapanması kaldırıldı.` } });
+  res.json({ message: 'Yol yeniden açıldı. Dolaşma rotasındaki araçlar mevcut rotalarına devam eder.' });
+});
+
+// Araç arızası: en yakın boştaki kamyon arıza noktasına gider, yükü ve sıradaki etapları devralıp hedefe devam eder
+app.post('/api/vehicles/:id/breakdown', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const vehicleId = toPositiveInt(req.params.id, 'araç');
+    const delivery = await prisma.delivery.findFirst({
+      where: { vehicleId, status: 'Yolda' },
+      include: { vehicle: true, warehouse: true }
+    });
+    if (!delivery || !delivery.routeJson) {
+      return sendProblem(res, 400, 'Araç Yolda Değil', 'Arıza devri yalnızca yolda olan bir sefer için yapılabilir.', req);
+    }
+    if (delivery.vehicle.type === 'DRONE' || delivery.vehicle.type === 'PLANE') {
+      return sendProblem(res, 400, 'Desteklenmeyen Araç', 'Arıza devri yalnızca karayolu araçları için yapılabilir.', req);
+    }
+
+    const coords = JSON.parse(delivery.routeJson);
+    const step = Math.min(delivery.currentStep, coords.length - 1);
+    const point = { latitude: coords[step][1], longitude: coords[step][0] };
+    const idle = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: { notIn: ['DRONE', 'PLANE'] }, id: { not: vehicleId } } });
+    if (idle.length === 0) {
+      return sendProblem(res, 409, 'Kurtarma Aracı Yok', 'Yükü devralacak boşta bir kamyon bulunamadı.', req);
+    }
+    const rescue = idle
+      .map(v => ({ v, km: calculateHaversineDistance(v.latitude, v.longitude, point.latitude, point.longitude) }))
+      .sort((a, b) => a.km - b.km)[0].v;
+
+    const approach = await getRoadRouteAvoiding({ latitude: rescue.latitude, longitude: rescue.longitude }, point);
+    const newCoords = [...approach.coordinates, ...coords.slice(step + 1)];
+    const approachKm = routeLengthKm(approach.coordinates);
+
+    const ok = await withWorkerPaused(() => prisma.$transaction(async (tx) => {
+      const claim = await tx.vehicle.updateMany({ where: { id: rescue.id, status: 'Boşta' }, data: { status: 'Transferde' } });
+      if (claim.count === 0) return false;
+      await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'Bakımda', latitude: point.latitude, longitude: point.longitude } });
+      await tx.delivery.update({
+        where: { id: delivery.id },
+        data: {
+          vehicleId: rescue.id,
+          routeJson: JSON.stringify(newCoords),
+          currentStep: 0,
+          totalSteps: newCoords.length - 1,
+          distanceKm: Number((Number(delivery.distanceKm) + approachKm).toFixed(2))
+        }
+      });
+      await tx.delivery.updateMany({ where: { vehicleId, status: 'Sırada' }, data: { vehicleId: rescue.id } });
+      await tx.customerOrder.updateMany({ where: { assignedVehicleId: vehicleId, status: 'DAGITIMDA' }, data: { assignedVehicleId: rescue.id } });
+      await tx.auditLog.create({
+        data: { action: 'ARAC_ARIZASI', details: `⚠️ ${delivery.vehicle.plate} yolda arızalandı. ${rescue.plate} ${approachKm.toFixed(1)} km uzaktan gelip yükü devralacak ve ${delivery.warehouse.name} hedefine devam edecek.` }
+      });
+      return true;
+    }));
+    if (!ok) {
+      return sendProblem(res, 409, 'Kurtarma Aracı Meşgul', 'Seçilen kurtarma aracı az önce başka bir göreve atandı, tekrar deneyin.', req);
+    }
+
+    io.emit('vehicle_breakdown', { vehicleId, plate: delivery.vehicle.plate, rescueVehicleId: rescue.id, rescuePlate: rescue.plate });
+    io.emit('location_updated', { id: vehicleId, latitude: point.latitude, longitude: point.longitude, status: 'Bakımda' });
+    io.emit('route_started', { vehicleId: rescue.id, route: newCoords.map(c => [c[1], c[0]]), isFlight: false });
+    io.emit('data_changed');
+    res.json({ message: `${delivery.vehicle.plate} arızalı olarak işaretlendi. ${rescue.plate} yükü devralmak için yola çıktı (${approachKm.toFixed(1)} km).`, rescuePlate: rescue.plate });
+  } catch (error) {
+    return sendProblem(res, 500, 'Arıza Devri Yapılamadı', error.message, req);
+  }
+});
+
+app.post('/api/vehicles/:id/repair', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const vehicleId = toPositiveInt(req.params.id, 'araç');
+    const updated = await prisma.vehicle.updateMany({ where: { id: vehicleId, status: 'Bakımda' }, data: { status: 'Boşta' } });
+    if (updated.count === 0) {
+      return sendProblem(res, 400, 'Araç Bakımda Değil', 'Yalnızca bakımdaki araçlar servise alınabilir.', req);
+    }
+    const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
+    await prisma.auditLog.create({ data: { action: 'ARAC_ONARILDI', details: `🔧 ${vehicle.plate} onarıldı ve yeniden servise alındı.` } });
+    io.emit('location_updated', { id: vehicleId, latitude: vehicle.latitude, longitude: vehicle.longitude, status: 'Boşta' });
+    io.emit('data_changed');
+    res.json({ message: `${vehicle.plate} onarıldı ve boşta.` });
+  } catch (error) {
+    return sendProblem(res, 500, 'Onarım Kaydedilemedi', error.message, req);
   }
 });
 

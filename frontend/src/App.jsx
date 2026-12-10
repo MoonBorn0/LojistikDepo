@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useParams } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { io } from 'socket.io-client';
 import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, Gauge, PanelLeftClose, PanelLeftOpen, Smartphone } from 'lucide-react';
@@ -65,6 +65,20 @@ function App() {
       toast.success(`🚁 ${data.vehiclePlate} paketi ${data.customerName} noktasına bıraktı (${data.orderNumber || 'sipariş'}).`, { duration: 6000 });
     };
 
+    const handleRouteRerouted = (data) => {
+      setActiveRoutes(prev => ({ ...prev, [data.vehicleId]: { positions: data.route, oldPositions: data.oldRoute, isFlight: false } }));
+      toast('🚧 Kapalı yol nedeniyle bir araç yeniden rotalandı. Eski rota gri kesik çizgiyle gösteriliyor.', { duration: 6000 });
+    };
+
+    const handleVehicleBreakdown = (data) => {
+      setActiveRoutes(prev => {
+        const next = { ...prev };
+        delete next[data.vehicleId];
+        return next;
+      });
+      toast.error(`⚠️ ${data.plate} arızalandı. ${data.rescuePlate} yükü devralmak için yola çıktı.`, { duration: 7000 });
+    };
+
     const handleHubHandoff = (data) => {
       toast.success(`🔁 ${data.orderNumber || 'Sipariş'} ${data.hubName} aktarma merkezinde ${data.dronePlate} drone'una aktarıldı.`, { duration: 6000 });
     };
@@ -108,10 +122,14 @@ function App() {
     socket.on('transfer_completed', handleTransferCompleted);
     socket.on('drone_dropped', handleDroneDropped);
     socket.on('hub_handoff', handleHubHandoff);
+    socket.on('route_rerouted', handleRouteRerouted);
+    socket.on('vehicle_breakdown', handleVehicleBreakdown);
 
     return () => {
       socket.off('drone_dropped', handleDroneDropped);
       socket.off('hub_handoff', handleHubHandoff);
+      socket.off('route_rerouted', handleRouteRerouted);
+      socket.off('vehicle_breakdown', handleVehicleBreakdown);
       socket.off('new_sale', handleNewSale);
       socket.off('route_started', handleRouteStarted);
       socket.off('proximity_alert', handleProximityAlert);
@@ -320,19 +338,71 @@ const droneIcon = new L.divIcon({
   iconAnchor: [14, 24]
 });
 
+const repairIcon = new L.divIcon({
+  html: '<div style="font-size: 26px; line-height: 26px; text-shadow: 0 2px 4px rgba(0,0,0,0.4); user-select: none;">🛠️</div>',
+  className: 'custom-icon',
+  iconSize: [30, 30],
+  iconAnchor: [15, 26]
+});
+
+// "Yol Kapat" modu açıkken haritaya yapılan tıklamayı yakalar
+function MapClickHandler({ active, onClick }) {
+  useMapEvents({
+    click: (e) => { if (active) onClick(e.latlng); }
+  });
+  return null;
+}
+
+const adminPost = (path, body) => fetch(`${API_URL}${path}`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+  body: JSON.stringify(body || {})
+});
+
 function LiveMap({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [fetchedRoutes, setFetchedRoutes] = useState({});
   const [simSpeed, setSimSpeed] = useState(1);
+  const [closures, setClosures] = useState([]);
+  const [closeMode, setCloseMode] = useState(false);
   const centerPosition = [39.9334, 32.8597];
 
   useEffect(() => {
     fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
+    fetch(`${API_URL}/api/road-closures`).then(res => res.json()).then(data => setClosures(data)).catch(() => {});
     const handleSpeed = (data) => setSimSpeed(data.speed);
     socket.on('simulation_speed', handleSpeed);
-    return () => { socket.off('simulation_speed', handleSpeed); };
+    socket.on('road_closures', setClosures);
+    return () => {
+      socket.off('simulation_speed', handleSpeed);
+      socket.off('road_closures', setClosures);
+    };
   }, []);
+
+  // Yönetici işlemleri: yol kapatma/açma, arıza bildirme, onarım
+  const runAdminAction = async (request, loadingText) => {
+    const loadingToast = toast.loading(loadingText);
+    try {
+      const res = await request();
+      const data = await res.json();
+      if (!res.ok) toast.error(data.detail || data.error || 'İşlem başarısız oldu.', { id: loadingToast });
+      else toast.success(data.message, { id: loadingToast, duration: 6000 });
+    } catch {
+      toast.error('Sunucuya bağlanılamadı!', { id: loadingToast });
+    }
+  };
+
+  const createClosure = (latlng) => {
+    setCloseMode(false);
+    runAdminAction(() => adminPost('/api/road-closures', { latitude: latlng.lat, longitude: latlng.lng, radiusKm: 10 }), 'Yol kapatılıyor, etkilenen araçlar yeniden rotalanıyor...');
+  };
+  const removeClosure = (id) => runAdminAction(() => fetch(`${API_URL}/api/road-closures/${id}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+  }), 'Yol açılıyor...');
+  const reportBreakdown = (vehicleId) => runAdminAction(() => adminPost(`/api/vehicles/${vehicleId}/breakdown`), 'Arıza bildiriliyor, kurtarma aracı aranıyor...');
+  const repairVehicle = (vehicleId) => runAdminAction(() => adminPost(`/api/vehicles/${vehicleId}/repair`), 'Onarım kaydediliyor...');
 
   useEffect(() => {
     fetch(`${API_URL}/api/vehicles`).then(res => res.json()).then(data => setVehicles(data));
@@ -394,11 +464,27 @@ function LiveMap({ activeRoutes }) {
             <button key={s} type="button" onClick={() => changeSpeed(s)} style={speedButtonStyle(simSpeed === s)}>{s === 1 ? '▶' : '⏩'} {s}x</button>
           ))}
           <button type="button" onClick={startDemo} style={{ ...speedButtonStyle(false), borderColor: '#a855f7', color: '#a855f7' }}>🎬 Demo Senaryosu</button>
+          <button type="button" onClick={() => setCloseMode(m => !m)} style={{ ...speedButtonStyle(closeMode), borderColor: '#ef4444', color: closeMode ? '#fff' : '#ef4444', background: closeMode ? '#ef4444' : 'transparent' }}>
+            🚧 {closeMode ? 'Haritada bir noktaya tıklayın' : 'Yol Kapat'}
+          </button>
         </div>
       </div>
       <div className="card card-map" style={{ height: '100%', padding: 0, overflow: 'hidden' }}>
         <MapContainer center={centerPosition} zoom={6} scrollWheelZoom={false}>
           <TileLayer attribution='&copy; Google Maps' url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}" />
+          <MapClickHandler active={closeMode} onClick={createClosure} />
+          {closures.map(c => (
+            <Circle key={`closure-${c.id}`} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.25, weight: 2 }}>
+              <Popup>
+                <b>🚧 Yol Kapanması #{c.id}</b><br />
+                Yarıçap: {c.radiusKm} km<br />
+                <button type="button" onClick={() => removeClosure(c.id)} style={{ marginTop: '6px', padding: '4px 10px', cursor: 'pointer' }}>✅ Yolu Aç</button>
+              </Popup>
+            </Circle>
+          ))}
+          {Object.entries(displayedRoutes).map(([vId, route]) => route.oldPositions && route.oldPositions.length > 1 && (
+            <Polyline key={`old-${vId}`} positions={route.oldPositions} color="#94a3b8" weight={3} dashArray="6, 8" opacity={0.7} />
+          ))}
           {(() => {
             const seenPaths = new Set();
             return Object.entries(displayedRoutes).map(([vId, route]) => {
@@ -424,9 +510,17 @@ function LiveMap({ activeRoutes }) {
               );
             });
           })()}
-          {vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda').map(v => (
-            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={v.type === 'PLANE' ? planeIcon : v.type === 'DRONE' ? droneIcon : truckIcon}>
-              <Popup><b>Araç: {v.plate}</b> <br /> Durum: {v.status} <br /> Şoför/Pilot: {v.driverName} {v.weather && <><br /><b>Anlık Hava:</b> {v.weather}</>}</Popup>
+          {vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Bakımda').map(v => (
+            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={v.status === 'Bakımda' ? repairIcon : v.type === 'PLANE' ? planeIcon : v.type === 'DRONE' ? droneIcon : truckIcon}>
+              <Popup>
+                <b>Araç: {v.plate}</b> <br /> Durum: {v.status} <br /> Şoför/Pilot: {v.driverName} {v.weather && <><br /><b>Anlık Hava:</b> {v.weather}</>}
+                {v.status === 'Transferde' && v.type !== 'PLANE' && v.type !== 'DRONE' && (
+                  <><br /><button type="button" onClick={() => reportBreakdown(v.id)} style={{ marginTop: '6px', padding: '4px 10px', cursor: 'pointer', color: '#b91c1c' }}>⚠️ Arıza Bildir</button></>
+                )}
+                {v.status === 'Bakımda' && (
+                  <><br /><button type="button" onClick={() => repairVehicle(v.id)} style={{ marginTop: '6px', padding: '4px 10px', cursor: 'pointer', color: '#047857' }}>🔧 Onarıldı</button></>
+                )}
+              </Popup>
             </Marker>
           ))}
           {warehouses.map(w => (
