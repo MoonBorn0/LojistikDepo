@@ -27,3 +27,6 @@ skills-lock.json
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Gece yedekleri (canlı veri içerir)
+backend/backups/

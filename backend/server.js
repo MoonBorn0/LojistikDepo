@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const { PrismaClient } = require('@prisma/client');
+const { PrismaClient, Prisma } = require('@prisma/client');
 const http = require('http');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
@@ -677,8 +677,11 @@ app.get('/api/active-routes', async (req, res) => {
       if (d.routeJson) {
         try {
           const coordinates = JSON.parse(d.routeJson);
+          // Çizim için en çok ~400 nokta yeter; hareket rotanın tamamıyla sunucuda hesaplanır
+          const stride = Math.max(1, Math.ceil(coordinates.length / 400));
+          const sampled = coordinates.filter((_, i) => i % stride === 0 || i === coordinates.length - 1);
           routes[d.vehicleId] = {
-            positions: coordinates.map(c => [c[1], c[0]]),
+            positions: sampled.map(c => [c[1], c[0]]),
             isFlight: d.isFlight,
             isDrone: d.vehicle.type === 'DRONE'
           };
@@ -841,10 +844,14 @@ app.get('/api/dashboard-stats', async (req, res) => {
 });
 
 // 3. DEPOLAR LİSTESİ
+// Liste uçları yalnızca süren teslimatları rotasız döndürür: tüm geçmiş ve rota koordinatları yanıtı 14 MB'a çıkarıyordu.
+// Rotalar /api/active-routes ve route_started olayıyla ayrıca gelir.
+const ACTIVE_DELIVERY_SELECT = Object.fromEntries(Object.keys(Prisma.DeliveryScalarFieldEnum).filter(key => key !== 'routeJson').map(key => [key, true]));
+const activeDeliveriesInclude = { where: { status: { in: ['Yolda', 'Sırada'] } }, select: ACTIVE_DELIVERY_SELECT, orderBy: { id: 'asc' } };
 app.get('/api/warehouses', async (req, res) => {
   try {
     const warehouses = await prisma.warehouse.findMany({
-      include: { products: true, deliveries: true }
+      include: { products: true, deliveries: activeDeliveriesInclude }
     });
     res.json(warehouses);
   } catch (error) {
@@ -884,7 +891,7 @@ app.get('/api/alerts', async (req, res) => {
 app.get('/api/vehicles', async (req, res) => {
   try {
     const vehicles = await prisma.vehicle.findMany({
-      include: { deliveries: true }
+      include: { deliveries: activeDeliveriesInclude }
     });
     // Kamyonla müşteri dağıtımı duraklarına müşteri adını ekle (Delivery-Customer ilişkisi tanımlı değil)
     const customerIds = [...new Set(vehicles.flatMap(v => v.deliveries.map(d => d.customerId)).filter(Boolean))];
@@ -1583,8 +1590,8 @@ async function dispatchTruckDeliveries() {
     }
     for (const group of groups.values()) group.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     for (const [sourceId, group] of groups) {
-      const oldestAge = Date.now() - new Date(group[0].createdAt).getTime();
-      if (group.length < 3 && oldestAge < 90000 / Math.max(1, simulationSpeed)) continue;
+      const oldestAge = simNow().getTime() - new Date(group[0].simAt || group[0].createdAt).getTime();
+      if (group.length < 3 && oldestAge < TRUCK_GROUP_WAIT_SIM_H * 3600000) continue;
       const cold = group.some(orderRequiresCold);
       const vehicles = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null, ...(cold ? { refrigerated: true } : {}) } });
       const source = warehouseById.get(sourceId);
@@ -1645,7 +1652,7 @@ async function dispatchTruckDeliveries() {
           await tx.delivery.updateMany({ where: { vehicleId: vehicle.id, orderId: order.id, createdAt: tripCreatedAt }, data: { windowStart: order.customer.windowStart ?? null, windowEnd: order.customer.windowEnd ?? null, plannedArrivalAt, promisedAt: order.customer.windowEnd == null ? order.promisedAt : plannedArrivalAt } });
         }
         await tx.auditLog.create({ data: { action: 'KAMYON_DAGITIM', details: `${vehicle.plate}, ${source.name} deposundan ${tripStopText(selected)} müşteri dağıtımına çıktı (${totalDistance.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} km).` } });
-      });
+      }, { maxWait: 10000, timeout: 20000 }); // bağlantı havuzu meşgulken 2 sn'de vazgeçip seferi kaçırmasın
       io.emit('route_started', { vehicleId: vehicle.id, route: legs[0].leg.coordinates.map(c => [c[1], c[0]]), isFlight: false });
       io.emit('truck_dispatch', { plate: vehicle.plate, warehouseName: source.name, orderCount: selected.length, distanceKm: Number(totalDistance.toFixed(2)) });
       for (const item of plannedLegs) {
@@ -2023,12 +2030,19 @@ app.post('/api/transfer/multi-stop', authenticateToken, async (req, res) => {
 // ==========================================
 // CANLI SİMÜLASYON KONTROLÜ (Hız + Demo Senaryosu)
 // ==========================================
-const ALLOWED_SIM_SPEEDS = [0, 1, 5, 20];
+const ALLOWED_SIM_SPEEDS = [0, 1, 10, 60, 360, 1440];
 let simulationSpeed = 1;
 
-// SİMÜLASYON SAATİ: her tikte (1 sn) simulationSpeed x 3 sim dakika ilerler (1x'te bir sim günü 8 gerçek dakika).
-// Kamyon hareketi, sürücü süresi, bakım, teslimat saat aralığı ve bildirim saatleri bu saate göre işler.
-const SIM_HOURS_PER_TICK = 0.05;
+// SİMÜLASYON SAATİ: 1x gerçek zamandır; her tikte (1 sn) simulationSpeed sim saniyesi ilerler
+// (60x: 1 saat = 1 dk, 1440x: 1 gün = 1 dk). Araç hareketi, sürücü süresi, bakım, şarj, satış sıklığı,
+// teslimat saat aralığı ve bildirim saatleri bu saate göre işler.
+const SIM_HOURS_PER_TICK = 1 / 3600;
+// Araç ortalama hızları (km/s); rota adımları bu hızla ve simülasyon saatine göre ilerler
+const VEHICLE_SPEED_KMH = { TRUCK: TRUCK_AVG_SPEED_KMH, DRONE: 60, PLANE: 750 };
+const DRONE_FULL_CHARGE_H = 1; // drone bataryası boştan dolana 1 sim saati
+const AUTO_SALE_EVERY_SIM_MIN = 15; // otomatik müşteri siparişi sıklığı
+const TRUCK_GROUP_WAIT_SIM_H = 2; // 3'ten az siparişli grup en çok bu kadar bekler
+const stepRemainder = new Map(); // teslimat id -> küsurat adım (1x'te bir tikte bir adımdan az yol alınır)
 let simClockMs = null;
 function simHoursPerTick() { return SIM_HOURS_PER_TICK * simulationSpeed; }
 function simNow() { return new Date(simClockMs ?? Date.now()); }
@@ -2061,15 +2075,46 @@ function plannedWindowArrival(from, customer, distanceKm, startAt) {
   }
   return at;
 }
+// Simülasyon saatini kalıcı tutar; yeniden başlatmada kaldığı yerden devam eder
+let lastSimClockPersistAt = 0;
+async function persistSimClock(force = false) {
+  if (simClockMs == null || (!force && Date.now() - lastSimClockPersistAt < 10000)) return;
+  lastSimClockPersistAt = Date.now();
+  const value = String(Math.round(simClockMs));
+  await prisma.appSetting.upsert({ where: { key: 'simClockMs' }, update: { value }, create: { key: 'simClockMs', value } }).catch(error => console.warn('Sim saati kaydedilemedi:', error.message));
+}
+// Tüm simülasyon zaman damgalarını kaydırır; saat geri/ileri alındığında kayıtlar arası süreler korunur
+const SIM_TIME_COLUMNS = [
+  ['CustomerOrder', 'simAt'], ['CustomerOrder', 'deliveredSimAt'],
+  ['Delivery', 'plannedArrivalAt'], ['Delivery', 'arrivedSimAt'], ['Delivery', 'createdSimAt'], ['Delivery', 'departedSimAt'],
+  ['NotificationLog', 'simAt'], ['PurchaseOrder', 'expectedSimAt'], ['ReturnRequest', 'simAt'], ['RefuelLog', 'simAt'], ['Vehicle', 'lastServiceAt']
+];
+async function shiftSimTimestamps(deltaMs) {
+  const seconds = Math.round(deltaMs / 1000);
+  if (!seconds) return;
+  for (const [table, column] of SIM_TIME_COLUMNS) {
+    await prisma.$executeRawUnsafe(`UPDATE [${table}] SET [${column}] = DATEADD(second, ${seconds}, [${column}]) WHERE [${column}] IS NOT NULL`);
+  }
+}
+async function syncSimClockToReal() {
+  const delta = Date.now() - simClockMs;
+  await shiftSimTimestamps(delta);
+  simClockMs = Date.now();
+  await persistSimClock(true);
+  io.emit('sim_clock', simClockPayload());
+  return delta;
+}
 async function initSimClock() {
+  const stored = await prisma.appSetting.findUnique({ where: { key: 'simClockMs' } }).catch(() => null);
+  if (stored && Number.isFinite(Number(stored.value))) { simClockMs = Number(stored.value); return; }
+  // İlk açılış: eski (hızlandırılmış) saatin bıraktığı yerden gerçek saate geçilir, kayıtlar birlikte kaydırılır
   const [order, delivery] = await Promise.all([
     prisma.customerOrder.findFirst({ where: { simAt: { not: null } }, orderBy: { simAt: 'desc' }, select: { simAt: true } }),
     prisma.delivery.findFirst({ where: { arrivedSimAt: { not: null } }, orderBy: { arrivedSimAt: 'desc' }, select: { arrivedSimAt: true } })
   ]);
   const last = Math.max(order?.simAt?.getTime() || 0, delivery?.arrivedSimAt?.getTime() || 0);
-  if (last) { simClockMs = last; return; }
-  const start = new Date(); start.setUTCHours(5, 0, 0, 0); // 08:00 Türkiye
-  simClockMs = start.getTime();
+  simClockMs = last || Date.now();
+  await syncSimClockToReal();
 }
 
 app.get('/api/simulation', (req, res) => {
@@ -2083,7 +2128,18 @@ app.post('/api/simulation/speed', authenticateToken, authorizeAdmin, (req, res) 
   }
   simulationSpeed = speed;
   io.emit('simulation_speed', { speed });
+  io.emit('sim_clock', simClockPayload());
+  persistSimClock(true);
   res.json({ speed });
+});
+
+app.post('/api/simulation/sync-real', authenticateToken, authorizeAdmin, async (req, res) => {
+  try {
+    const delta = await syncSimClockToReal();
+    await prisma.auditLog.create({ data: { action: 'SIM_SAATI_ESITLENDI', details: `Simülasyon saati gerçek saate eşitlendi (${Math.round(Math.abs(delta) / 3600000)} saat ${delta >= 0 ? 'ileri' : 'geri'}).` } });
+    io.emit('data_changed');
+    res.json({ clock: simClockPayload(), shiftedHours: Math.round(delta / 360000) / 10 });
+  } catch (error) { return sendProblem(res, 500, 'Saat eşitlenemedi', error.message, req); }
 });
 
 app.get('/api/automation', (req, res) => res.json(getAutomationState()));
@@ -2679,6 +2735,16 @@ app.post('/api/digital-twin/simulate', authenticateToken, async (req, res) => {
 });
 
 // Müşteri Siparişleri Listesi
+// Genel bakış yalnızca sayıları kullanır; tüm siparişleri (yüzlerce KB) her yenilemede çekmesin
+app.get('/api/customer-orders/summary', async (req, res) => {
+  try {
+    const [open, dispatching] = await Promise.all([
+      prisma.customerOrder.count({ where: { status: { not: 'TESLIM_EDILDI' } } }),
+      prisma.customerOrder.count({ where: { status: 'DAGITIMDA' } })
+    ]);
+    res.json({ open, dispatching });
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
 app.get('/api/customer-orders', async (req, res) => {
   try {
     const orders = await prisma.customerOrder.findMany({
@@ -2744,12 +2810,11 @@ app.get('/api/track/:orderNumber', async (req, res) => {
     const progressPct = delivered ? 100 : active?.totalSteps ? Math.max(0, Math.min(100, Math.round((active.currentStep / active.totalSteps) * 100))) : 0;
     const remainingSteps = active && active.status !== 'Tamamlandı' ? Math.max(0, (active.totalSteps || 0) - (active.currentStep || 0)) : 0;
     const remainingKm = active ? Number(active.distanceKm || 0) * remainingSteps / Math.max(1, active.totalSteps || 1) : 0;
-    // Kamyon simülasyon saatine göre 70 km/s ilerler; drone ve uçak adım modeliyle (gerçek saniye) ilerler
-    const truckLeg = active?.vehicle?.type === 'TRUCK';
-    const etaMinutes = delivered || !active || simulationSpeed === 0 ? null : truckLeg
-      ? Math.max(1, Math.ceil((remainingKm / TRUCK_AVG_SPEED_KMH) / simHoursPerTick() / 60))
-      : Math.max(1, Math.ceil(remainingSteps / Math.max(1, (active.pointsPerStep || 1) * simulationSpeed) / 60));
-    const etaSim = delivered || !active || !truckLeg ? null : formatSimTime(new Date(simNow().getTime() + (remainingKm / TRUCK_AVG_SPEED_KMH) * 3600000));
+    // Tüm araçlar türünün ortalama hızıyla simülasyon saatine göre ilerler; gerçek dakika = sim dakika / hız
+    const legSpeedKmh = VEHICLE_SPEED_KMH[active?.vehicle?.type] || TRUCK_AVG_SPEED_KMH;
+    const remainingSimH = remainingKm / legSpeedKmh;
+    const etaMinutes = delivered || !active || simulationSpeed === 0 ? null : Math.max(1, Math.ceil(remainingSimH * 60 / simulationSpeed));
+    const etaSim = delivered || !active ? null : formatSimTime(new Date(simNow().getTime() + remainingSimH * 3600000));
     const notificationRows = await prisma.notificationLog.findMany({ where: { orderId: order.id, channel: 'SMS' }, orderBy: { id: 'asc' } });
     const stop = deliveries.find(d => d.customerId) || null;
     const windowStatus = !stop?.windowStart ? null : !stop.arrivedSimAt ? (simMinuteOfDay(simNow()) < stop.windowStart ? 'BEKLIYOR' : null) : (simMinuteOfDay(stop.arrivedSimAt) <= stop.windowEnd ? 'ZAMANINDA' : 'GEC');
@@ -2820,15 +2885,24 @@ app.get('/api/sales/today', async (req, res) => {
       const vehicle = order.assignedVehicleId ? null : null;
       return { orderNumber: order.orderNumber, customerName: order.customer.name, totalWeight, amount: Number(amount.toFixed(2)), channel: vehicle, createdAt: order.createdAt };
     };
-    const enriched = await Promise.all(orders.map(async order => {
-      const deliveries = await prisma.delivery.findMany({ where: { OR: [{ orderId: order.id }, ...(order.assignedVehicleId ? [{ vehicleId: order.assignedVehicleId }] : [])] }, include: { vehicle: true } });
-      const drone = deliveries.some(d => d.vehicle.type === 'DRONE');
-      const transfer = deliveries.some(d => d.orderId && d.vehicle.type !== 'DRONE');
+    // Sipariş başına ayrı sorgu (ve atanan aracın tüm geçmişi) yerine bugünün siparişlerinin teslimatları tek sorguda
+    const orderIdList = orders.map(order => order.id);
+    const dayDeliveries = [];
+    for (let i = 0; i < orderIdList.length; i += 1000) dayDeliveries.push(...await prisma.delivery.findMany({ where: { orderId: { in: orderIdList.slice(i, i + 1000) } }, select: { orderId: true, customerId: true, vehicle: { select: { type: true } } } }));
+    const assignedIds = [...new Set(orders.map(order => order.assignedVehicleId).filter(Boolean))];
+    const assignedType = new Map((assignedIds.length ? await prisma.vehicle.findMany({ where: { id: { in: assignedIds } }, select: { id: true, type: true } }) : []).map(v => [v.id, v.type]));
+    const deliveriesByOrder = new Map();
+    for (const delivery of dayDeliveries) { if (!deliveriesByOrder.has(delivery.orderId)) deliveriesByOrder.set(delivery.orderId, []); deliveriesByOrder.get(delivery.orderId).push(delivery); }
+    const enriched = orders.map(order => {
+      const deliveries = deliveriesByOrder.get(order.id) || [];
+      const vehicleType = assignedType.get(order.assignedVehicleId);
+      const drone = vehicleType === 'DRONE' || deliveries.some(d => d.vehicle.type === 'DRONE');
+      const transfer = deliveries.some(d => !d.customerId && d.vehicle.type !== 'DRONE');
       const row = summarize(order);
-      row.channel = drone ? 'drone' : transfer ? 'aktarma' : deliveries.length ? 'kamyon' : null;
+      row.channel = drone ? 'drone' : transfer ? 'aktarma' : (deliveries.length || vehicleType) ? 'kamyon' : null;
       row._auto = todayAutomatedOrders.has(String(order.orderNumber || '').toLowerCase());
       return row;
-    }));
+    });
     const autoCount = enriched.filter(o => o._auto).length;
     res.json({ count: enriched.length, revenue: Number(enriched.reduce((sum, o) => sum + o.amount, 0).toFixed(2)), autoCount, droneCount: enriched.filter(o => o.channel === 'drone').length, recent: enriched.slice(0, 6).map(({ _auto, ...row }) => row) });
   } catch (error) { res.status(500).json({ error: error.message }); }
@@ -2836,19 +2910,19 @@ app.get('/api/sales/today', async (req, res) => {
 
 // FAZ 4.5: 3D Kamyon / Konteyner Yükleme Optimizasyonu (3D Bin Packing)
 // Gunluk operasyon raporu. Tarih araligi TR (UTC+3) gunune gore hesaplanir.
-app.get('/api/reports/daily', authenticateToken, async (req, res) => {
-  const requestedDate = req.query.date ? String(req.query.date) : null;
-  const dateText = requestedDate || new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+// Günlük rapor: 'YYYY-AA-GG' Türkiye günü için; yedek modülü de silmeden önce bunu çağırıp yedeğe koyar
+function dailyReportError(message) { const error = new Error(message); error.status = 400; return error; }
+async function buildDailyReport(dateText) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
-  if (!match) return sendProblem(res, 400, 'Geçersiz tarih', 'Tarih YYYY-AA-GG biçiminde olmalıdır.', req);
+  if (!match) throw dailyReportError('Tarih YYYY-AA-GG biçiminde olmalıdır.');
   const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
   const checkDate = new Date(Date.UTC(year, month - 1, day));
-  if (checkDate.getUTCFullYear() !== year || checkDate.getUTCMonth() !== month - 1 || checkDate.getUTCDate() !== day) return sendProblem(res, 400, 'Geçersiz tarih', 'Geçerli bir takvim tarihi girilmelidir.', req);
+  if (checkDate.getUTCFullYear() !== year || checkDate.getUTCMonth() !== month - 1 || checkDate.getUTCDate() !== day) throw dailyReportError('Geçerli bir takvim tarihi girilmelidir.');
   const start = new Date(Date.UTC(year, month - 1, day) - 3 * 60 * 60 * 1000);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   const round = (value, digits = 0) => Number(Number(value || 0).toFixed(digits));
   const trHour = value => (new Date(value).getUTCHours() + 3) % 24;
-  try {
+  {
     const [orders, allDeliveries, openedPos, receivedPos, logs, products, autoLogs, dayReturns, dayOpsCounts, dayRefuels] = await Promise.all([
       prisma.customerOrder.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { id: true, orderNumber: true, itemsJson: true, assignedVehicleId: true, createdAt: true } }),
         prisma.delivery.findMany({ where: { arrivedAt: { gte: start, lt: end } }, select: { vehicleId: true, orderId: true, customerId: true, quantity: true, deliveredQty: true, fuelCost: true, distanceKm: true, maxTempC: true, promisedAt: true, arrivedAt: true, arrivedSimAt: true, windowStart: true, windowEnd: true, isReturn: true, product: { select: { requiresCold: true } }, vehicle: { select: { type: true } } } }),
@@ -2901,8 +2975,15 @@ app.get('/api/reports/daily', authenticateToken, async (req, res) => {
     const incidents = logs.filter(log => incidentActions.has(log.action)).map(log => ({ time: new Date(log.createdAt).toISOString(), type: log.action.includes('GEOFENCE') ? 'GEOFENCE' : log.action.includes('ARAC_') ? 'ARIZA' : log.action.includes('YOL_') ? 'YOL_KAPAMA' : log.action.includes('SOGUK') ? 'SOGUK_ZINCIR' : log.action.startsWith('SURUCU_') ? 'SURUCU' : 'DIGER', text: String(log.details || '').replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim() }));
     const criticalItems = products.filter(product => Number(product.quantity) <= Number(product.minQuantity)).slice(0, 20).map(product => ({ warehouse: product.warehouse.name, product: product.name, sku: product.sku, quantity: product.quantity, minQuantity: product.minQuantity }));
     const autoOpened = openedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')); const manualOpened = openedPos.length - autoOpened.length; const autoReceived = receivedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')).length;
-    res.json({ date: dateText, generatedAt: new Date().toISOString(), returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, fuel: { refuels: dayRefuels.length, onRoad: dayRefuels.filter(r => r.kind !== 'DEPODA').length, atDepot: dayRefuels.filter(r => r.kind === 'DEPODA').length, liters: round(dayRefuels.reduce((sum, r) => sum + r.liters, 0), 1), cost: Math.round(dayRefuels.reduce((sum, r) => sum + r.cost, 0)) }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct: round(onTimePct * inFullPct / 100, 1) }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly });
-  } catch (error) { return sendProblem(res, 500, 'Günlük rapor oluşturulamadı', error.message, req); }
+    return { date: dateText, generatedAt: new Date().toISOString(), returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, fuel: { refuels: dayRefuels.length, onRoad: dayRefuels.filter(r => r.kind !== 'DEPODA').length, atDepot: dayRefuels.filter(r => r.kind === 'DEPODA').length, liters: round(dayRefuels.reduce((sum, r) => sum + r.liters, 0), 1), cost: Math.round(dayRefuels.reduce((sum, r) => sum + r.cost, 0)) }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct: round(onTimePct * inFullPct / 100, 1) }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly };
+  }
+}
+app.get('/api/reports/daily', authenticateToken, async (req, res) => {
+  const dateText = req.query.date ? String(req.query.date) : new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+  try { res.json(await buildDailyReport(dateText)); } catch (error) {
+    if (error.status === 400) return sendProblem(res, 400, 'Geçersiz tarih', error.message, req);
+    return sendProblem(res, 500, 'Günlük rapor oluşturulamadı', error.message, req);
+  }
 });
 
 app.post('/api/optimization/bin-packing-3d', async (req, res) => {
@@ -3194,9 +3275,8 @@ async function createAutomatedCustomerOrder({ customer, warehouse, product, quan
 
 async function runAutomaticSale() {
   if (!automationState.autoSales || simulationSpeed === 0 || isAutomatedSaleRunning) return;
-  const intervalMs = 45000 / Math.max(1, simulationSpeed);
-  if (Date.now() - lastAutomatedSaleAttemptAt < intervalMs) return;
-  lastAutomatedSaleAttemptAt = Date.now();
+  if (simNow().getTime() - lastAutomatedSaleAttemptAt < AUTO_SALE_EVERY_SIM_MIN * 60000) return;
+  lastAutomatedSaleAttemptAt = simNow().getTime();
   isAutomatedSaleRunning = true;
   try {
     const [customers, products] = await Promise.all([prisma.customer.findMany(), prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } })]);
@@ -3489,6 +3569,7 @@ setInterval(async () => {
   try {
     simClockMs += simHoursPerTick() * 3600000;
     io.emit('sim_clock', simClockPayload());
+    persistSimClock();
     await dispatchWaitingHubOrders();
 
     const allDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE' }, select: { id: true, status: true } });
@@ -3497,7 +3578,7 @@ setInterval(async () => {
       const state = getDroneBattery(drone.id);
       if (drone.status === 'Boşta' && state.batteryPct < 100) {
         const before = state.batteryPct;
-        state.batteryPct = Math.min(100, state.batteryPct + (100 / 240) * simulationSpeed);
+        state.batteryPct = Math.min(100, state.batteryPct + 100 * simHoursPerTick() / DRONE_FULL_CHARGE_H);
         state.charging = state.batteryPct < 100;
         batteryChanged = batteryChanged || Math.floor(before) !== Math.floor(state.batteryPct);
       } else state.charging = false;
@@ -3514,10 +3595,14 @@ setInterval(async () => {
       if (!delivery.routeJson) continue;
       const coordinates = JSON.parse(delivery.routeJson);
       const truck = isTruck(delivery.vehicle);
-      // Kamyon simülasyon saatine göre ortalama 70 km/s ilerler; drone ve uçak eski adım modelini korur
-      const stepAdvance = truck && Number(delivery.distanceKm) > 0
-        ? Math.max(1, Math.round(Number(delivery.totalSteps || 0) * TRUCK_AVG_SPEED_KMH * simHoursPerTick() / Number(delivery.distanceKm)))
-        : delivery.pointsPerStep * simulationSpeed;
+      // Tüm araçlar türlerinin ortalama hızıyla simülasyon saatine göre ilerler; tikte bir adımdan az yol küsurat olarak birikir
+      const speedKmh = VEHICLE_SPEED_KMH[delivery.vehicle.type] || TRUCK_AVG_SPEED_KMH;
+      let stepAdvance = Number(delivery.totalSteps || 0);
+      if (Number(delivery.distanceKm) > 0) {
+        const exact = Number(delivery.totalSteps || 0) * speedKmh * simHoursPerTick() / Number(delivery.distanceKm) + (stepRemainder.get(delivery.id) || 0);
+        stepAdvance = Math.floor(exact);
+        stepRemainder.set(delivery.id, exact - stepAdvance);
+      }
       let currentPointIndex = delivery.currentStep + stepAdvance;
 
       if (currentPointIndex >= delivery.totalSteps) {
@@ -3578,8 +3663,9 @@ setInterval(async () => {
           delivery.vehicle.drivingHours = Number(delivery.vehicle.drivingHours || 0) + tripHours * advanced / totalSteps;
           delivery.vehicle.continuousHours = Number(delivery.vehicle.continuousHours || 0) + tripHours * advanced / totalSteps;
           delivery.vehicle.fuelLiters = Math.max(0, Number(delivery.vehicle.fuelLiters || 0) - Number(delivery.distanceKm || 0) * advanced / totalSteps * TRUCK_FUEL_L_PER_KM);
-          // Araç her tikte veritabanından yeniden okunduğu için artış her tikte yazılmalı; aksi halde kaybolur.
-          await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { drivingHours: delivery.vehicle.drivingHours, continuousHours: delivery.vehicle.continuousHours, fuelLiters: delivery.vehicle.fuelLiters } });
+          // Araç her tikte veritabanından yeniden okunduğu için artış her tikte yazılmalı; konum da aynı yazımla kaydedilir.
+          const [lng, lat] = coordinates[Math.min(currentPointIndex, coordinates.length - 1)];
+          await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { drivingHours: delivery.vehicle.drivingHours, continuousHours: delivery.vehicle.continuousHours, fuelLiters: delivery.vehicle.fuelLiters, latitude: lat, longitude: lng } });
           if (delivery.vehicle.drivingHours >= DRIVER_MAX_DAILY_H) await startDriverRest(delivery.vehicle, 'GUNLUK', DRIVER_DAILY_REST_H, true);
           else if (delivery.vehicle.continuousHours >= DRIVER_MAX_CONTINUOUS_H) await startDriverRest(delivery.vehicle, 'MOLA', DRIVER_BREAK_H, true);
         }
@@ -3645,6 +3731,9 @@ setInterval(async () => {
         }
       }
 
+      // Bu tikte adım atılmadıysa (yavaş hızda küsurat birikiyor) konum yayını ve yazımı gerekmez
+      const moved = currentPointIndex !== Number(delivery.currentStep || 0);
+      if (!moved && currentPointIndex < delivery.totalSteps) continue;
       const currentWeatherData = await getWeather(currentLat, currentLng);
 
       io.emit('location_updated', {
@@ -3654,8 +3743,8 @@ setInterval(async () => {
         status: 'Transferde',
         weather: currentWeatherData
       });
-      // Konum veritabanına da yazılır: sayfalar /api/vehicles ile yenilendiğinde araç çıkış noktasına sıçramasın
-      await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { latitude: currentLat, longitude: currentLng } });
+      // Konum veritabanına da yazılır: sayfalar /api/vehicles ile yenilendiğinde araç çıkış noktasına sıçramasın (kamyonda yukarıda yazıldı)
+      if (!truck) await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { latitude: currentLat, longitude: currentLng } });
 
       if (currentPointIndex >= delivery.totalSteps) {
         if (delivery.vehicle.type === 'DRONE') {
@@ -3896,6 +3985,8 @@ const moduleContext = {
 };
 require('./fleetMaintenance').register(moduleContext);
 require('./replenishment').register(moduleContext);
+// Gece 00:00 (gerçek saat) yedek ve geçmiş temizleme
+require('./backupArchive').register({ ...moduleContext, buildDailyReport });
 
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {

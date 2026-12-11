@@ -78,7 +78,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [alerts, setAlerts] = useState([]);
-  const [orders, setOrders] = useState([]);
+  const [orders, setOrders] = useState({ open: 0, dispatching: 0 }); // yalnızca sayılar
   const [otif, setOtif] = useState(null);
   const [salesToday, setSalesToday] = useState(null);
   const [routes, setRoutes] = useState({});
@@ -97,7 +97,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       getJson('/api/vehicles').then(d => d && setVehicles(d));
       getJson('/api/warehouses').then(d => d && setWarehouses(d));
       getJson('/api/alerts').then(d => d && setAlerts(d));
-      getJson('/api/customer-orders', true).then(d => Array.isArray(d) && setOrders(d));
+      getJson('/api/customer-orders/summary', true).then(d => d && typeof d.open === 'number' && setOrders(d));
       getJson('/api/stats/otif', true).then(d => d && setOtif(d));
       getJson('/api/sales/today', true).then(d => {
         if (d && typeof d === 'object' && d.count !== undefined) setSalesToday(d);
@@ -151,7 +151,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const moving = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda');
   const broken = vehicles.filter(v => v.status === 'Bakımda');
   const countType = (list, t) => list.filter(v => v.type === t).length;
-  const openOrders = orders.filter(o => o.status !== 'TESLIM_EDILDI');
+  const openOrderCount = orders.open;
   const trips = moving.map(v => {
     const d = (v.deliveries || []).find(x => x.status === 'Yolda');
     const pct = d && d.totalSteps ? Math.min(100, Math.round((d.currentStep / d.totalSteps) * 100)) : null;
@@ -175,7 +175,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       content: <><span>{a.name}</span> <span className="muted">· {a.warehouse?.name?.split(' ')[0] || 'Depo'} · {a.quantity.toLocaleString('tr-TR')} / {a.minQuantity.toLocaleString('tr-TR')}</span></>,
       to: '/alerts'
     })),
-    ...(openOrders.length ? [{ key: 'orders', tone: 'warn', content: <>{openOrders.length} bekleyen sipariş</>, to: '/erp' }] : [])
+    ...(openOrderCount ? [{ key: 'orders', tone: 'warn', content: <>{openOrderCount} bekleyen sipariş</>, to: '/erp' }] : [])
   ];
 
   const focusVehicle = (v) => {
@@ -276,7 +276,22 @@ export default function OverviewDashboard({ activeRoutes }) {
         title="Genel bakış"
         description={new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }) + ' · filo, stok ve sipariş durumu'}
         actions={<>
-          <span className={`badge ${simSpeed === 0 ? 'badge-warn' : 'badge-ok'}`}>{simSpeed === 0 ? 'Simülasyon duraklatıldı' : `Simülasyon ${simSpeed}x`}</span>
+          <span
+            className={`badge ${simSpeed === 0 ? 'badge-warn' : 'badge-ok'}`}
+            title={
+              simSpeed === 1 ? 'Gerçek zaman'
+                : simSpeed === 60 ? '1 saat = 1 dakika'
+                : simSpeed === 360 ? '1 gün = 4 dakika'
+                : simSpeed === 1440 ? '1 gün = 1 dakika'
+                : undefined
+            }
+          >
+            {simSpeed === 0
+              ? 'Simülasyon duraklatıldı'
+              : simSpeed === 1
+                ? 'Simülasyon 1x gerçek'
+                : `Simülasyon ${simSpeed}x`}
+          </span>
           <Link to="/map" className="btn"><MapIcon size={15} /> Canlı haritayı aç</Link>
         </>}
       />
@@ -294,8 +309,8 @@ export default function OverviewDashboard({ activeRoutes }) {
         </div>
         <div className="kpi">
           <div className="kpi-label">Açık sipariş</div>
-          <div className="kpi-value">{openOrders.length}</div>
-          <div className="kpi-note">{orders.filter(o => o.status === 'DAGITIMDA').length} dağıtımda</div>
+          <div className="kpi-value">{openOrderCount}</div>
+          <div className="kpi-note">{orders.dispatching} dağıtımda</div>
         </div>
         <div className="kpi">
           <div className="kpi-label">OTIF</div>

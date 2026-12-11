@@ -1,23 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText } from 'lucide-react';
-import WlpPlanner from './components/WlpPlanner';
-import WarehousePicker from './components/WarehousePicker';
-import CvrpRouter from './components/CvrpRouter';
-import DigitalTwinConsole from './components/DigitalTwinConsole';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
-import DriverMobileView from './components/DriverMobileView';
-import EnterpriseERPView from './components/EnterpriseERPView';
 import LoginView from './components/LoginView';
-import CargoView from './components/CargoView';
-import DroneOpsView from './components/DroneOpsView';
-import TrackOrderView from './components/TrackOrderView';
-import DailyReportView from './components/DailyReportView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
 import { API_URL } from './config';
+
+const WlpPlanner = React.lazy(() => import('./components/WlpPlanner'));
+const WarehousePicker = React.lazy(() => import('./components/WarehousePicker'));
+const CvrpRouter = React.lazy(() => import('./components/CvrpRouter'));
+const DigitalTwinConsole = React.lazy(() => import('./components/DigitalTwinConsole'));
+const DriverMobileView = React.lazy(() => import('./components/DriverMobileView'));
+const EnterpriseERPView = React.lazy(() => import('./components/EnterpriseERPView'));
+const CargoView = React.lazy(() => import('./components/CargoView'));
+const DroneOpsView = React.lazy(() => import('./components/DroneOpsView'));
+const TrackOrderView = React.lazy(() => import('./components/TrackOrderView'));
+const DailyReportView = React.lazy(() => import('./components/DailyReportView'));
+const BackupsView = React.lazy(() => import('./components/BackupsView'));
 
 const MAX_VISIBLE_TOASTS = 3;
 
@@ -47,7 +49,8 @@ const NAV = [
     { to: '/cargo', label: 'Dorse yükleri', icon: Container },
     { to: '/drones', label: 'Drone operasyonu', icon: Plane },
     { to: '/alerts', label: 'Uyarılar', icon: Bell },
-    { to: '/report', label: 'Günlük rapor', icon: FileText }
+    { to: '/report', label: 'Günlük rapor', icon: FileText },
+    { to: '/backups', label: 'Yedekler', icon: Archive, adminOnly: true }
   ] },
   { title: 'Envanter ve siparişler', items: [
     { to: '/inventory', label: 'Stok ve transfer', icon: Package },
@@ -100,14 +103,20 @@ function App() {
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (data?.clock && typeof data.clock === 'object' && data.clock.label) {
-          setSimClock(data.clock);
+          setSimClock({ ...data.clock, speed: data.clock.speed ?? data.speed });
         }
       })
       .catch(() => {});
 
     const handleSimClock = (clock) => {
       if (clock && typeof clock === 'object' && clock.label) {
-        setSimClock(clock);
+        setSimClock(prev => ({ ...clock, speed: clock.speed ?? prev?.speed }));
+      }
+    };
+
+    const handleSimSpeed = (data) => {
+      if (data && data.speed !== undefined) {
+        setSimClock(prev => (prev ? { ...prev, speed: data.speed } : prev));
       }
     };
 
@@ -179,8 +188,10 @@ function App() {
     socket.on('route_rerouted', handleRouteRerouted);
     socket.on('vehicle_breakdown', handleVehicleBreakdown);
     socket.on('sim_clock', handleSimClock);
+    socket.on('simulation_speed', handleSimSpeed);
 
     return () => {
+      socket.off('simulation_speed', handleSimSpeed);
       socket.off('sim_clock', handleSimClock);
       socket.off('drone_dropped', handleDroneDropped);
       socket.off('hub_handoff', handleHubHandoff);
@@ -234,6 +245,13 @@ function App() {
   }
 
   const roleLabel = ROLE_LABEL[role] || role;
+  const simSpeedVal = simClock?.speed != null ? Number(simClock.speed) : null;
+  const simSpeedSuffix = simSpeedVal !== null && Number.isFinite(simSpeedVal) && simSpeedVal !== 1
+    ? (simSpeedVal === 0 ? ' · duraklatıldı' : ` · ${simSpeedVal}x`)
+    : '';
+  const simClockTitle = simClock?.label
+    ? `Simülasyon saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}${simSpeedSuffix}`
+    : undefined;
 
   return (
     <Router>
@@ -246,19 +264,22 @@ function App() {
             <div className="brand-text">
               <strong>MoonBorn Logistics</strong>
               <span
-                title={simClock?.label ? `Simülasyon saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}` : undefined}
+                title={simClockTitle}
                 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
               >
-                {simClock?.label
-                  ? `Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`
-                  : 'Operasyon merkezi'}
+                {simClock?.label ? (
+                  <>
+                    {`Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`}
+                    {simSpeedSuffix && <small style={{ fontSize: '0.6875rem', color: 'var(--text-3)' }}>{simSpeedSuffix}</small>}
+                  </>
+                ) : 'Operasyon merkezi'}
               </span>
             </div>
           </div>
           {collapsed && simClock?.label && (
             <div
               className="mono"
-              title={`Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`}
+              title={simClockTitle}
               style={{
                 textAlign: 'center',
                 fontSize: '0.6875rem',
@@ -268,21 +289,30 @@ function App() {
                 fontWeight: 500
               }}
             >
-              {simClock.label}
+              <div>{simClock.label}</div>
+              {simSpeedVal !== null && Number.isFinite(simSpeedVal) && simSpeedVal !== 1 && (
+                <div style={{ fontSize: '0.625rem', color: 'var(--text-3)', marginTop: '1px' }}>
+                  {simSpeedVal === 0 ? '0x' : `${simSpeedVal}x`}
+                </div>
+              )}
             </div>
           )}
 
-          {NAV.map(group => (
-            <div className="nav-group" key={group.title}>
-              <div className="nav-group-title">{group.title}</div>
-              {group.items.map(item => (
-                <NavLink key={item.to} to={item.to} end={item.end} className="nav-link" title={collapsed ? item.label : undefined}>
-                  <item.icon size={17} />
-                  <span className="nav-label">{item.label}</span>
-                </NavLink>
-              ))}
-            </div>
-          ))}
+          {NAV.map(group => {
+            const visibleItems = group.items.filter(item => !item.adminOnly || role === 'ADMIN');
+            if (visibleItems.length === 0) return null;
+            return (
+              <div className="nav-group" key={group.title}>
+                <div className="nav-group-title">{group.title}</div>
+                {visibleItems.map(item => (
+                  <NavLink key={item.to} to={item.to} end={item.end} className="nav-link" title={collapsed ? item.label : undefined}>
+                    <item.icon size={17} />
+                    <span className="nav-label">{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
 
           <div className="sidebar-footer">
             <div className="sidebar-user">
@@ -309,24 +339,27 @@ function App() {
 
         <main className="main-content">
           <div className="page-container">
-            <Routes>
-              <Route path="/" element={<OverviewDashboard activeRoutes={activeRoutes} />} />
-              <Route path="/erp" element={<EnterpriseERPView role={role} />} />
-              <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
-            <Route path="/cargo" element={<CargoView />} />
-            <Route path="/track" element={<TrackOrderView />} />
-            <Route path="/report" element={<DailyReportView />} />
-            <Route path="/track/:orderNumber" element={<TrackOrderView />} />
-            <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
-              <Route path="/inventory" element={<Inventory role={role} />} />
-              <Route path="/alerts" element={<Alerts />} />
-              <Route path="/warehouse/:id" element={<WarehouseDetail />} />
-              <Route path="/wlp" element={<WlpPlanner />} />
-              <Route path="/warehouse-picking" element={<WarehousePicker />} />
-              <Route path="/cvrp" element={<CvrpRouter />} />
-              <Route path="/digital-twin" element={<DigitalTwinConsole />} />
-              <Route path="/driver" element={<DriverMobileView />} />
-            </Routes>
+            <React.Suspense fallback={<div style={{ padding: '24px 0', fontSize: '0.8125rem', color: 'var(--text-3)' }}>Yükleniyor…</div>}>
+              <Routes>
+                <Route path="/" element={<OverviewDashboard activeRoutes={activeRoutes} />} />
+                <Route path="/erp" element={<EnterpriseERPView role={role} />} />
+                <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
+                <Route path="/cargo" element={<CargoView />} />
+                <Route path="/track" element={<TrackOrderView />} />
+                <Route path="/report" element={<DailyReportView />} />
+                <Route path="/backups" element={<BackupsView />} />
+                <Route path="/track/:orderNumber" element={<TrackOrderView />} />
+                <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
+                <Route path="/inventory" element={<Inventory role={role} />} />
+                <Route path="/alerts" element={<Alerts />} />
+                <Route path="/warehouse/:id" element={<WarehouseDetail />} />
+                <Route path="/wlp" element={<WlpPlanner />} />
+                <Route path="/warehouse-picking" element={<WarehousePicker />} />
+                <Route path="/cvrp" element={<CvrpRouter />} />
+                <Route path="/digital-twin" element={<DigitalTwinConsole />} />
+                <Route path="/driver" element={<DriverMobileView />} />
+              </Routes>
+            </React.Suspense>
           </div>
         </main>
       </div>
@@ -348,11 +381,21 @@ const adminPost = (path, body) => fetch(`${API_URL}${path}`, {
   body: JSON.stringify(body || {})
 });
 
+const SIM_SPEED_OPTIONS = [
+  { value: 0, label: 'Duraklat', title: undefined },
+  { value: 1, label: '1x gerçek', title: 'Gerçek zaman' },
+  { value: 10, label: '10x', title: undefined },
+  { value: 60, label: '60x', title: '1 saat = 1 dakika' },
+  { value: 360, label: '360x', title: '1 gün = 4 dakika' },
+  { value: 1440, label: '1440x', title: '1 gün = 1 dakika' }
+];
+
 function LiveMap({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [fetchedRoutes, setFetchedRoutes] = useState({});
   const [simSpeed, setSimSpeed] = useState(1);
+  const [syncingClock, setSyncingClock] = useState(false);
   const [closures, setClosures] = useState([]);
   const [closeMode, setCloseMode] = useState(false);
   const [noFlyZones, setNoFlyZones] = useState([]);
@@ -480,6 +523,27 @@ function LiveMap({ activeRoutes }) {
     if (!res || !res.ok) toast.error('Simülasyon hızını yalnızca yönetici değiştirebilir.');
   };
 
+  const syncRealTime = async () => {
+    if (syncingClock) return;
+    setSyncingClock(true);
+    try {
+      const res = await fetch(`${API_URL}/api/simulation/sync-real`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(stripEmoji(data.detail || data.title) || 'Yalnızca yönetici yapabilir.');
+      } else {
+        toast.success('Simülasyon saati gerçek saate eşitlendi.');
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setSyncingClock(false);
+    }
+  };
+
   const startDemo = async () => {
     const loadingToast = toast.loading('Demo senaryosu başlatılıyor...');
     try {
@@ -502,13 +566,26 @@ function LiveMap({ activeRoutes }) {
         description="Yoldaki araçlar, rotalar ve yol kapanmaları. Yol kapatmak için düğmeye basıp haritada bir noktaya tıklayın."
         actions={<>
           <div className="segmented" role="group" aria-label="Simülasyon hızı">
-            <button type="button" className={simSpeed === 0 ? 'is-active' : ''} onClick={() => changeSpeed(0)}><Pause size={14} /> Duraklat</button>
-            {[1, 5, 20].map(s => (
-              <button key={s} type="button" className={simSpeed === s ? 'is-active' : ''} onClick={() => changeSpeed(s)}>
-                {s === 1 ? <Play size={14} /> : <FastForward size={14} />} {s}x
+            {SIM_SPEED_OPTIONS.map(opt => (
+              <button
+                key={opt.value}
+                type="button"
+                className={simSpeed === opt.value ? 'is-active' : ''}
+                title={opt.title}
+                onClick={() => changeSpeed(opt.value)}
+              >
+                {opt.value === 0 ? <Pause size={14} /> : opt.value === 1 ? <Play size={14} /> : <FastForward size={14} />} {opt.label}
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={syncingClock}
+            onClick={syncRealTime}
+          >
+            Gerçek saate eşitle
+          </button>
           <button type="button" className="btn" onClick={startDemo}><Clapperboard size={15} /> Demo senaryosu</button>
           <button
             type="button"
@@ -762,11 +839,17 @@ function Inventory({ role }) {
       loadDriverHours();
     };
     const onDriverHours = (list) => { if (Array.isArray(list)) setDriverHours(list); };
+    let timer;
+    const scheduleLoad = () => {
+      clearTimeout(timer);
+      timer = setTimeout(loadData, 600);
+    };
     loadData();
-    socket.on('data_changed', loadData);
+    socket.on('data_changed', scheduleLoad);
     socket.on('driver_hours', onDriverHours);
     return () => {
-      socket.off('data_changed', loadData);
+      clearTimeout(timer);
+      socket.off('data_changed', scheduleLoad);
       socket.off('driver_hours', onDriverHours);
     };
   }, []);
@@ -1105,19 +1188,25 @@ function Alerts() {
       loadMaintenance();
       loadReplenishment();
     };
+    let timer;
+    const scheduleDataChanged = () => {
+      clearTimeout(timer);
+      timer = setTimeout(onDataChanged, 600);
+    };
     loadAlerts();
     loadColdChain();
     loadDriverHours();
     loadMaintenance();
     loadReplenishment();
-    socket.on('data_changed', onDataChanged);
+    socket.on('data_changed', scheduleDataChanged);
     socket.on('cold_chain', applyColdChain);
     socket.on('driver_hours', applyDriverHours);
     socket.on('maintenance_changed', onMaintenanceChanged);
     socket.on('truck_refuel', loadMaintenance);
     socket.on('auto_purchase', loadReplenishment);
     return () => {
-      socket.off('data_changed', onDataChanged);
+      clearTimeout(timer);
+      socket.off('data_changed', scheduleDataChanged);
       socket.off('cold_chain', applyColdChain);
       socket.off('driver_hours', applyDriverHours);
       socket.off('maintenance_changed', onMaintenanceChanged);

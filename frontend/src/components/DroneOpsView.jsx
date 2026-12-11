@@ -87,6 +87,7 @@ export default function DroneOpsView({ activeRoutes }) {
   useEffect(() => {
     let cancelled = false;
     let timer;
+    let weatherTimer;
 
     const load = () => {
       getJson('/api/drones/overview').then(data => {
@@ -120,6 +121,11 @@ export default function DroneOpsView({ activeRoutes }) {
       timer = setTimeout(load, 600);
     };
 
+    const scheduleWeatherLoad = () => {
+      clearTimeout(weatherTimer);
+      weatherTimer = setTimeout(load, 2000);
+    };
+
     const onNoFlyZones = (list) => {
       if (!cancelled && Array.isArray(list)) {
         setNoFlyZones(list);
@@ -142,6 +148,55 @@ export default function DroneOpsView({ activeRoutes }) {
       });
     };
 
+    const onDroneBattery = (list) => {
+      if (cancelled || !Array.isArray(list) || list.length === 0) return;
+      const byId = new Map(
+        list.filter(item => item && item.id != null).map(item => [String(item.id), item])
+      );
+      if (byId.size === 0) return;
+      setOverview(prev => {
+        let changed = false;
+        const nextDrones = prev.drones.map(d => {
+          const patch = byId.get(String(d.id));
+          if (!patch) return d;
+          const nextBattery = patch.batteryPct !== undefined ? patch.batteryPct : d.batteryPct;
+          const nextCharging = patch.charging !== undefined ? Boolean(patch.charging) : d.charging;
+          if (nextBattery === d.batteryPct && nextCharging === d.charging) return d;
+          changed = true;
+          return { ...d, batteryPct: nextBattery, charging: nextCharging };
+        });
+        return changed ? { ...prev, drones: nextDrones } : prev;
+      });
+    };
+
+    const onDroneWeather = (payload) => {
+      if (cancelled) return;
+      const items = Array.isArray(payload)
+        ? payload
+        : (payload && typeof payload === 'object' ? [payload] : []);
+      const updates = new Map();
+      for (const item of items) {
+        const wid = item?.warehouseId ?? item?.id;
+        if (wid != null && item?.weather && typeof item.weather === 'object') {
+          updates.set(String(wid), item.weather);
+        }
+      }
+      if (updates.size === 0) {
+        scheduleWeatherLoad();
+        return;
+      }
+      setOverview(prev => {
+        let changed = false;
+        const nextWarehouses = prev.warehouses.map(w => {
+          const wx = updates.get(String(w.id));
+          if (!wx) return w;
+          changed = true;
+          return { ...w, weather: { ...w.weather, ...wx } };
+        });
+        return changed ? { ...prev, warehouses: nextWarehouses } : prev;
+      });
+    };
+
     load();
     loadNoFlyZones();
     getJson('/api/automation').then(data => {
@@ -154,20 +209,21 @@ export default function DroneOpsView({ activeRoutes }) {
     socket.on('drone_dropped', scheduleLoad);
     socket.on('auto_sale', scheduleLoad);
     socket.on('drone_assigned', scheduleLoad);
-    socket.on('drone_battery', scheduleLoad);
-    socket.on('drone_weather', scheduleLoad);
+    socket.on('drone_battery', onDroneBattery);
+    socket.on('drone_weather', onDroneWeather);
     socket.on('no_fly_zones', onNoFlyZones);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearTimeout(weatherTimer);
       socket.off('location_updated', onLocation);
       socket.off('data_changed', scheduleLoad);
       socket.off('drone_dropped', scheduleLoad);
       socket.off('auto_sale', scheduleLoad);
       socket.off('drone_assigned', scheduleLoad);
-      socket.off('drone_battery', scheduleLoad);
-      socket.off('drone_weather', scheduleLoad);
+      socket.off('drone_battery', onDroneBattery);
+      socket.off('drone_weather', onDroneWeather);
       socket.off('no_fly_zones', onNoFlyZones);
     };
   }, []);
