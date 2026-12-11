@@ -90,6 +90,7 @@ const DRONE_BATTERY_RESERVE_PCT = 20;
 const DRONE_BATTERY_PER_KM = 70 / (DRONE_MAX_RANGE_KM * 2); // 15 km gidiş-dönüşte yaklaşık %70
 const droneBatteryState = new Map();
 const droneBatteryReservations = new Map();
+const lastPersistedDroneBattery = new Map();
 let lastDroneBatteryEventAt = 0;
 
 function getDroneBattery(droneId) {
@@ -98,6 +99,44 @@ function getDroneBattery(droneId) {
   }
   return droneBatteryState.get(droneId);
 }
+
+async function loadDroneBatteryState() {
+  const drones = await prisma.vehicle.findMany({
+    where: { type: 'DRONE' },
+    select: { id: true, batteryPct: true }
+  });
+  for (const drone of drones) {
+    const batteryPct = Math.max(0, Math.min(100, Number(drone.batteryPct ?? 100)));
+    droneBatteryState.set(drone.id, { batteryPct, charging: false });
+    lastPersistedDroneBattery.set(drone.id, batteryPct);
+  }
+}
+
+async function persistDroneBatteries(forceIds = [], forceAll = false) {
+  const forced = new Set(forceIds);
+  const updates = [];
+  for (const [id, state] of droneBatteryState) {
+    const batteryPct = Math.max(0, Math.min(100, Number(state.batteryPct)));
+    const lastPersisted = lastPersistedDroneBattery.get(id);
+    const shouldWrite = forceAll || forced.has(id) || lastPersisted === undefined || Math.abs(batteryPct - lastPersisted) >= 1;
+    if (shouldWrite) updates.push({ id, batteryPct });
+  }
+  if (!updates.length) return;
+
+  try {
+    await prisma.$transaction(updates.map(({ id, batteryPct }) => prisma.vehicle.update({
+      where: { id },
+      data: { batteryPct }
+    })));
+    for (const { id, batteryPct } of updates) lastPersistedDroneBattery.set(id, batteryPct);
+  } catch (err) {
+    console.error('[DRONE BATTERY] DB yazma hatasi:', err.message);
+  }
+}
+
+const droneBatteryPersistenceTimer = setInterval(() => {
+  persistDroneBatteries().catch(err => console.error('[DRONE BATTERY] Kalicilik hatasi:', err.message));
+}, 10000);
 
 function droneMissionConsumption(oneWayKm) {
   return Math.max(1, Math.min(100, Math.round(Number(oneWayKm || 0) * 2 * DRONE_BATTERY_PER_KM)));
@@ -1031,6 +1070,7 @@ async function tryLaunchDroneDelivery(order, warehouse) {
   const battery = getDroneBattery(drone.id);
   droneBatteryReservations.set(drone.id, { deliveryId: claimed, requiredBattery, startBattery: battery.batteryPct });
   battery.charging = false;
+  await persistDroneBatteries([drone.id]);
   emitDroneBattery(true);
 
   io.emit('route_started', { vehicleId: drone.id, route: coordinates.map(c => [c[1], c[0]]), isFlight: false, isDrone: true });
@@ -2297,10 +2337,12 @@ async function runAutomaticSale() {
   try {
     const [customers, products] = await Promise.all([prisma.customer.findMany(), prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } })]);
     const candidates = products.flatMap(product => customers.map(customer => ({ customer, product, km: calculateHaversineDistance(product.warehouse.latitude, product.warehouse.longitude, customer.latitude, customer.longitude) })));
-    const pool = Math.random() < 0.6 ? candidates.filter(x => (x.product.weight || 2) <= DRONE_MAX_PAYLOAD_KG && x.km <= DRONE_MAX_RANGE_KM) : candidates.filter(x => (x.product.weight || 2) * 2 > DRONE_MAX_PAYLOAD_KG);
+    // Otomatik satış yalnızca drone'a uygun sipariş üretir: tek birim ağırlığı limit içinde ve müşteri depoya menzil içinde
+    const pool = candidates.filter(x => (x.product.weight || 2) <= DRONE_MAX_PAYLOAD_KG && x.km <= DRONE_MAX_RANGE_KM);
     if (!pool.length) return;
     const selected = pool[Math.floor(Math.random() * pool.length)];
-    const quantity = Math.max(1, Math.min(Math.floor(Math.random() * 2) + 1, selected.product.quantity));
+    const maxByWeight = Math.max(1, Math.floor(DRONE_MAX_PAYLOAD_KG / (selected.product.weight || 2)));
+    const quantity = Math.max(1, Math.min(Math.floor(Math.random() * 2) + 1, maxByWeight, selected.product.quantity));
     const order = await createAutomatedCustomerOrder({ ...selected, warehouse: selected.product.warehouse, quantity });
     if (!order) return;
     let mission = order.status === 'DAGITIMDA' ? await tryLaunchDroneDelivery(order, selected.product.warehouse) : null;
@@ -2534,10 +2576,13 @@ setInterval(async () => {
       const currentLat = coordinates[currentPointIndex][1];
 
       if (delivery.vehicle.type === 'DRONE') {
+        // Rezervasyon yoksa (ör. sunucu uçuş sırasında yeniden başladı) başlangıç bataryasını, uçulan kısmın
+        // tüketimini geri ekleyerek bul; aksi halde o kısım ikinci kez düşülür.
+        const requiredBattery = droneMissionConsumption((delivery.distanceKm || 0) / 2);
         const reservation = droneBatteryReservations.get(delivery.vehicle.id) || {
           deliveryId: delivery.id,
-          requiredBattery: droneMissionConsumption((delivery.distanceKm || 0) / 2),
-          startBattery: getDroneBattery(delivery.vehicle.id).batteryPct
+          requiredBattery,
+          startBattery: Math.min(100, getDroneBattery(delivery.vehicle.id).batteryPct + requiredBattery * (delivery.currentStep / Math.max(1, delivery.totalSteps)))
         };
         droneBatteryReservations.set(delivery.vehicle.id, reservation);
         const state = getDroneBattery(delivery.vehicle.id);
@@ -2602,6 +2647,7 @@ setInterval(async () => {
           if (reservation) getDroneBattery(delivery.vehicle.id).batteryPct = Math.max(0, reservation.startBattery - reservation.requiredBattery);
           droneBatteryReservations.delete(delivery.vehicle.id);
           getDroneBattery(delivery.vehicle.id).charging = false;
+          await persistDroneBatteries([delivery.vehicle.id]);
           emitDroneBattery(true);
         }
         if (delivery.vehicle.plate === '34 ABC 123') {
@@ -2757,6 +2803,7 @@ if (require.main === module) {
   server.listen(PORT, async () => {
     console.log(`Sunucu ${PORT} portunda çalışıyor...`);
     try {
+      await loadDroneBatteryState();
       await prisma.vehicle.updateMany({
         where: { status: 'Dinleniyor' },
         data: { status: 'Boşta', drivingHours: 0 }
@@ -2766,6 +2813,24 @@ if (require.main === module) {
       console.warn("Başlangıç senkronizasyonu uyarısı:", err.message);
     }
   });
+
+  let isShuttingDown = false;
+  const shutdown = async () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    clearInterval(droneBatteryPersistenceTimer);
+    const timeout = new Promise(resolve => setTimeout(resolve, 2000));
+    try {
+      await Promise.race([persistDroneBatteries([], true), timeout]);
+    } catch (err) {
+      console.error('[DRONE BATTERY] Kapanis yazma hatasi:', err.message);
+    }
+    try { await prisma.$disconnect(); } catch (err) { console.error('Prisma kapanis hatasi:', err.message); }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 100);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 module.exports = { app, prisma, executeTransfer, toPositiveInt };

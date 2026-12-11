@@ -86,6 +86,7 @@ model Vehicle {
   emptyWeight  Float      @default(8000.0) // Aracın boş ağırlığı (kg)
   drivingHours Float      @default(0.0)    // Geriye dönük şema uyumluluğu için korunur
   status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
+  batteryPct   Float      @default(100) // Drone batarya yüzdesi (diğer araçlarda kullanılmaz)
   deliveries   Delivery[]
 
   @@index([status])
