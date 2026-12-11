@@ -7,6 +7,7 @@ import {
   Workflow, ArrowLeftRight, CalendarClock, Settings2, BarChart3
 } from 'lucide-react';
 import { API_URL } from '../config';
+import { socket } from '../socket';
 import { PageHeader } from './ui';
 
 export default function EnterpriseERPView({ warehouses: initialWarehouses = [], vehicles: initialVehicles = [], role = 'ADMIN' }) {
@@ -29,8 +30,11 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   // 3. Tedarikçi & Satın Alma (PO) State
   const [suppliers, setSuppliers] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [autoProcurement, setAutoProcurement] = useState(false);
+  const [autoBusy, setAutoBusy] = useState(false);
   const [newSupplier, setNewSupplier] = useState({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2 });
   const [newPo, setNewPo] = useState({ supplierId: '', warehouseId: '', productId: '', quantity: 250, unitCost: 110, lotNumber: '', expiryDate: '' });
+  const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
   // 4. FEFO & SKT State
   const [fefoProducts, setFefoProducts] = useState([]);
@@ -106,6 +110,18 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     } catch {}
   }, [authHeaders]);
 
+  const loadAutomation = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/automation`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data.autoProcurement === 'boolean') {
+          setAutoProcurement(data.autoProcurement);
+        }
+      }
+    } catch {}
+  }, [authHeaders]);
+
   const loadFefo = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/products/fefo`, { headers: authHeaders() });
@@ -147,10 +163,21 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     loadPipelineData();
     loadMovements(true);
     loadSupplyChain();
+    loadAutomation();
     loadFefo();
     loadUsers();
     loadLogsAndNotifications(true);
-  }, [loadPipelineData, loadMovements, loadSupplyChain, loadFefo, loadUsers, loadLogsAndNotifications]);
+  }, [loadPipelineData, loadMovements, loadSupplyChain, loadAutomation, loadFefo, loadUsers, loadLogsAndNotifications]);
+
+  useEffect(() => {
+    const handleAutoPurchase = () => {
+      loadSupplyChain();
+    };
+    socket.on('auto_purchase', handleAutoPurchase);
+    return () => {
+      socket.off('auto_purchase', handleAutoPurchase);
+    };
+  }, [loadSupplyChain]);
 
   // Excel (UTF-8 BOM CSV) Dışa Aktarma Yardımcısı
   const exportToExcelCsv = (filename, headers, rows) => {
@@ -275,6 +302,30 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       loadFefo();
     } catch {
       toast.error('Sunucu hatası');
+    }
+  };
+
+  const toggleAutoProcurement = async () => {
+    if (!isAdmin || autoBusy) return;
+    setAutoBusy(true);
+    try {
+      const nextVal = !autoProcurement;
+      const res = await fetch(`${API_URL}/api/automation`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ autoProcurement: nextVal })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Otomatik tedarik güncellenemedi.');
+      } else {
+        setAutoProcurement(typeof data.autoProcurement === 'boolean' ? data.autoProcurement : nextVal);
+        toast.success(nextVal ? 'Otomatik tedarik açıldı.' : 'Otomatik tedarik kapatıldı.');
+      }
+    } catch {
+      toast.error('Sunucu hatası.');
+    } finally {
+      setAutoBusy(false);
     }
   };
 
@@ -636,7 +687,37 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       {/* SEKME 3: TEDARİKÇİ & SATIN ALMA SİPARİŞİ (PO)             */}
       {/* ========================================================= */}
       {activeTab === 'supply' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div
+            className="panel"
+            style={{
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap'
+            }}
+          >
+            <span className="muted" style={{ fontSize: '0.8125rem' }}>
+              Kritik stokta, hiçbir depoda fazla stok yoksa tedarikçiye otomatik sipariş açılır.
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span className={`badge ${autoProcurement ? 'badge-ok' : ''}`}>
+                Otomatik tedarik: {autoProcurement ? 'Açık' : 'Kapalı'}
+              </span>
+              <button
+                type="button"
+                className={`btn btn-sm ${autoProcurement ? 'is-active' : ''}`}
+                disabled={!isAdmin || autoBusy}
+                onClick={toggleAutoProcurement}
+              >
+                {autoProcurement ? 'Kapat' : 'Aç'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '20px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div className="card">
               <h3 style={{ marginTop: 0 }}> Dış Tedarikçiden Satın Alma Siparişi (PO) Aç</h3>
@@ -692,8 +773,11 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               {purchaseOrders.map(po => (
                 <div key={po.id} style={{ padding: '14px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                   <div>
-                    <div style={{ fontWeight: 'bold', color: 'var(--primary)' }}>
-                      {po.poNumber} — {po.supplier?.name}
+                    <div style={{ fontWeight: 'bold', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span>{po.poNumber} — {po.supplier?.name}</span>
+                      {String(po.poNumber || '').startsWith('PO-AUTO-') && (
+                        <span className="badge badge-info">Otomatik</span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.85rem', marginTop: '4px' }}>
                       Hedef: <b>{po.warehouse?.name}</b> • Ürün: <b>{po.product?.name}</b> ({po.quantity} Adet)
@@ -717,6 +801,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 </div>
               ))}
             </div>
+          </div>
           </div>
         </div>
       )}

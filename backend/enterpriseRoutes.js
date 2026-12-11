@@ -324,6 +324,19 @@ async function ensureEnterpriseSeed(prisma) {
   }
 }
 
+async function receivePurchaseOrder(prisma, poId, performedBy = 'sistem') {
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId }, include: { supplier: true, warehouse: true, product: true } });
+  if (!po) throw new Error('Satın alma siparişi bulunamadı.');
+  if (po.status === 'TESLIM_ALINDI') return po;
+  return prisma.$transaction(async (tx) => {
+    const updatedPo = await tx.purchaseOrder.update({ where: { id: poId }, data: { status: 'TESLIM_ALINDI', receivedAt: new Date() }, include: { supplier: true, warehouse: true, product: true } });
+    await tx.product.update({ where: { id: po.productId }, data: { quantity: { increment: po.quantity }, lotNumber: po.lotNumber || po.product.lotNumber, expiryDate: po.expiryDate || po.product.expiryDate } });
+    await tx.stockMovement.create({ data: { productId: po.productId, warehouseId: po.warehouseId, type: 'IN', quantity: po.quantity, unitPrice: po.unitCost, totalAmount: po.totalCost, lotNumber: po.lotNumber, expiryDate: po.expiryDate, reference: po.poNumber, notes: `${po.supplier.name} tedarikçisinden mal kabul tamamlandı.`, performedBy } });
+    await tx.auditLog.create({ data: { action: 'MAL_KABUL_TAMAMLANDI', details: `${po.poNumber} nolu sipariş kapsamında ${po.supplier.name} firmasından ${po.quantity} adet ${po.product.name} (Lot: ${po.lotNumber || 'STANDART'}) ${po.warehouse.name} deposuna teslim alındı.` } });
+    return updatedPo;
+  });
+}
+
 /**
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
@@ -596,6 +609,10 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       if (!access.allowed) {
         return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
       }
+
+      const sharedResult = await receivePurchaseOrder(prisma, poId, req.user.username);
+      io.emit('data_changed');
+      return res.json({ success: true, purchaseOrder: sharedResult });
 
       const result = await prisma.$transaction(async (tx) => {
         const updatedPo = await tx.purchaseOrder.update({
@@ -1182,6 +1199,7 @@ module.exports = {
   checkWarehouseAccess,
   sendCriticalNotification,
   ensureEnterpriseSeed,
-  registerEnterpriseRoutes
+  registerEnterpriseRoutes,
+  receivePurchaseOrder
 };
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search } from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban } from 'lucide-react';
 import WlpPlanner from './components/WlpPlanner';
 import WarehousePicker from './components/WarehousePicker';
 import CvrpRouter from './components/CvrpRouter';
@@ -304,15 +304,20 @@ function LiveMap({ activeRoutes }) {
   const [simSpeed, setSimSpeed] = useState(1);
   const [closures, setClosures] = useState([]);
   const [closeMode, setCloseMode] = useState(false);
+  const [noFlyZones, setNoFlyZones] = useState([]);
+  const [noFlyMode, setNoFlyMode] = useState(false);
   const [visibleTypes, setVisibleTypes] = useState({ TRUCK: true, PLANE: true, DRONE: true });
   const [droneDeliveries, setDroneDeliveries] = useState([]);
   const [dronePanelOpen, setDronePanelOpen] = useState(true);
+  const isAdmin = localStorage.getItem('role') === 'ADMIN';
   const centerPosition = [39.0, 35.2];
 
   useEffect(() => {
     fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
     fetch(`${API_URL}/api/road-closures`).then(res => res.json()).then(data => setClosures(data)).catch(() => {});
+    fetch(`${API_URL}/api/no-fly-zones`).then(res => (res.ok ? res.json() : [])).then(data => { if (Array.isArray(data)) setNoFlyZones(data); }).catch(() => {});
     const handleSpeed = (data) => setSimSpeed(data.speed);
+    const handleNoFlyZones = (list) => { if (Array.isArray(list)) setNoFlyZones(list); };
     const handleDroneDropped = (data) => {
       const time = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       setDroneDeliveries(prev => [{
@@ -325,22 +330,24 @@ function LiveMap({ activeRoutes }) {
     };
     socket.on('simulation_speed', handleSpeed);
     socket.on('road_closures', setClosures);
+    socket.on('no_fly_zones', handleNoFlyZones);
     socket.on('drone_dropped', handleDroneDropped);
     return () => {
       socket.off('simulation_speed', handleSpeed);
       socket.off('road_closures', setClosures);
+      socket.off('no_fly_zones', handleNoFlyZones);
       socket.off('drone_dropped', handleDroneDropped);
     };
   }, []);
 
-  // Yönetici işlemleri: yol kapatma/açma, arıza bildirme, onarım
-  const runAdminAction = async (request, loadingText) => {
+  // Yönetici işlemleri: yol kapatma/açma, uçuşa yasak bölge, arıza bildirme, onarım
+  const runAdminAction = async (request, loadingText, fallbackSuccess = 'İşlem tamamlandı.') => {
     const loadingToast = toast.loading(loadingText);
     try {
       const res = await request();
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) toast.error(data.detail || data.error || 'İşlem başarısız oldu.', { id: loadingToast });
-      else toast.success(stripEmoji(data.message), { id: loadingToast, duration: 6000 });
+      else toast.success(stripEmoji(data.message) || fallbackSuccess, { id: loadingToast, duration: 6000 });
     } catch {
       toast.error('Sunucuya bağlanılamadı.', { id: loadingToast });
     }
@@ -354,6 +361,18 @@ function LiveMap({ activeRoutes }) {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
   }), 'Yol açılıyor...');
+  const createNoFlyZone = (latlng) => {
+    setNoFlyMode(false);
+    runAdminAction(
+      () => adminPost('/api/no-fly-zones', { latitude: latlng.lat, longitude: latlng.lng, radiusKm: 3, name: 'Geçici yasak bölge' }),
+      'Uçuşa yasak bölge oluşturuluyor...',
+      'Uçuşa yasak bölge oluşturuldu.'
+    );
+  };
+  const removeNoFlyZone = (id) => runAdminAction(() => fetch(`${API_URL}/api/no-fly-zones/${id}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+  }), 'Uçuşa yasak bölge kaldırılıyor...', 'Uçuşa yasak bölge kaldırıldı.');
   const reportBreakdown = (vehicleId) => runAdminAction(() => adminPost(`/api/vehicles/${vehicleId}/breakdown`), 'Arıza bildiriliyor, kurtarma aracı aranıyor...');
   const repairVehicle = (vehicleId) => runAdminAction(() => adminPost(`/api/vehicles/${vehicleId}/repair`), 'Onarım kaydediliyor...');
 
@@ -425,8 +444,32 @@ function LiveMap({ activeRoutes }) {
             ))}
           </div>
           <button type="button" className="btn" onClick={startDemo}><Clapperboard size={15} /> Demo senaryosu</button>
-          <button type="button" className={`btn ${closeMode ? 'is-active' : ''}`} onClick={() => setCloseMode(m => !m)}>
+          <button
+            type="button"
+            className={`btn ${closeMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setCloseMode(m => {
+                const next = !m;
+                if (next) setNoFlyMode(false);
+                return next;
+              });
+            }}
+          >
             <Construction size={15} /> {closeMode ? 'Haritada bir nokta seçin' : 'Yol kapat'}
+          </button>
+          <button
+            type="button"
+            className={`btn ${noFlyMode ? 'is-active' : ''}`}
+            disabled={!isAdmin}
+            onClick={() => {
+              setNoFlyMode(m => {
+                const next = !m;
+                if (next) setCloseMode(false);
+                return next;
+              });
+            }}
+          >
+            <Ban size={15} /> {noFlyMode ? 'Haritada bir nokta seçin' : 'Uçuşa yasak bölge'}
           </button>
         </>}
       />
@@ -466,12 +509,13 @@ function LiveMap({ activeRoutes }) {
         </span>
         <span className="mode" style={{ color: 'var(--warn)', marginLeft: '8px' }}>Bakımda · {onMap.filter(v => v.status === 'Bakımda').length}</span>
         <span className="mode" style={{ color: 'var(--crit)', marginLeft: '8px' }}>Kapalı yol · {closures.length}</span>
+        <span className="mode" style={{ color: 'var(--crit)', marginLeft: '8px' }}>Yasak bölge · {noFlyZones.length}</span>
       </div>
 
-      <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: closeMode ? 'crosshair' : undefined }}>
+      <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: (closeMode || noFlyMode) ? 'crosshair' : undefined }}>
         <MapContainer center={centerPosition} zoom={6} scrollWheelZoom={true}>
           <TileLayer attribution='&copy; Google Maps' url={MAP_TILES} />
-          <MapClickHandler active={closeMode} onClick={createClosure} />
+          <MapClickHandler active={closeMode || noFlyMode} onClick={noFlyMode ? createNoFlyZone : createClosure} />
           {closures.map(c => (
             <Circle key={`closure-${c.id}`} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: cssVar('--crit'), fillColor: cssVar('--crit'), fillOpacity: 0.2, weight: 2 }}>
               <Popup>
@@ -481,6 +525,37 @@ function LiveMap({ activeRoutes }) {
               </Popup>
             </Circle>
           ))}
+          {noFlyZones
+            .filter(z => z && Number.isFinite(Number(z.latitude)) && Number.isFinite(Number(z.longitude)))
+            .map(z => (
+              <Circle
+                key={`nfz-${z.id}`}
+                center={[Number(z.latitude), Number(z.longitude)]}
+                radius={Number(z.radiusKm || 3) * 1000}
+                pathOptions={{
+                  color: cssVar('--crit'),
+                  fillColor: cssVar('--crit'),
+                  fillOpacity: 0.08,
+                  dashArray: '6 6',
+                  weight: 1.5
+                }}
+              >
+                <Tooltip>{z.name || 'Uçuşa yasak bölge'}</Tooltip>
+                <Popup>
+                  <strong>{z.name || 'Uçuşa yasak bölge'}</strong><br />
+                  <span className="muted">Yarıçap {z.radiusKm ?? 3} km</span><br />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    style={{ marginTop: '8px' }}
+                    disabled={!isAdmin}
+                    onClick={() => removeNoFlyZone(z.id)}
+                  >
+                    Bölgeyi kaldır
+                  </button>
+                </Popup>
+              </Circle>
+            ))}
           {Object.entries(displayedRoutes).map(([vId, route]) => visibleTypes[routeType(route)] && route.oldPositions && route.oldPositions.length > 1 && (
             <Polyline key={`old-${vId}`} positions={route.oldPositions} color={cssVar('--text-3')} weight={3} dashArray="6, 8" opacity={0.8} />
           ))}

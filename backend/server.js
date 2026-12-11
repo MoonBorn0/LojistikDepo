@@ -13,7 +13,8 @@ const {
   checkWarehouseAccess,
   sendCriticalNotification,
   ensureEnterpriseSeed,
-  registerEnterpriseRoutes
+  registerEnterpriseRoutes,
+  receivePurchaseOrder
 } = require('./enterpriseRoutes');
 
 let precomputedRoutes = {};
@@ -53,6 +54,31 @@ const authorizeAdmin = (req, res, next) => {
 };
 
 const weatherCache = {};
+const droneWeatherCache = {};
+const weatherOverrides = new Map();
+async function getDroneWeather(lat, lng, warehouseId = null) {
+  if (warehouseId && weatherOverrides.get(Number(warehouseId)) === 'storm') {
+    return { windKmh: 55, gustKmh: 55, precipitationMm: 0, weatherCode: 95, flyable: false, reason: 'Fırtına', overridden: true };
+  }
+  const key = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)}`;
+  const cached = droneWeatherCache[key];
+  if (cached && Date.now() - cached.time < 600000) return cached.value;
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=wind_speed_10m,wind_gusts_10m,precipitation,weather_code`, { signal: AbortSignal.timeout(2000) });
+    const data = await res.json();
+    const current = data.current || {};
+    const windKmh = Number(current.wind_speed_10m || 0);
+    const gustKmh = Number(current.wind_gusts_10m || 0);
+    const precipitationMm = Number(current.precipitation || 0);
+    const weatherCode = Number(current.weather_code);
+    const reason = weatherCode === 95 || weatherCode === 96 || weatherCode === 99 ? 'Fırtına' : windKmh > 35 ? `Rüzgâr ${windKmh.toFixed(0)} km/s` : gustKmh > 45 ? `Hamle ${gustKmh.toFixed(0)} km/s` : precipitationMm > 0.5 ? `Yağış ${precipitationMm.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} mm` : 'Uygun';
+    const value = { windKmh, gustKmh, precipitationMm, weatherCode, flyable: !(windKmh > 35 || gustKmh > 45 || precipitationMm > 0.5 || [95, 96, 99].includes(weatherCode)), reason, overridden: false };
+    droneWeatherCache[key] = { value, time: Date.now() };
+    return value;
+  } catch {
+    return cached?.value || { windKmh: null, gustKmh: null, precipitationMm: null, weatherCode: null, flyable: true, reason: 'Bilinmiyor', overridden: false };
+  }
+}
 async function getWeather(lat, lng) {
   const key = `${Math.round(lat)},${Math.round(lng)}`;
   if (weatherCache[key] && Date.now() - weatherCache[key].time < 600000) {
@@ -90,6 +116,7 @@ const DRONE_BATTERY_RESERVE_PCT = 20;
 const DRONE_BATTERY_PER_KM = 70 / (DRONE_MAX_RANGE_KM * 2); // 15 km gidiş-dönüşte yaklaşık %70
 const droneBatteryState = new Map();
 const droneBatteryReservations = new Map();
+const droneLaunchReasons = new Map();
 const lastPersistedDroneBattery = new Map();
 let lastDroneBatteryEventAt = 0;
 
@@ -258,6 +285,58 @@ async function getRoadRoute(source, target) {
 // ==========================================
 let roadClosures = []; // { id, latitude, longitude, radiusKm, createdAt }
 let nextClosureId = 1;
+let noFlyZones = [
+  { id: 1, name: 'İstanbul Havalimanı', latitude: 41.275, longitude: 28.752, radiusKm: 4, createdAt: new Date().toISOString() },
+  { id: 2, name: 'Sabiha Gökçen', latitude: 40.898, longitude: 29.309, radiusKm: 4, createdAt: new Date().toISOString() },
+  { id: 3, name: 'Esenboğa', latitude: 40.128, longitude: 32.995, radiusKm: 4, createdAt: new Date().toISOString() },
+  { id: 4, name: 'Adnan Menderes', latitude: 38.292, longitude: 27.157, radiusKm: 4, createdAt: new Date().toISOString() },
+  { id: 5, name: 'Antalya Havalimanı', latitude: 36.898, longitude: 30.800, radiusKm: 4, createdAt: new Date().toISOString() }
+];
+let nextNoFlyZoneId = 6;
+
+function segmentHitsCircle(from, to, zone) {
+  const latScale = 111;
+  const lngScale = 111 * Math.cos(zone.latitude * Math.PI / 180);
+  const x1 = (from.longitude - zone.longitude) * lngScale;
+  const y1 = (from.latitude - zone.latitude) * latScale;
+  const x2 = (to.longitude - zone.longitude) * lngScale;
+  const y2 = (to.latitude - zone.latitude) * latScale;
+  const dx = x2 - x1, dy = y2 - y1;
+  const t = Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x1 + t * dx, y1 + t * dy) <= zone.radiusKm;
+}
+
+function pointInNoFlyZone(point, zone) {
+  return calculateHaversineDistance(point.latitude, point.longitude, zone.latitude, zone.longitude) <= zone.radiusKm;
+}
+
+function computeDroneRoute(from, to) {
+  const blocked = noFlyZones.find(zone => pointInNoFlyZone(from, zone) || pointInNoFlyZone(to, zone) || segmentHitsCircle(from, to, zone));
+  if (!blocked) return { coordinates: [...interpolateCoordinates(from, to, 60)], distanceKm: calculateHaversineDistance(from.latitude, from.longitude, to.latitude, to.longitude), zone: null };
+  if (pointInNoFlyZone(from, blocked) || pointInNoFlyZone(to, blocked)) return { coordinates: null, distanceKm: 0, zone: blocked };
+  const kmLat = 111;
+  const kmLng = 111 * Math.cos(blocked.latitude * Math.PI / 180);
+  const dx = (to.longitude - from.longitude) * kmLng, dy = (to.latitude - from.latitude) * kmLat;
+  const len = Math.hypot(dx, dy) || 1;
+  const perp = { x: -dy / len, y: dx / len };
+  const along = { x: dx / len, y: dy / len };
+  const offset = blocked.radiusKm * 1.25;
+  const candidates = [1, -1].map(side => {
+    const p1 = { latitude: blocked.latitude + (perp.y * offset + along.y * blocked.radiusKm) / kmLat, longitude: blocked.longitude + (perp.x * offset + along.x * blocked.radiusKm) / kmLng };
+    const p2 = { latitude: blocked.latitude + (perp.y * offset - along.y * blocked.radiusKm) / kmLat, longitude: blocked.longitude + (perp.x * offset - along.x * blocked.radiusKm) / kmLng };
+    return side === 1 ? [p1, p2] : [
+      { latitude: blocked.latitude - (perp.y * offset + along.y * blocked.radiusKm) / kmLat, longitude: blocked.longitude - (perp.x * offset + along.x * blocked.radiusKm) / kmLng },
+      { latitude: blocked.latitude - (perp.y * offset - along.y * blocked.radiusKm) / kmLat, longitude: blocked.longitude - (perp.x * offset - along.x * blocked.radiusKm) / kmLng }
+    ];
+  }).filter(points => points.every(p => !noFlyZones.some(z => pointInNoFlyZone(p, z))));
+  const routes = candidates.map(points => {
+    const routePoints = [from, ...points, to];
+    const coordinates = [];
+    for (let i = 1; i < routePoints.length; i++) coordinates.push(...(i === 1 ? interpolateCoordinates(routePoints[i - 1], routePoints[i], 20) : interpolateCoordinates(routePoints[i - 1], routePoints[i], 20).slice(1)));
+    return { coordinates, distanceKm: routeLengthKm(coordinates), zone: blocked };
+  }).filter(r => !r.coordinates.some((c, i) => i && noFlyZones.some(z => segmentHitsCircle({ longitude: r.coordinates[i - 1][0], latitude: r.coordinates[i - 1][1] }, { longitude: c[0], latitude: c[1] }, z))));
+  return routes.sort((a, b) => a.distanceKm - b.distanceKm)[0] || { coordinates: null, distanceKm: 0, zone: blocked };
+}
 
 // Rota (koordinatlar [lng, lat]) aktif bir kapalı bölgeden geçiyor mu?
 function routeHitsClosure(coordinates, closures = roadClosures) {
@@ -703,6 +782,8 @@ app.get('/api/drones/overview', async (req, res) => {
       orderBy: { plate: 'asc' }
     });
     const warehouses = await prisma.warehouse.findMany({ select: { id: true, name: true, latitude: true, longitude: true } });
+    const droneWarehouseIds = new Set(drones.map(d => warehouses.map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) })).sort((a, b) => a.km - b.km)[0]?.w.id).filter(Boolean));
+    const weatherByWarehouse = new Map(await Promise.all([...droneWarehouseIds].map(async id => { const w = warehouses.find(x => x.id === id); return [id, await getDroneWeather(w.latitude, w.longitude, id)]; })));
     const history = await prisma.auditLog.findMany({
       where: { action: 'DRONE_TESLIMAT' },
       orderBy: { id: 'desc' },
@@ -727,6 +808,14 @@ app.get('/api/drones/overview', async (req, res) => {
       return { orderId: order.id, orderNumber: order.orderNumber, customerName: order.customer.name, totalWeight: order.totalWeight,
         waitingSince: order.createdAt, reason: !automationState.autoDispatch ? 'Otomatik dağıtım kapalı' : batteryReady ? 'Boş drone bekleniyor' : 'Batarya şarj oluyor' };
     });
+    queue.forEach(item => {
+      const order = waitingOrders.find(x => x.id === item.orderId);
+      let items = []; try { items = JSON.parse(order?.itemsJson || '[]'); } catch {}
+      const source = warehouses.find(w => w.id === Number(items[0]?.warehouseId));
+      const weather = source ? weatherByWarehouse.get(source.id) : null;
+      const route = source ? computeDroneRoute(source, order.customer) : null;
+      item.reason = !automationState.autoDispatch ? 'Otomatik dağıtım kapalı' : weather && !weather.flyable ? `Hava uygun değil: ${weather.reason}` : route?.zone ? `Uçuşa yasak bölge: ${route.zone.name}` : item.reason;
+    });
     res.json({
       limits: { maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM },
       drones: drones.map(d => {
@@ -747,7 +836,7 @@ app.get('/api/drones/overview', async (req, res) => {
           } : null
         };
       }),
-      warehouses,
+      warehouses: warehouses.map(w => ({ ...w, ...(droneWarehouseIds.has(w.id) ? { weather: { ...weatherByWarehouse.get(w.id), overridden: weatherOverrides.get(w.id) === 'storm' } } : {}) })),
       history: history.map(h => ({ id: h.id, details: h.details, createdAt: h.createdAt })),
       queue,
       automation: getAutomationState()
@@ -1026,7 +1115,17 @@ async function tryLaunchDroneDelivery(order, warehouse) {
   const customer = order.customer;
   if (!warehouse || !customer) return null;
   if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
-  const distanceKm = calculateHaversineDistance(warehouse.latitude, warehouse.longitude, customer.latitude, customer.longitude);
+  const weather = await getDroneWeather(warehouse.latitude, warehouse.longitude, warehouse.id);
+  if (!weather.flyable) {
+    droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Hava uygun değil: ${weather.reason}`);
+    return null;
+  }
+  const route = computeDroneRoute(warehouse, customer);
+  if (!route.coordinates) {
+    droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Uçuşa yasak bölge: ${route.zone.name}`);
+    return null;
+  }
+  const distanceKm = route.distanceKm;
   if (distanceKm > DRONE_MAX_RANGE_KM) return null;
 
   const idleDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' } });
@@ -1037,8 +1136,13 @@ async function tryLaunchDroneDelivery(order, warehouse) {
   if (!drone) return null;
   const requiredBattery = droneMissionConsumption(distanceKm);
 
-  const outbound = interpolateCoordinates(warehouse, customer, 60);
-  const inbound = interpolateCoordinates(customer, warehouse, 60).slice(1);
+  const outbound = route.coordinates;
+  const returnRoute = computeDroneRoute(customer, warehouse);
+  if (!returnRoute.coordinates) {
+    droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Uçuşa yasak bölge: ${returnRoute.zone.name}`);
+    return null;
+  }
+  const inbound = returnRoute.coordinates.slice(1);
   const coordinates = [...outbound, ...inbound];
 
   const claimed = await prisma.$transaction(async (tx) => {
@@ -1373,6 +1477,7 @@ app.get('/api/automation', (req, res) => res.json(getAutomationState()));
 app.post('/api/automation', authenticateToken, authorizeAdmin, (req, res) => {
   if (typeof req.body.autoSales === 'boolean') automationState.autoSales = req.body.autoSales;
   if (typeof req.body.autoDispatch === 'boolean') automationState.autoDispatch = req.body.autoDispatch;
+  if (typeof req.body.autoProcurement === 'boolean') automationState.autoProcurement = req.body.autoProcurement;
   const state = getAutomationState();
   io.emit('automation', state);
   res.json(state);
@@ -1513,6 +1618,34 @@ async function rerouteAffectedDeliveries(closure) {
   });
   return results;
 }
+
+app.post('/api/weather/override', authenticateToken, authorizeAdmin, async (req, res) => {
+  const warehouseId = Number(req.body.warehouseId);
+  const condition = req.body.condition;
+  if (!Number.isInteger(warehouseId) || ![null, 'storm'].includes(condition)) return sendProblem(res, 400, 'Geçersiz hava durumu', 'warehouseId ve condition geçerli olmalıdır.', req);
+  const warehouse = await prisma.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, name: true, latitude: true, longitude: true } });
+  if (!warehouse) return sendProblem(res, 404, 'Depo bulunamadı', 'Depo bulunamadı.', req);
+  if (condition === null) weatherOverrides.delete(warehouseId); else weatherOverrides.set(warehouseId, condition);
+  const weather = await getDroneWeather(warehouse.latitude, warehouse.longitude, warehouseId);
+  io.emit('drone_weather', { warehouseId, weather });
+  io.emit('data_changed');
+  res.json({ warehouseId, condition, weather });
+});
+
+app.get('/api/no-fly-zones', (req, res) => res.json(noFlyZones));
+app.post('/api/no-fly-zones', authenticateToken, authorizeAdmin, async (req, res) => {
+  const latitude = Number(req.body.latitude), longitude = Number(req.body.longitude);
+  const radiusKm = req.body.radiusKm === undefined ? 3 : Number(req.body.radiusKm);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(radiusKm) || radiusKm <= 0 || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return sendProblem(res, 400, 'Geçersiz uçuşa yasak bölge', 'Konum ve yarıçap geçerli olmalıdır.', req);
+  const zone = { id: nextNoFlyZoneId++, name: req.body.name || `Uçuşa yasak bölge ${nextNoFlyZoneId - 1}`, latitude, longitude, radiusKm, createdAt: new Date().toISOString() };
+  noFlyZones.push(zone); io.emit('no_fly_zones', noFlyZones); io.emit('data_changed'); res.json(zone);
+});
+app.delete('/api/no-fly-zones/:id', authenticateToken, authorizeAdmin, async (req, res) => {
+  const id = Number(req.params.id), before = noFlyZones.length;
+  noFlyZones = noFlyZones.filter(z => z.id !== id);
+  if (noFlyZones.length === before) return sendProblem(res, 404, 'Bölge bulunamadı', 'Uçuşa yasak bölge bulunamadı.', req);
+  io.emit('no_fly_zones', noFlyZones); io.emit('data_changed'); res.json({ success: true });
+});
 
 app.get('/api/road-closures', (req, res) => {
   res.json(roadClosures);
@@ -2302,7 +2435,7 @@ setInterval(async () => {
 }, 30000);
 
 // Otomatik müşteri satışı ve drone kuyruğu
-const automationState = { autoSales: true, autoDispatch: true, lastSaleAt: null, salesToday: 0 };
+const automationState = { autoSales: true, autoDispatch: true, autoProcurement: true, lastSaleAt: null, salesToday: 0 };
 const automatedOrderNumbers = new Set();
 let isAutomatedSaleRunning = false;
 let isDroneDispatchRunning = false;
@@ -2346,6 +2479,13 @@ async function runAutomaticSale() {
     const order = await createAutomatedCustomerOrder({ ...selected, warehouse: selected.product.warehouse, quantity });
     if (!order) return;
     let mission = order.status === 'DAGITIMDA' ? await tryLaunchDroneDelivery(order, selected.product.warehouse) : null;
+    if (!mission && order.status === 'DAGITIMDA') {
+      const alternatives = await prisma.product.findMany({ where: { sku: selected.product.sku, quantity: { gt: 0 } }, include: { warehouse: true } });
+      for (const alternative of alternatives.filter(x => x.warehouse.id !== selected.product.warehouse.id && calculateHaversineDistance(x.warehouse.latitude, x.warehouse.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM)) {
+        mission = await tryLaunchDroneDelivery(order, alternative.warehouse);
+        if (mission) break;
+      }
+    }
     if (!mission && selected.km > DRONE_MAX_RANGE_KM && order.totalWeight <= DRONE_MAX_PAYLOAD_KG) mission = await tryLaunchHubDelivery(order, selected.product.warehouse);
     if (mission) await prisma.customerOrder.update({ where: { id: order.id }, data: { assignedVehicleId: mission.drone?.id || mission.vehicle?.id } });
     // Menzil dışında ve aktarma merkezine de çıkamayan hafif sipariş: drone kuyruğu onu alamaz, Sipariş akışına bırak
@@ -2522,6 +2662,50 @@ app.post('/api/ai/trigger-auto-transfer', authenticateToken, authorizeAdmin, asy
     res.status(500).json({ error: error.message });
   }
 });
+
+let isAutomaticProcurementRunning = false;
+let autoPoSequence = 0;
+async function runAutomaticProcurement() {
+  if (!automationState.autoProcurement || simulationSpeed === 0 || isAutomaticProcurementRunning) return;
+  isAutomaticProcurementRunning = true;
+  try {
+    const now = new Date();
+    const [products, suppliers] = await Promise.all([
+      prisma.product.findMany({ include: { warehouse: true } }),
+      prisma.supplier.findMany()
+    ]);
+    if (!suppliers.length) return;
+    const bySku = new Map();
+    products.forEach(p => { if (!bySku.has(p.sku)) bySku.set(p.sku, []); bySku.get(p.sku).push(p); });
+    for (const p of products) {
+      if (p.quantity > p.minQuantity) continue;
+      const skuProducts = bySku.get(p.sku) || [];
+      if (skuProducts.some(other => other.warehouseId !== p.warehouseId && other.quantity > other.minQuantity)) continue;
+      const open = await prisma.purchaseOrder.findFirst({ where: { productId: p.id, warehouseId: p.warehouseId, status: { in: ['BEKLIYOR', 'ONAYLANDI'] } } });
+      if (open) continue;
+      let forecast = null;
+      try {
+        const aiRes = await fetch('http://localhost:8000/tahmin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }), signal: AbortSignal.timeout(2000) });
+        if (aiRes.ok) forecast = Number((await aiRes.json()).tahmin_edilen_ihtiyac);
+      } catch {}
+      const quantity = Math.max(p.minQuantity, forecast > 0 ? Math.ceil(forecast - p.quantity) : p.minQuantity * 2 - p.quantity);
+      const supplier = suppliers.slice().sort((a, b) => Number(b.reliability || 0) - Number(a.reliability || 0) || Number(a.leadTimeDays || 0) - Number(b.leadTimeDays || 0))[0];
+      const day = now.toISOString().slice(0, 10).replace(/-/g, '');
+      const existingAutoCount = await prisma.purchaseOrder.count({ where: { poNumber: { startsWith: `PO-AUTO-${day}-` } } });
+      autoPoSequence = Math.max(autoPoSequence + 1, existingAutoCount + 1) % 10000;
+      const poNumber = `PO-AUTO-${day}-${String(autoPoSequence).padStart(4, '0')}`;
+      const unitCost = Number((Number(p.unitPrice || 100) * 0.6).toFixed(2));
+      const expectedDate = new Date(Date.now() + ((Number(supplier.leadTimeDays) || 2) * 2 * 60 * 1000) / Math.max(1, simulationSpeed));
+      const po = await prisma.purchaseOrder.create({ data: { poNumber, supplierId: supplier.id, warehouseId: p.warehouseId, productId: p.id, quantity, unitCost, totalCost: Math.round(quantity * unitCost), status: 'ONAYLANDI', lotNumber: `LOT-AUTO-${day}-${p.id}`, expiryDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000), expectedDate }, include: { supplier: true, warehouse: true, product: true } });
+      await prisma.auditLog.create({ data: { action: 'OTOMATIK_TEDARIK', details: `${po.poNumber} ile ${po.warehouse.name} deposuna ${quantity} adet ${po.product.name} siparişi açıldı.` } });
+      io.emit('auto_purchase', { poNumber, supplierName: supplier.name, productName: p.name, warehouseName: p.warehouse.name, quantity });
+      io.emit('data_changed');
+    }
+    const due = await prisma.purchaseOrder.findMany({ where: { poNumber: { startsWith: 'PO-AUTO-' }, status: { in: ['BEKLIYOR', 'ONAYLANDI'] }, expectedDate: { lte: new Date() } } });
+    for (const po of due) { await receivePurchaseOrder(prisma, po.id, 'sistem'); io.emit('data_changed'); }
+  } catch (error) { console.error('Otomatik tedarik hatası:', error.message); } finally { isAutomaticProcurementRunning = false; }
+}
+setInterval(runAutomaticProcurement, 1000);
 
 let isAutonomousRunning = false;
 setInterval(async () => {

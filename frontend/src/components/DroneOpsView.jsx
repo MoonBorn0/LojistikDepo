@@ -22,7 +22,7 @@ const DEFAULT_OVERVIEW = {
   warehouses: [],
   history: [],
   queue: [],
-  automation: { autoSales: true, autoDispatch: true, lastSaleAt: null, salesToday: 0 }
+  automation: { autoSales: true, autoDispatch: true, autoProcurement: true, lastSaleAt: null, salesToday: 0 }
 };
 
 const getJson = (path) => {
@@ -65,6 +65,12 @@ function formatRelativeTime(value) {
   return `${diffDay} gün önce`;
 }
 
+function formatMetric(value) {
+  const n = Number(value);
+  if (value == null || !Number.isFinite(n)) return '—';
+  return n.toFixed(1).replace(/\.0$/, '');
+}
+
 function statusBadge(drone) {
   if (isFlying(drone)) return <span className="badge badge-info">Uçuşta</span>;
   if (isMaintenance(drone)) return <span className="badge badge-warn">Bakımda</span>;
@@ -74,7 +80,9 @@ function statusBadge(drone) {
 export default function DroneOpsView({ activeRoutes }) {
   const [overview, setOverview] = useState(DEFAULT_OVERVIEW);
   const [routes, setRoutes] = useState({});
+  const [noFlyZones, setNoFlyZones] = useState([]);
   const [automationBusy, setAutomationBusy] = useState(false);
+  const [weatherBusyId, setWeatherBusyId] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,13 +91,14 @@ export default function DroneOpsView({ activeRoutes }) {
     const load = () => {
       getJson('/api/drones/overview').then(data => {
         if (cancelled || !data) return;
-        setOverview({
+        setOverview(prev => ({
           limits: data.limits || DEFAULT_OVERVIEW.limits,
           drones: Array.isArray(data.drones) ? data.drones : [],
           warehouses: Array.isArray(data.warehouses) ? data.warehouses : [],
-          history: Array.isArray(data.history) ? data.history : []
-          ,queue: Array.isArray(data.queue) ? data.queue : [], automation: data.automation || DEFAULT_OVERVIEW.automation
-        });
+          history: Array.isArray(data.history) ? data.history : [],
+          queue: Array.isArray(data.queue) ? data.queue : [],
+          automation: data.automation ? { ...prev.automation, ...data.automation } : prev.automation
+        }));
       });
       getJson('/api/active-routes').then(data => {
         if (!cancelled && data && typeof data === 'object') {
@@ -98,9 +107,24 @@ export default function DroneOpsView({ activeRoutes }) {
       });
     };
 
+    const loadNoFlyZones = () => {
+      getJson('/api/no-fly-zones').then(data => {
+        if (!cancelled && Array.isArray(data)) {
+          setNoFlyZones(data);
+        }
+      });
+    };
+
     const scheduleLoad = () => {
       clearTimeout(timer);
       timer = setTimeout(load, 600);
+    };
+
+    const onNoFlyZones = (list) => {
+      if (!cancelled && Array.isArray(list)) {
+        setNoFlyZones(list);
+      }
+      scheduleLoad();
     };
 
     const onLocation = (data) => {
@@ -119,12 +143,20 @@ export default function DroneOpsView({ activeRoutes }) {
     };
 
     load();
+    loadNoFlyZones();
+    getJson('/api/automation').then(data => {
+      if (!cancelled && data && typeof data === 'object') {
+        setOverview(prev => ({ ...prev, automation: { ...prev.automation, ...data } }));
+      }
+    });
     socket.on('location_updated', onLocation);
     socket.on('data_changed', scheduleLoad);
     socket.on('drone_dropped', scheduleLoad);
     socket.on('auto_sale', scheduleLoad);
     socket.on('drone_assigned', scheduleLoad);
     socket.on('drone_battery', scheduleLoad);
+    socket.on('drone_weather', scheduleLoad);
+    socket.on('no_fly_zones', onNoFlyZones);
 
     return () => {
       cancelled = true;
@@ -135,6 +167,8 @@ export default function DroneOpsView({ activeRoutes }) {
       socket.off('auto_sale', scheduleLoad);
       socket.off('drone_assigned', scheduleLoad);
       socket.off('drone_battery', scheduleLoad);
+      socket.off('drone_weather', scheduleLoad);
+      socket.off('no_fly_zones', onNoFlyZones);
     };
   }, []);
 
@@ -152,9 +186,49 @@ export default function DroneOpsView({ activeRoutes }) {
     setAutomationBusy(true);
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/api/automation`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ [key]: !automation[key] }) });
-      getJson('/api/drones/overview').then(data => data && setOverview(prev => ({ ...prev, automation: data.automation || prev.automation, queue: data.queue || prev.queue })));
+      const res = await fetch(`${API_URL}/api/automation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ [key]: !automation[key] })
+      });
+      const updated = res.ok ? await res.json().catch(() => null) : null;
+      if (updated && typeof updated === 'object') {
+        setOverview(prev => ({ ...prev, automation: { ...prev.automation, ...updated } }));
+      }
+      getJson('/api/drones/overview').then(data => data && setOverview(prev => ({
+        ...prev,
+        automation: data.automation ? { ...prev.automation, ...data.automation } : prev.automation,
+        queue: data.queue || prev.queue
+      })));
     } finally { setAutomationBusy(false); }
+  };
+
+  const toggleWeatherOverride = async (warehouse) => {
+    if (!isAdmin || weatherBusyId != null) return;
+    setWeatherBusyId(warehouse.id);
+    try {
+      const token = localStorage.getItem('token');
+      const condition = warehouse.weather?.overridden ? null : 'storm';
+      const res = await fetch(`${API_URL}/api/weather/override`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ warehouseId: warehouse.id, condition })
+      });
+      if (res.ok) {
+        getJson('/api/drones/overview').then(data => {
+          if (!data) return;
+          setOverview(prev => ({
+            ...prev,
+            warehouses: Array.isArray(data.warehouses) ? data.warehouses : prev.warehouses,
+            queue: Array.isArray(data.queue) ? data.queue : prev.queue
+          }));
+        });
+      }
+    } catch {
+      // Sessizce yoksay
+    } finally {
+      setWeatherBusyId(null);
+    }
   };
 
   const sortedDrones = [...drones].sort((a, b) =>
@@ -180,16 +254,27 @@ export default function DroneOpsView({ activeRoutes }) {
     ([id, r]) => r.isDrone || droneIdSet.has(String(id))
   );
 
+  const droneWarehouseIds = new Set(
+    drones
+      .map(d => d.homeWarehouse?.id ?? d.homeWarehouseId)
+      .filter(id => id != null)
+  );
+  const weatherWarehouses = warehouses
+    .filter(w => w && w.weather && (droneWarehouseIds.size === 0 || droneWarehouseIds.has(w.id)))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'tr'));
+
   const droneStrokeColor = cssVar('--mode-drone');
+  const critStrokeColor = cssVar('--crit');
 
   return (
     <div>
       <PageHeader
         title="Drone operasyonu"
         description={`Şehir içi drone teslimatları: ${maxPayloadKg} kg'a kadar, depoya ${maxRangeKm} km içindeki müşterilere.`}
-        actions={<div style={{ display: 'flex', gap: '8px' }}>
-          <button className={`btn btn-sm ${automation.autoSales ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoSales')}>Otomatik satış</button>
-          <button className={`btn btn-sm ${automation.autoDispatch ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoDispatch')}>Otomatik drone dağıtımı</button>
+        actions={<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className={`btn btn-sm ${automation.autoSales ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoSales')}>Otomatik satış</button>
+          <button type="button" className={`btn btn-sm ${automation.autoDispatch ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoDispatch')}>Otomatik drone dağıtımı</button>
+          <button type="button" className={`btn btn-sm ${automation.autoProcurement ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoProcurement')}>Otomatik tedarik</button>
         </div>}
       />
 
@@ -237,6 +322,22 @@ export default function DroneOpsView({ activeRoutes }) {
                   dashArray: '4 6'
                 }}
               />
+            ))}
+            {noFlyZones.filter(hasCoords).map(z => (
+              <Circle
+                key={`nfz-${z.id}`}
+                center={[Number(z.latitude), Number(z.longitude)]}
+                radius={Number(z.radiusKm || 3) * 1000}
+                pathOptions={{
+                  color: critStrokeColor,
+                  fillColor: critStrokeColor,
+                  fillOpacity: 0.08,
+                  weight: 1.5,
+                  dashArray: '6 6'
+                }}
+              >
+                <Tooltip>{z.name || 'Uçuşa yasak bölge'}</Tooltip>
+              </Circle>
             ))}
             {droneRoutes.map(([id, route]) => (
               <Polyline
@@ -291,6 +392,11 @@ export default function DroneOpsView({ activeRoutes }) {
             }}
           >
             <span className="mode mode-drone">Drone rotası ve {maxRangeKm} km menzil</span>
+            {noFlyZones.length > 0 && (
+              <span className="mode" style={{ color: 'var(--crit)' }}>
+                Uçuşa yasak bölge ({noFlyZones.length})
+              </span>
+            )}
           </div>
         </div>
 
@@ -334,6 +440,68 @@ export default function DroneOpsView({ activeRoutes }) {
           </div>
         </div>
       </div>
+
+      {weatherWarehouses.length > 0 && (
+        <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
+          <div
+            className="panel-header"
+            style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
+          >
+            <h2>Depo hava durumu</h2>
+            <span className="panel-sub">{weatherWarehouses.length} depo</span>
+          </div>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Depo</th>
+                <th className="num">Rüzgâr</th>
+                <th className="num">Hamle</th>
+                <th className="num">Yağış</th>
+                <th>Durum</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {weatherWarehouses.map(w => {
+                const wx = w.weather;
+                const overridden = Boolean(wx.overridden);
+                return (
+                  <tr key={`wx-${w.id}`}>
+                    <td>{w.name}</td>
+                    <td className="num">{formatMetric(wx.windKmh)} km/s</td>
+                    <td className="num">{formatMetric(wx.gustKmh)} km/s</td>
+                    <td className="num">{formatMetric(wx.precipitationMm)} mm</td>
+                    <td>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {wx.flyable ? (
+                          <span className="badge badge-ok">Uçuşa uygun</span>
+                        ) : (
+                          <span className="badge badge-crit">
+                            Uçuş yok{wx.reason ? ` · ${wx.reason}` : ''}
+                          </span>
+                        )}
+                        {overridden && (
+                          <span className="muted" style={{ fontSize: '0.75rem' }}>simülasyon</span>
+                        )}
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${overridden ? 'is-active' : ''}`}
+                        disabled={!isAdmin || weatherBusyId === w.id}
+                        onClick={() => toggleWeatherOverride(w)}
+                      >
+                        {overridden ? 'Fırtınayı kaldır' : 'Fırtına simüle et'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="panel" style={{ padding: 0 }}>
         <div
