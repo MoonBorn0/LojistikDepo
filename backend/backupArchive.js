@@ -135,8 +135,9 @@ function register(ctx) {
 
       const daysSet = new Set();
       for (const rows of Object.values(tables)) for (const row of rows) {
-        for (const key of ['createdAt', 'arrivedAt', 'deliveredAt', 'receivedAt']) {
-          if (row[key]) daysSet.add(trDate(new Date(row[key])));
+        // Yalnızca gerçek zaman sütunları (bazı receivedAt alanları simülasyon saatiyle yazılıyor) ve kesme anından önceki günler
+        for (const key of ['createdAt', 'arrivedAt']) {
+          if (row[key] && new Date(row[key]) < cutoff) daysSet.add(trDate(new Date(row[key])));
         }
       }
       const days = [...daysSet].sort().slice(-31);
