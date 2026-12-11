@@ -119,6 +119,37 @@ const DRIVER_BREAK_H = 0.75;
 const DRIVER_MAX_DAILY_H = 9;
 const DRIVER_DAILY_REST_H = 11;
 const TRUCK_AVG_SPEED_KMH = 70;
+// Kamyon yakıtı: ortalama tüketim, yolda yakıt alma eşiği ve süresi
+const TRUCK_FUEL_L_PER_KM = 0.38;
+const TRUCK_REFUEL_THRESHOLD = 0.15; // depo %15'in altına inince istasyonda durur
+const TRUCK_REFUEL_AT_REST_BELOW = 0.4; // mola başlarken depo %40'ın altındaysa molada doldurulur
+const TRUCK_REFUEL_H = 20 / 60;
+// İstasyon konumunu adlandırmak için ana güzergâhlardaki iller
+const ROUTE_CITIES = [
+  ['İstanbul', 41.01, 28.98], ['Kocaeli', 40.77, 29.92], ['Sakarya', 40.69, 30.44], ['Düzce', 40.84, 31.16], ['Bolu', 40.73, 31.61],
+  ['Ankara', 39.93, 32.86], ['Eskişehir', 39.78, 30.52], ['Bilecik', 40.14, 29.98], ['Bursa', 40.19, 29.06], ['Balıkesir', 39.65, 27.89],
+  ['Çanakkale', 40.15, 26.41], ['Tekirdağ', 40.98, 27.51], ['Edirne', 41.68, 26.56], ['İzmir', 38.42, 27.14], ['Manisa', 38.61, 27.43],
+  ['Aydın', 37.85, 27.85], ['Denizli', 37.78, 29.09], ['Uşak', 38.68, 29.41], ['Afyonkarahisar', 38.76, 30.54], ['Kütahya', 39.42, 29.98],
+  ['Isparta', 37.76, 30.55], ['Burdur', 37.72, 30.29], ['Antalya', 36.9, 30.7], ['Konya', 37.87, 32.48], ['Aksaray', 38.37, 34.03],
+  ['Kırşehir', 39.15, 34.17], ['Kırıkkale', 39.85, 33.51], ['Çorum', 40.55, 34.95], ['Yozgat', 39.82, 34.81], ['Kayseri', 38.73, 35.49],
+  ['Niğde', 37.97, 34.68], ['Adana', 37.0, 35.32], ['Mersin', 36.81, 34.64], ['Samsun', 41.29, 36.33], ['Kastamonu', 41.38, 33.78],
+  ['Karabük', 41.2, 32.62], ['Zonguldak', 41.45, 31.79], ['Sivas', 39.75, 37.02], ['Gaziantep', 37.07, 37.38], ['Muğla', 37.22, 28.36]
+];
+// "Bilecik'te", "İzmir'de", "Bolu'da": ünlü uyumu ve sert ünsüz benzeşmesi
+function locativeName(name) {
+  const vowels = [...name.toLocaleLowerCase('tr-TR')].filter(ch => 'aeıioöuü'.includes(ch));
+  const front = 'eiöü'.includes(vowels[vowels.length - 1] || 'a');
+  const hard = 'fstkçşhp'.includes(name.slice(-1).toLocaleLowerCase('tr-TR'));
+  return `${name}'${hard ? 't' : 'd'}${front ? 'e' : 'a'}`;
+}
+function nearestCityName(latitude, longitude) {
+  let best = ROUTE_CITIES[0]; let bestKm = Infinity;
+  for (const city of ROUTE_CITIES) {
+    const km = calculateHaversineDistance(latitude, longitude, city[1], city[2]);
+    if (km < bestKm) { bestKm = km; best = city; }
+  }
+  return best[0];
+}
 const DRONE_BATTERY_PER_KM = 70 / (DRONE_MAX_RANGE_KM * 2); // 15 km gidiş-dönüşte yaklaşık %70
 // Daily report estimation constants. Delivery has no fuel-liter column, so cost is converted at 45 TL/L.
 const DAILY_REPORT_FUEL_PRICE_PER_LITER = 45;
@@ -564,6 +595,26 @@ async function driverAudit(action, details) {
   await emitDriverHours();
   io.emit('data_changed');
 }
+// Kamyonun deposunu doldurur ve kaydını tutar. kind: YOLDA (istasyonda 20 dk), MOLADA, DEPODA
+async function refuelTruck(vehicle, kind) {
+  const capacity = Number(vehicle.tankCapacityL || 600);
+  const liters = Math.round((capacity - Number(vehicle.fuelLiters || 0)) * 10) / 10;
+  if (liters <= 0.5) return null;
+  const location = nearestCityName(vehicle.latitude, vehicle.longitude);
+  const cost = Math.round(liters * DAILY_REPORT_FUEL_PRICE_PER_LITER);
+  await prisma.vehicle.update({ where: { id: vehicle.id }, data: { fuelLiters: capacity } });
+  vehicle.fuelLiters = capacity;
+  await prisma.refuelLog.create({ data: { vehicleId: vehicle.id, plate: vehicle.plate, liters, cost, location, kind, simAt: simNow() } });
+  if (kind !== 'DEPODA') {
+    const message = kind === 'YOLDA'
+      ? `${vehicle.plate} ${locativeName(location)} yakıt alıyor (${liters.toLocaleString('tr-TR')} L, ₺${cost.toLocaleString('tr-TR')}).`
+      : `${vehicle.plate} mola sırasında ${locativeName(location)} yakıt aldı (${liters.toLocaleString('tr-TR')} L).`;
+    await prisma.auditLog.create({ data: { action: 'YAKIT_ALINDI', details: message } });
+    io.emit('truck_refuel', { vehicleId: vehicle.id, plate: vehicle.plate, message });
+  }
+  io.emit('maintenance_changed');
+  return { liters, cost, location };
+}
 async function startDriverRest(vehicle, type, remaining, onTrip) {
   if (!isTruck(vehicle) || vehicle.restType === type) return;
   const status = type === 'GUNLUK' ? 'Dinleniyor' : (onTrip ? 'Transferde' : 'Boşta');
@@ -572,6 +623,8 @@ async function startDriverRest(vehicle, type, remaining, onTrip) {
   // Bellekteki kalan süre de yeni dinlenmeyle başlamalı; önceki moladan kalan 0 değeri dinlenmeyi hemen bitirir.
   driverRuntime.set(vehicle.id, { ...(driverRuntime.get(vehicle.id) || { idleH: 0 }), restRemainingH: remaining, idleH: 0 });
   driverLastPersistAt.set(vehicle.id, Date.now());
+  if (type === 'YAKIT') { await refuelTruck(vehicle, 'YOLDA'); await emitDriverHours(); return; }
+  if (onTrip && Number(vehicle.fuelLiters || 0) < Number(vehicle.tankCapacityL || 600) * TRUCK_REFUEL_AT_REST_BELOW) await refuelTruck(vehicle, 'MOLADA');
   await driverAudit(type === 'MOLA' ? 'SURUCU_MOLA' : 'SURUCU_DINLENME',
     type === 'MOLA'
       ? `${vehicle.driverName || 'Sürücü'} (${vehicle.plate}) 4,5 saat kesintisiz sürdü; 45 dk mola verdi.`
@@ -580,13 +633,17 @@ async function startDriverRest(vehicle, type, remaining, onTrip) {
 async function finishDriverRest(vehicle, onTrip) {
   if (!isTruck(vehicle) || !vehicle.restType) return;
   const oldType = vehicle.restType;
+  // 20 dk yakıt molası AETR molası sayılmaz; kesintisiz sürüş süresi sıfırlanmaz
   const data = oldType === 'GUNLUK'
     ? { drivingHours: 0, continuousHours: 0, restType: null, restRemainingH: 0, status: onTrip ? 'Transferde' : 'Boşta' }
-    : { continuousHours: 0, restType: null, restRemainingH: 0, status: onTrip ? 'Transferde' : 'Boşta' };
+    : oldType === 'YAKIT'
+      ? { restType: null, restRemainingH: 0, status: onTrip ? 'Transferde' : 'Boşta' }
+      : { continuousHours: 0, restType: null, restRemainingH: 0, status: onTrip ? 'Transferde' : 'Boşta' };
   await prisma.vehicle.update({ where: { id: vehicle.id }, data });
   Object.assign(vehicle, data);
   driverRuntime.set(vehicle.id, { ...(driverRuntime.get(vehicle.id) || { idleH: 0 }), restRemainingH: undefined, idleH: 0 });
   driverLastPersistAt.set(vehicle.id, Date.now());
+  if (oldType === 'YAKIT') { await emitDriverHours(); return; }
   await driverAudit('SURUCU_DEVAM', `${vehicle.driverName || 'Sürücü'} (${vehicle.plate}) ${oldType === 'MOLA' ? 'molasını' : 'günlük dinlenmesini'} tamamladı; sefere devam ediyor.`);
 }
 
@@ -1562,7 +1619,11 @@ async function dispatchTruckDeliveries() {
       const totalDistance = legs.reduce((sum, item) => sum + item.leg.distanceKm, 0);
       const tripCreatedAt = new Date();
       let plannedAt = simNow();
+      const tankL = Number(vehicle.tankCapacityL || 600);
+      let fuelEstimate = tankL; // kamyon depodan dolu çıkar
       const plannedLegs = legs.map(item => {
+        fuelEstimate -= Number(item.leg.distanceKm || 0) * TRUCK_FUEL_L_PER_KM;
+        if (fuelEstimate < tankL * TRUCK_REFUEL_THRESHOLD) { plannedAt = new Date(plannedAt.getTime() + TRUCK_REFUEL_H * 3600000); fuelEstimate = tankL; }
         const arrival = plannedWindowArrival(item.from, item.order.customer, item.leg.distanceKm, plannedAt);
         plannedAt = new Date(arrival.getTime() + 15 * 60000);
         return { ...item, plannedArrivalAt: arrival };
@@ -2788,7 +2849,7 @@ app.get('/api/reports/daily', authenticateToken, async (req, res) => {
   const round = (value, digits = 0) => Number(Number(value || 0).toFixed(digits));
   const trHour = value => (new Date(value).getUTCHours() + 3) % 24;
   try {
-    const [orders, allDeliveries, openedPos, receivedPos, logs, products, autoLogs, dayReturns, dayOpsCounts] = await Promise.all([
+    const [orders, allDeliveries, openedPos, receivedPos, logs, products, autoLogs, dayReturns, dayOpsCounts, dayRefuels] = await Promise.all([
       prisma.customerOrder.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { id: true, orderNumber: true, itemsJson: true, assignedVehicleId: true, createdAt: true } }),
         prisma.delivery.findMany({ where: { arrivedAt: { gte: start, lt: end } }, select: { vehicleId: true, orderId: true, customerId: true, quantity: true, deliveredQty: true, fuelCost: true, distanceKm: true, maxTempC: true, promisedAt: true, arrivedAt: true, arrivedSimAt: true, windowStart: true, windowEnd: true, isReturn: true, product: { select: { requiresCold: true } }, vehicle: { select: { type: true } } } }),
       prisma.purchaseOrder.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { poNumber: true, totalCost: true } }),
@@ -2798,7 +2859,8 @@ app.get('/api/reports/daily', authenticateToken, async (req, res) => {
       prisma.auditLog.findMany({ where: { action: 'YENI_MUSTERI_SIPARISI', createdAt: { gte: start, lt: end } }, select: { details: true } }),
       prisma.returnRequest.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { status: true } }),
       // Günün iade ve bakım olayları (olay listesi 50 kayıtla sınırlı olduğu için ayrıca sayılır)
-      prisma.auditLog.groupBy({ by: ['action'], where: { createdAt: { gte: start, lt: end }, action: { in: ['IADE_DEPODA', 'BAKIM_BASLADI', 'ARAC_ARIZASI'] } }, _count: true })
+      prisma.auditLog.groupBy({ by: ['action'], where: { createdAt: { gte: start, lt: end }, action: { in: ['IADE_DEPODA', 'BAKIM_BASLADI', 'ARAC_ARIZASI'] } }, _count: true }),
+      prisma.refuelLog.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { liters: true, cost: true, kind: true } })
     ]);
     // Kamyonun depoya boş dönüşü teslimat sayılmaz; mesafesi ve yakıtı kamyon toplamına eklenir
     const returnLegs = allDeliveries.filter(delivery => delivery.isReturn);
@@ -2839,7 +2901,7 @@ app.get('/api/reports/daily', authenticateToken, async (req, res) => {
     const incidents = logs.filter(log => incidentActions.has(log.action)).map(log => ({ time: new Date(log.createdAt).toISOString(), type: log.action.includes('GEOFENCE') ? 'GEOFENCE' : log.action.includes('ARAC_') ? 'ARIZA' : log.action.includes('YOL_') ? 'YOL_KAPAMA' : log.action.includes('SOGUK') ? 'SOGUK_ZINCIR' : log.action.startsWith('SURUCU_') ? 'SURUCU' : 'DIGER', text: String(log.details || '').replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim() }));
     const criticalItems = products.filter(product => Number(product.quantity) <= Number(product.minQuantity)).slice(0, 20).map(product => ({ warehouse: product.warehouse.name, product: product.name, sku: product.sku, quantity: product.quantity, minQuantity: product.minQuantity }));
     const autoOpened = openedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')); const manualOpened = openedPos.length - autoOpened.length; const autoReceived = receivedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')).length;
-    res.json({ date: dateText, generatedAt: new Date().toISOString(), returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct: round(onTimePct * inFullPct / 100, 1) }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly });
+    res.json({ date: dateText, generatedAt: new Date().toISOString(), returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, fuel: { refuels: dayRefuels.length, onRoad: dayRefuels.filter(r => r.kind !== 'DEPODA').length, atDepot: dayRefuels.filter(r => r.kind === 'DEPODA').length, liters: round(dayRefuels.reduce((sum, r) => sum + r.liters, 0), 1), cost: Math.round(dayRefuels.reduce((sum, r) => sum + r.cost, 0)) }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct: round(onTimePct * inFullPct / 100, 1) }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly });
   } catch (error) { return sendProblem(res, 500, 'Günlük rapor oluşturulamadı', error.message, req); }
 });
 
@@ -3507,12 +3569,17 @@ setInterval(async () => {
           await startDriverRest(delivery.vehicle, 'MOLA', DRIVER_BREAK_H, true);
           continue;
         }
+        if (!delivery.vehicle.restType && Number(delivery.vehicle.fuelLiters || 0) < Number(delivery.vehicle.tankCapacityL || 600) * TRUCK_REFUEL_THRESHOLD) {
+          await startDriverRest(delivery.vehicle, 'YAKIT', TRUCK_REFUEL_H, true);
+          continue;
+        }
         const advanced = Math.max(0, currentPointIndex - Number(delivery.currentStep || 0));
         if (advanced > 0) {
           delivery.vehicle.drivingHours = Number(delivery.vehicle.drivingHours || 0) + tripHours * advanced / totalSteps;
           delivery.vehicle.continuousHours = Number(delivery.vehicle.continuousHours || 0) + tripHours * advanced / totalSteps;
+          delivery.vehicle.fuelLiters = Math.max(0, Number(delivery.vehicle.fuelLiters || 0) - Number(delivery.distanceKm || 0) * advanced / totalSteps * TRUCK_FUEL_L_PER_KM);
           // Araç her tikte veritabanından yeniden okunduğu için artış her tikte yazılmalı; aksi halde kaybolur.
-          await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { drivingHours: delivery.vehicle.drivingHours, continuousHours: delivery.vehicle.continuousHours } });
+          await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { drivingHours: delivery.vehicle.drivingHours, continuousHours: delivery.vehicle.continuousHours, fuelLiters: delivery.vehicle.fuelLiters } });
           if (delivery.vehicle.drivingHours >= DRIVER_MAX_DAILY_H) await startDriverRest(delivery.vehicle, 'GUNLUK', DRIVER_DAILY_REST_H, true);
           else if (delivery.vehicle.continuousHours >= DRIVER_MAX_CONTINUOUS_H) await startDriverRest(delivery.vehicle, 'MOLA', DRIVER_BREAK_H, true);
         }
@@ -3782,6 +3849,7 @@ setInterval(async () => {
     const trucksOnRoad = new Set(activeDeliveries.filter(d => d.status === 'Yolda').map(d => d.vehicleId));
     const parkedTrucks = (await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: { in: ['Boşta', 'Dinleniyor'] } } })).filter(v => !trucksOnRoad.has(v.id));
     for (const vehicle of parkedTrucks) {
+      if (vehicle.status === 'Boşta' && !vehicle.restType && Number(vehicle.fuelLiters || 0) < Number(vehicle.tankCapacityL || 600) - 0.5) await refuelTruck(vehicle, 'DEPODA');
       const runtime = driverRuntime.get(vehicle.id) || { idleH: 0 };
       const idleTickH = simHoursPerTick();
       if (vehicle.restType) {

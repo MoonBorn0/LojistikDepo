@@ -95,6 +95,8 @@ model Vehicle {
   lastServiceAt         DateTime?                  // Son bakımın bittiği simülasyon zamanı
   status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
   batteryPct   Float      @default(100) // Drone batarya yüzdesi (diğer araçlarda kullanılmaz)
+  fuelLiters    Float     @default(600.0) // Kamyon deposundaki yakıt, litre (diğer araçlarda kullanılmaz)
+  tankCapacityL Float     @default(600.0) // Kamyon yakıt deposu hacmi, litre
   refrigerated Boolean    @default(false) // Frigorifik (soğutmalı) araç
   deliveries   Delivery[]
 
@@ -303,4 +305,19 @@ model ReturnRequest {
 
   @@index([status])
   @@index([orderId])
+}
+
+// Kamyonun yakıt alması: yolda istasyonda, mola sırasında ya da depoda
+model RefuelLog {
+  id         Int       @id @default(autoincrement())
+  vehicleId  Int
+  plate      String
+  liters     Float
+  cost       Float
+  location   String
+  kind       String    // YOLDA, MOLADA, DEPODA
+  simAt      DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([createdAt])
 }

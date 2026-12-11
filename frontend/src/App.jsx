@@ -163,11 +163,17 @@ function App() {
       }
     };
 
+    const handleTruckRefuel = (data) => {
+      const msg = data?.message ? stripEmoji(data.message) : (data?.plate ? `${data.plate} yakıt aldı.` : '');
+      if (msg) toast(msg, { duration: 4000 });
+    };
+
     socket.on('new_sale', handleNewSale);
     socket.on('route_started', handleRouteStarted);
     socket.on('proximity_alert', handleProximityAlert);
     socket.on('low_stock_alert', handleLowStockAlert);
     socket.on('transfer_completed', handleTransferCompleted);
+    socket.on('truck_refuel', handleTruckRefuel);
     socket.on('drone_dropped', handleDroneDropped);
     socket.on('hub_handoff', handleHubHandoff);
     socket.on('route_rerouted', handleRouteRerouted);
@@ -185,6 +191,7 @@ function App() {
       socket.off('proximity_alert', handleProximityAlert);
       socket.off('low_stock_alert', handleLowStockAlert);
       socket.off('transfer_completed', handleTransferCompleted);
+      socket.off('truck_refuel', handleTruckRefuel);
     };
   }, [token]);
 
@@ -901,7 +908,7 @@ function Inventory({ role }) {
                     {vehicles.filter(v => (v.status === 'Boşta' || v.status === 'Dinleniyor') && v.type !== 'DRONE').map(v => {
                       const h = hoursByVehicle.get(String(v.id));
                       const isTruck = v.type !== 'PLANE' && v.type !== 'DRONE';
-                      const isResting = v.status === 'Dinleniyor' || h?.status === 'Dinleniyor' || Boolean(h?.restType);
+                      const isResting = v.status === 'Dinleniyor' || h?.status === 'Dinleniyor' || h?.restType === 'GUNLUK' || h?.restType === 'MOLA';
                       const hourSuffix = isResting
                         ? ' · dinlenmede'
                         : (isTruck && h && Number.isFinite(Number(h.remainingDailyH)) ? ` · ${formatHours(h.remainingDailyH)} kaldı` : '');
@@ -1020,6 +1027,7 @@ function Alerts() {
   const [coldAlarms, setColdAlarms] = useState([]);
   const [driverWarnings, setDriverWarnings] = useState([]);
   const [maintenanceWarnings, setMaintenanceWarnings] = useState([]);
+  const [fuelWarnings, setFuelWarnings] = useState([]);
   const [replenishmentWarnings, setReplenishmentWarnings] = useState([]);
 
   const formatHours = (hours) => {
@@ -1050,7 +1058,7 @@ function Alerts() {
     };
     const applyDriverHours = (list) => {
       if (!Array.isArray(list)) return;
-      setDriverWarnings(list.filter(item => item && (item.restType === 'GUNLUK' || Number(item.drivingHours) >= 8)));
+      setDriverWarnings(list.filter(item => item && item.restType !== 'YAKIT' && (item.restType === 'GUNLUK' || Number(item.drivingHours) >= 8)));
     };
     const loadDriverHours = () => {
       fetch(`${API_URL}/api/drivers/hours`, { headers: authHeader() })
@@ -1061,6 +1069,17 @@ function Alerts() {
     const applyMaintenance = (list) => {
       if (!Array.isArray(list)) return;
       setMaintenanceWarnings(list.filter(item => item && item.status !== 'Bakımda' && (item.due || item.overdue)));
+      setFuelWarnings(
+        list.filter(item =>
+          item &&
+          (item.type === 'TRUCK' || !item.type) &&
+          !item.refueling &&
+          item.fuelPct !== null &&
+          item.fuelPct !== undefined &&
+          Number.isFinite(Number(item.fuelPct)) &&
+          Number(item.fuelPct) < 20
+        )
+      );
     };
     const loadMaintenance = () => {
       fetch(`${API_URL}/api/maintenance`, { headers: authHeader() })
@@ -1095,12 +1114,14 @@ function Alerts() {
     socket.on('cold_chain', applyColdChain);
     socket.on('driver_hours', applyDriverHours);
     socket.on('maintenance_changed', onMaintenanceChanged);
+    socket.on('truck_refuel', loadMaintenance);
     socket.on('auto_purchase', loadReplenishment);
     return () => {
       socket.off('data_changed', onDataChanged);
       socket.off('cold_chain', applyColdChain);
       socket.off('driver_hours', applyDriverHours);
       socket.off('maintenance_changed', onMaintenanceChanged);
+      socket.off('truck_refuel', loadMaintenance);
       socket.off('auto_purchase', loadReplenishment);
     };
   }, []);
@@ -1220,6 +1241,36 @@ function Alerts() {
               </div>
             );
           })}
+        </div>
+      )}
+      {fuelWarnings.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          {fuelWarnings.map(f => (
+            <div
+              key={`fuel-${f.vehicleId ?? f.plate}`}
+              role="alert"
+              className="panel"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+                padding: '12px 16px',
+                borderColor: 'var(--warn)',
+                borderLeft: '3px solid var(--warn)',
+                background: 'var(--warn-soft)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
+                <Plate value={f.plate} />
+                <span>
+                  yakıtı azaldı (%{Math.max(0, Math.round(Number(f.fuelPct)))})
+                </span>
+              </div>
+              <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
+            </div>
+          ))}
         </div>
       )}
       {replenishmentWarnings.length > 0 && (

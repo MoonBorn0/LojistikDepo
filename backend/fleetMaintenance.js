@@ -23,7 +23,9 @@ function register(ctx) {
       const vehicles = await prisma.vehicle.findMany({ orderBy: { id: 'asc' } });
       res.json(vehicles.map(vehicle => {
         const interval = num(vehicle.serviceIntervalKm); const km = num(vehicle.kmSinceService);
-        return { vehicleId: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status, kmSinceService: km, serviceIntervalKm: interval, pct: interval > 0 ? Math.round(km / interval * 1000) / 10 : 0, maintenanceRemainingH: num(vehicle.maintenanceRemainingH), lastServiceAt: vehicle.lastServiceAt, due: interval > 0 && km / interval >= 0.9, overdue: interval > 0 && km / interval > 1 };
+        const truck = vehicle.type === 'TRUCK'; const tank = num(vehicle.tankCapacityL);
+        return { fuelLiters: truck ? Math.round(num(vehicle.fuelLiters)) : null, tankCapacityL: truck ? tank : null, fuelPct: truck && tank > 0 ? Math.round(num(vehicle.fuelLiters) * 100 / tank) : null, refueling: vehicle.restType === 'YAKIT',
+          vehicleId: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status, kmSinceService: km, serviceIntervalKm: interval, pct: interval > 0 ? Math.round(km / interval * 1000) / 10 : 0, maintenanceRemainingH: num(vehicle.maintenanceRemainingH), lastServiceAt: vehicle.lastServiceAt, due: interval > 0 && km / interval >= 0.9, overdue: interval > 0 && km / interval > 1 };
       }));
     } catch (error) { return ctx.sendProblem(res, 500, 'Bakım bilgileri alınamadı', error.message, req); }
   });

@@ -293,11 +293,13 @@ export default function DriverMobileView() {
       : 'var(--accent)';
   const driverStateBadge = restType === 'GUNLUK'
     ? { tone: 'badge-warn', label: 'Günlük dinlenme' }
-    : restType === 'MOLA'
-      ? { tone: 'badge-warn', label: 'Molada' }
-      : (driverHour?.onTrip || driverHour?.status === 'Transferde' || driverHour?.status === 'Yolda')
-        ? { tone: 'badge-info', label: 'Sürüyor' }
-        : { tone: 'badge-ok', label: 'Hazır' };
+    : restType === 'YAKIT'
+      ? { tone: 'badge-info', label: 'Yakıt alıyor' }
+      : restType === 'MOLA'
+        ? { tone: 'badge-warn', label: 'Molada' }
+        : (driverHour?.onTrip || driverHour?.status === 'Transferde' || driverHour?.status === 'Yolda')
+          ? { tone: 'badge-info', label: 'Sürüyor' }
+          : { tone: 'badge-ok', label: 'Hazır' };
 
   return (
     <div style={{ maxWidth: '1000px' }}>
@@ -362,20 +364,26 @@ export default function DriverMobileView() {
                   marginBottom: '14px',
                   padding: '12px 14px',
                   borderRadius: '6px',
-                  background: 'var(--warn-soft)',
-                  border: '1px solid var(--warn)',
-                  borderLeft: '3px solid var(--warn)'
+                  background: restType === 'YAKIT' ? 'var(--accent-soft)' : 'var(--warn-soft)',
+                  border: restType === 'YAKIT' ? '1px solid var(--accent)' : '1px solid var(--warn)',
+                  borderLeft: restType === 'YAKIT' ? '3px solid var(--accent)' : '3px solid var(--warn)'
                 }}
               >
-                <div style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--warn)' }}>
+                <div style={{ fontSize: '1rem', fontWeight: 600, color: restType === 'YAKIT' ? 'var(--accent)' : 'var(--warn)' }}>
                   {restType === 'GUNLUK'
                     ? `Günlük dinlenme · ${formatHours(driverHour.restRemainingH)} kaldı`
-                    : `Mola · ${formatHours(driverHour.restRemainingH)} kaldı`}
+                    : restType === 'YAKIT'
+                      ? (Number(driverHour.restRemainingH) > 0
+                        ? `Yakıt alıyor · ${formatHours(driverHour.restRemainingH)} kaldı`
+                        : 'Yakıt alıyor')
+                      : `Mola · ${formatHours(driverHour.restRemainingH)} kaldı`}
                 </div>
                 <div style={{ fontSize: '0.8125rem', color: 'var(--text-1)', marginTop: '4px' }}>
                   {restType === 'GUNLUK'
                     ? 'Günlük 9 saat sürüş doldu; 11 saat günlük dinlenme.'
-                    : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
+                    : restType === 'YAKIT'
+                      ? 'Kamyon istasyonda yakıt alıyor'
+                      : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
                 </div>
               </div>
             )}
@@ -404,7 +412,11 @@ export default function DriverMobileView() {
                 </div>
                 <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
                   {isResting
-                    ? (restType === 'GUNLUK' ? 'Günlük dinlenme sürüyor' : 'Zorunlu mola sürüyor')
+                    ? (restType === 'GUNLUK'
+                      ? 'Günlük dinlenme sürüyor'
+                      : restType === 'YAKIT'
+                        ? 'Kamyon istasyonda yakıt alıyor'
+                        : 'Zorunlu mola sürüyor')
                     : `Sonraki zorunlu molaya ${formatHours(remainingContinuousH)} kaldı`}
                 </div>
               </div>

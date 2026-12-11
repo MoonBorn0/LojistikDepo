@@ -185,11 +185,15 @@ function exportCsv(report, fallbackDate) {
   const coldChain = report?.coldChain || {};
   const returns = report?.returns;
   const maintenance = report?.maintenance;
+  const fuel = report?.fuel;
   const hasReturns = Boolean(
     returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
   );
   const hasMaintenance = Boolean(
     maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
+  const hasFuel = Boolean(
+    fuel && typeof fuel === 'object' && (isFiniteNum(fuel.refuels) || isFiniteNum(fuel.liters) || isFiniteNum(fuel.cost))
   );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
@@ -247,6 +251,15 @@ function exportCsv(report, fallbackDate) {
       ? [
           ['Bakım', 'Planlı bakım', fmtInt(maintenance.services)],
           ['Bakım', 'Arıza', fmtInt(maintenance.breakdowns)]
+        ]
+      : []),
+    ...(hasFuel
+      ? [
+          ['Yakıt', 'Yakıt alma', fmtInt(fuel.refuels)],
+          ['Yakıt', 'Yolda yakıt alma', fmtInt(fuel.onRoad)],
+          ['Yakıt', 'Depoda yakıt alma', fmtInt(fuel.atDepot)],
+          ['Yakıt', 'Alınan yakıt (L)', fmtInt(fuel.liters)],
+          ['Yakıt', 'Yakıt alma tutarı (TL)', fmtInt(fuel.cost)]
         ]
       : []),
     ['Tedarik', 'Otomatik açılan PO', fmtInt(procurement.autoPoOpened)],
@@ -312,11 +325,15 @@ function exportPdf(report, fallbackDate) {
   const coldChain = report?.coldChain || {};
   const returns = report?.returns;
   const maintenance = report?.maintenance;
+  const fuel = report?.fuel;
   const hasReturns = Boolean(
     returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
   );
   const hasMaintenance = Boolean(
     maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
+  const hasFuel = Boolean(
+    fuel && typeof fuel === 'object' && (isFiniteNum(fuel.refuels) || isFiniteNum(fuel.liters) || isFiniteNum(fuel.cost))
   );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
@@ -485,8 +502,12 @@ function exportPdf(report, fallbackDate) {
   });
   y = (doc.lastAutoTable?.finalY || y) + 8;
 
-  if (hasReturns || hasMaintenance) {
-    sectionTitle('İadeler ve Bakım');
+  if (hasReturns || hasMaintenance || hasFuel) {
+    sectionTitle(
+      hasFuel
+        ? (hasReturns || hasMaintenance ? 'İadeler, Bakım ve Yakıt' : 'Yakıt')
+        : 'İadeler ve Bakım'
+    );
     autoTable(doc, {
       ...tableBase,
       startY: y,
@@ -502,6 +523,23 @@ function exportPdf(report, fallbackDate) {
           ? [
               [toPdfAscii('Bakım'), toPdfAscii('Planlı bakım'), toPdfAscii(fmtInt(maintenance.services))],
               [toPdfAscii('Bakım'), toPdfAscii('Arıza'), toPdfAscii(fmtInt(maintenance.breakdowns))]
+            ]
+          : []),
+        ...(hasFuel
+          ? [
+              [
+                toPdfAscii('Yakıt'),
+                toPdfAscii('Yakıt alma'),
+                toPdfAscii(
+                  `${fmtInt(fuel.refuels)} (yolda ${fmtInt(fuel.onRoad)}, depoda ${fmtInt(fuel.atDepot)})`
+                )
+              ],
+              [
+                toPdfAscii('Yakıt'),
+                toPdfAscii('Alınan yakıt'),
+                toPdfAscii(isFiniteNum(fuel.liters) ? `${fmtInt(fuel.liters)} L` : '-')
+              ],
+              [toPdfAscii('Yakıt'), toPdfAscii('Yakıt alma tutarı'), toPdfAscii(fmtMoneyPdf(fuel.cost))]
             ]
           : [])
       ],
@@ -605,7 +643,7 @@ function HourlyTooltip({ active, payload, label }) {
   );
 }
 
-function MetricRow({ label, value, valueColor, isLast = false }) {
+function MetricRow({ label, sub, value, valueColor, isLast = false }) {
   return (
     <div
       style={{
@@ -618,8 +656,11 @@ function MetricRow({ label, value, valueColor, isLast = false }) {
         fontSize: '0.8125rem'
       }}
     >
-      <span className="muted">{label}</span>
-      <span style={{ fontWeight: 600, color: valueColor || 'var(--text-1)', textAlign: 'right' }}>{value}</span>
+      <div>
+        <span className="muted">{label}</span>
+        {sub && <div style={{ fontSize: '0.75rem', color: 'var(--text-3)', marginTop: '2px' }}>{sub}</div>}
+      </div>
+      <span style={{ fontWeight: 600, color: valueColor || 'var(--text-1)', textAlign: 'right', flexShrink: 0 }}>{value}</span>
     </div>
   );
 }
@@ -712,11 +753,15 @@ export default function DailyReportView() {
   const coldChain = report?.coldChain || {};
   const returns = report?.returns;
   const maintenance = report?.maintenance;
+  const fuel = report?.fuel;
   const hasReturns = Boolean(
     returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
   );
   const hasMaintenance = Boolean(
     maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
+  const hasFuel = Boolean(
+    fuel && typeof fuel === 'object' && (isFiniteNum(fuel.refuels) || isFiniteNum(fuel.liters) || isFiniteNum(fuel.cost))
   );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
@@ -980,17 +1025,21 @@ export default function DailyReportView() {
                 </div>
               </div>
 
-              {(hasReturns || hasMaintenance) && (
+              {(hasReturns || hasMaintenance || hasFuel) && (
                 <div className="panel">
                   <div className="panel-header">
-                    <h2>İadeler ve bakım</h2>
+                    <h2>
+                      {hasFuel
+                        ? (hasReturns || hasMaintenance ? 'İadeler, bakım ve yakıt' : 'Yakıt')
+                        : 'İadeler ve bakım'}
+                    </h2>
                     {isFiniteNum(maintenance?.breakdowns) && Number(maintenance.breakdowns) > 0 && (
                       <span className="badge badge-warn">{fmtInt(maintenance.breakdowns)} arıza</span>
                     )}
                   </div>
 
                   {hasReturns && (
-                    <div style={{ marginBottom: hasMaintenance ? '14px' : 0 }}>
+                    <div style={{ marginBottom: (hasMaintenance || hasFuel) ? '14px' : 0 }}>
                       <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '4px' }}>
                         İadeler
                       </div>
@@ -1000,7 +1049,12 @@ export default function DailyReportView() {
                   )}
 
                   {hasMaintenance && (
-                    <div style={hasReturns ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined}>
+                    <div
+                      style={{
+                        ...(hasReturns ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined),
+                        ...(hasFuel ? { marginBottom: '14px' } : undefined)
+                      }}
+                    >
                       <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--warn)', marginBottom: '4px' }}>
                         Araç bakımı
                       </div>
@@ -1011,6 +1065,24 @@ export default function DailyReportView() {
                         valueColor={isFiniteNum(maintenance.breakdowns) && Number(maintenance.breakdowns) > 0 ? 'var(--crit)' : undefined}
                         isLast
                       />
+                    </div>
+                  )}
+
+                  {hasFuel && (
+                    <div style={(hasReturns || hasMaintenance) ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined}>
+                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--ok)', marginBottom: '4px' }}>
+                        Yakıt
+                      </div>
+                      <MetricRow
+                        label="Yakıt alma"
+                        sub={`yolda ${fmtInt(fuel.onRoad)} · depoda ${fmtInt(fuel.atDepot)}`}
+                        value={fmtInt(fuel.refuels)}
+                      />
+                      <MetricRow
+                        label="Alınan yakıt"
+                        value={isFiniteNum(fuel.liters) ? `${fmtInt(fuel.liters)} L` : '—'}
+                      />
+                      <MetricRow label="Yakıt alma tutarı" value={fmtMoney(fuel.cost)} isLast />
                     </div>
                   )}
                 </div>

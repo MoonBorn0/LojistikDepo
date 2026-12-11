@@ -25,6 +25,13 @@ function driverStatusBadge(d) {
   if (d.restType === 'GUNLUK') {
     return { tone: 'badge-warn', label: `Günlük dinlenme · ${formatHours(d.restRemainingH)} kaldı` };
   }
+  if (d.restType === 'YAKIT') {
+    const remH = Number(d.restRemainingH);
+    return {
+      tone: 'badge-info',
+      label: Number.isFinite(remH) && remH > 0 ? `Yakıt alıyor · ${formatHours(remH)} kaldı` : 'Yakıt alıyor'
+    };
+  }
   if (d.restType === 'MOLA') {
     return { tone: 'badge-warn', label: `Molada · ${formatHours(d.restRemainingH)} kaldı` };
   }
@@ -49,6 +56,7 @@ function maintenanceStatusBadge(m) {
     }
     return { tone: 'badge-warn', label: 'Bakımda' };
   }
+  if (m.refueling) return { tone: 'badge-info', label: 'Yakıt alıyor' };
   if (m.overdue) return { tone: 'badge-crit', label: 'Bakım gecikti' };
   if (m.due) return { tone: 'badge-warn', label: 'Bakım yaklaştı' };
   if (m.status === 'Transferde' || m.status === 'Yolda') {
@@ -468,6 +476,7 @@ export default function OverviewDashboard({ activeRoutes }) {
                     <th>Plaka</th>
                     <th>Tür</th>
                     <th style={{ minWidth: '240px' }}>Bakım aralığı</th>
+                    <th style={{ minWidth: '160px' }}>Yakıt</th>
                     <th>Durum</th>
                     {isAdmin && <th style={{ textAlign: 'right' }}></th>}
                   </tr>
@@ -485,6 +494,14 @@ export default function OverviewDashboard({ activeRoutes }) {
                       : (m.due || pct >= 80)
                         ? 'var(--warn)'
                         : 'var(--accent)';
+                    const isTruck = m.type === 'TRUCK' || !m.type;
+                    const hasFuel = isTruck && m.fuelPct !== null && m.fuelPct !== undefined && Number.isFinite(Number(m.fuelPct));
+                    const fuelPct = hasFuel ? Math.min(100, Math.max(0, Math.round(Number(m.fuelPct)))) : null;
+                    const hasFuelLiters = m.fuelLiters !== null && m.fuelLiters !== undefined && Number.isFinite(Number(m.fuelLiters));
+                    const hasTankCap = m.tankCapacityL !== null && m.tankCapacityL !== undefined && Number.isFinite(Number(m.tankCapacityL));
+                    const fuelBarColor = fuelPct !== null
+                      ? (fuelPct < 20 ? 'var(--crit)' : fuelPct < 35 ? 'var(--warn)' : 'var(--ok)')
+                      : 'var(--ok)';
                     const badge = maintenanceStatusBadge(m);
                     const canStart = isAdmin && m.status === 'Boşta';
                     const canFinishRepair = isAdmin && m.status === 'Bakımda' && Number(m.maintenanceRemainingH || 0) <= 0;
@@ -510,6 +527,25 @@ export default function OverviewDashboard({ activeRoutes }) {
                               <div style={{ width: `${barPct}%`, height: '100%', background: barColor }} />
                             </div>
                           </div>
+                        </td>
+                        <td>
+                          {!hasFuel ? (
+                            <span className="muted">—</span>
+                          ) : (
+                            <div
+                              style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '140px' }}
+                              title={hasFuelLiters && hasTankCap ? `${Math.round(Number(m.fuelLiters)).toLocaleString('tr-TR')} / ${Math.round(Number(m.tankCapacityL)).toLocaleString('tr-TR')} L` : undefined}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem' }}>
+                                <span style={fuelPct < 20 ? { color: 'var(--crit)', fontWeight: 500 } : undefined}>
+                                  %{fuelPct}{hasFuelLiters ? ` · ${Math.round(Number(m.fuelLiters)).toLocaleString('tr-TR')} L` : ''}
+                                </span>
+                              </div>
+                              <div style={{ height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
+                                <div style={{ width: `${fuelPct}%`, height: '100%', background: fuelBarColor }} />
+                              </div>
+                            </div>
+                          )}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <span className={`badge ${badge.tone}`}>{badge.label}</span>
