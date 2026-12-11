@@ -85,7 +85,10 @@ model Vehicle {
   type         String     @default("TRUCK")
   capacity     Float      @default(5000.0)
   emptyWeight  Float      @default(8000.0) // Aracın boş ağırlığı (kg)
-  drivingHours Float      @default(0.0)    // Geriye dönük şema uyumluluğu için korunur
+  drivingHours Float      @default(0.0)    // Sürücünün bugünkü (son günlük dinlenmeden beri) direksiyon süresi, saat
+  continuousHours Float   @default(0.0)    // Son moladan beri kesintisiz sürüş, saat
+  restRemainingH Float    @default(0.0)    // Devam eden mola/dinlenmenin kalan süresi, saat
+  restType     String?                     // MOLA (45 dk) veya GUNLUK (11 sa)
   status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
   batteryPct   Float      @default(100) // Drone batarya yüzdesi (diğer araçlarda kullanılmaz)
   refrigerated Boolean    @default(false) // Frigorifik (soğutmalı) araç

@@ -2,12 +2,44 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap } from 'react-leaflet';
 import { Map as MapIcon } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import { PageHeader, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 const getJson = (path, auth) => fetch(`${API_URL}${path}`, auth ? { headers: authHeaders() } : undefined).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+function formatHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return '0 dk';
+  const totalMin = Math.round(n * 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `${m} dk`;
+  if (m === 0) return `${h} sa`;
+  return `${h} sa ${m} dk`;
+}
+
+function driverStatusBadge(d) {
+  if (d.restType === 'GUNLUK') {
+    return { tone: 'badge-warn', label: `Günlük dinlenme · ${formatHours(d.restRemainingH)} kaldı` };
+  }
+  if (d.restType === 'MOLA') {
+    return { tone: 'badge-warn', label: `Molada · ${formatHours(d.restRemainingH)} kaldı` };
+  }
+  if (d.status === 'Dinleniyor') {
+    const restH = Number(d.restRemainingH) || 0;
+    return {
+      tone: 'badge-warn',
+      label: restH > 1 ? `Günlük dinlenme · ${formatHours(restH)} kaldı` : `Molada · ${formatHours(restH)} kaldı`
+    };
+  }
+  if (d.onTrip || d.status === 'Transferde' || d.status === 'Yolda') {
+    return { tone: 'badge-info', label: 'Sürüyor' };
+  }
+  return { tone: 'badge-ok', label: 'Hazır' };
+}
 
 function MapFocusController({ target }) {
   const map = useMap();
@@ -30,6 +62,9 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [simSpeed, setSimSpeed] = useState(1);
   const [selectedId, setSelectedId] = useState(null);
   const [focusTarget, setFocusTarget] = useState(null);
+  const [driverHours, setDriverHours] = useState([]);
+  const [resettingId, setResettingId] = useState(null);
+  const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
   useEffect(() => {
     const load = () => {
@@ -44,6 +79,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       getJson('/api/active-routes').then(d => d && setRoutes(d));
       getJson('/api/road-closures').then(d => d && setClosures(d));
       getJson('/api/simulation').then(d => d && setSimSpeed(d.speed));
+      getJson('/api/drivers/hours', true).then(d => Array.isArray(d) && setDriverHours(d));
     };
     load();
     // Teslimat/varış gibi olaylar art arda gelir; her birinde 8 isteği yeniden atmak yerine
@@ -52,11 +88,13 @@ export default function OverviewDashboard({ activeRoutes }) {
     const scheduleLoad = () => { clearTimeout(timer); timer = setTimeout(load, 600); };
     const onLocation = (data) => setVehicles(prev => prev.map(v => (v.id === data.id ? { ...v, latitude: data.latitude, longitude: data.longitude, status: data.status } : v)));
     const onSpeed = (d) => setSimSpeed(d.speed);
+    const onDriverHours = (list) => { if (Array.isArray(list)) setDriverHours(list); };
     socket.on('data_changed', scheduleLoad);
     socket.on('auto_sale', scheduleLoad);
     socket.on('location_updated', onLocation);
     socket.on('simulation_speed', onSpeed);
     socket.on('road_closures', setClosures);
+    socket.on('driver_hours', onDriverHours);
     return () => {
       clearTimeout(timer);
       socket.off('data_changed', scheduleLoad);
@@ -64,6 +102,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       socket.off('location_updated', onLocation);
       socket.off('simulation_speed', onSpeed);
       socket.off('road_closures', setClosures);
+      socket.off('driver_hours', onDriverHours);
     };
   }, []);
 
@@ -102,6 +141,29 @@ export default function OverviewDashboard({ activeRoutes }) {
     setSelectedId(v.id);
     if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude))) {
       setFocusTarget({ lat: Number(v.latitude), lng: Number(v.longitude), seq: Date.now() });
+    }
+  };
+
+  const sortedDriverHours = [...driverHours].sort((a, b) => String(a.plate || '').localeCompare(String(b.plate || ''), 'tr'));
+
+  const handleResetHours = async (vehicleId) => {
+    setResettingId(vehicleId);
+    try {
+      const res = await fetch(`${API_URL}/api/drivers/${vehicleId}/reset-hours`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.error || 'Sürücü süresi sıfırlanamadı.');
+      } else {
+        toast.success(data.message || 'Sürücü çalışma süresi sıfırlandı.');
+        getJson('/api/drivers/hours', true).then(d => Array.isArray(d) && setDriverHours(d));
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setResettingId(null);
     }
   };
 
@@ -212,6 +274,85 @@ export default function OverviewDashboard({ activeRoutes }) {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
+        <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+          <h2>Sürücü çalışma süreleri</h2>
+          <span className="panel-sub">{sortedDriverHours.length} kamyon · kesintisiz 4,5 sa / günlük 9 sa</span>
+        </div>
+        {sortedDriverHours.length === 0 ? (
+          <div className="empty-state">Sürücü çalışma süresi verisi yok.</div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Araç ve sürücü</th>
+                  <th style={{ minWidth: '220px' }}>Günlük sürüş (9 sa)</th>
+                  <th>Kesintisiz sürüş</th>
+                  <th>Durum</th>
+                  {isAdmin && <th style={{ textAlign: 'right' }}></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {sortedDriverHours.map(d => {
+                  const driving = Math.max(0, Number(d.drivingHours) || 0);
+                  const continuous = Math.max(0, Number(d.continuousHours) || 0);
+                  const remainingDaily = Number.isFinite(Number(d.remainingDailyH))
+                    ? Math.max(0, Number(d.remainingDailyH))
+                    : Math.max(0, 9 - driving);
+                  const dailyPct = Math.min(100, Math.round((driving / 9) * 100));
+                  const barColor = (driving >= 9 || remainingDaily <= 0 || dailyPct >= 100)
+                    ? 'var(--crit)'
+                    : dailyPct > 80
+                      ? 'var(--warn)'
+                      : 'var(--accent)';
+                  const badge = driverStatusBadge(d);
+                  return (
+                    <tr key={d.vehicleId ?? d.plate}>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <Plate value={d.plate} />
+                          <span>{d.driverName}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '200px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem' }}>
+                            <span>{formatHours(driving)} / 9 sa</span>
+                            <span className="muted">kalan {formatHours(remainingDaily)}</span>
+                          </div>
+                          <div style={{ height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
+                            <div style={{ width: `${dailyPct}%`, height: '100%', background: barColor }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap', color: continuous >= 4.5 ? 'var(--crit)' : continuous >= 3.6 ? 'var(--warn)' : undefined }}>
+                        {formatHours(continuous)} / 4,5 sa
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                      </td>
+                      {isAdmin && (
+                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={resettingId === d.vehicleId}
+                            onClick={() => handleResetHours(d.vehicleId)}
+                          >
+                            {resettingId === d.vehicleId ? 'Sıfırlanıyor...' : 'Süreyi sıfırla'}
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="panel" style={{ padding: 0 }}>

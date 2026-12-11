@@ -5,12 +5,26 @@ import {
   Send, ShieldCheck, Clock, Package, AlertTriangle, Smartphone, ChevronRight 
 } from 'lucide-react';
 import { API_URL } from '../config';
+import { socket } from '../socket';
+
+function formatHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return '0 dk';
+  const totalMin = Math.round(n * 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `${m} dk`;
+  if (m === 0) return `${h} sa`;
+  return `${h} sa ${m} dk`;
+}
 
 export default function DriverMobileView() {
   const [loading, setLoading] = useState(true);
   const [shipmentData, setShipmentData] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
+  const [driverHours, setDriverHours] = useState([]);
+  const [hoursLoaded, setHoursLoaded] = useState(false);
   const [barcodeScanned, setBarcodeScanned] = useState(false);
   const [scannedBarcodeValue, setScannedBarcodeValue] = useState('');
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -50,7 +64,27 @@ export default function DriverMobileView() {
 
   useEffect(() => {
     loadDriverData();
-    return () => stopCameraScanner();
+    fetch(`${API_URL}/api/drivers/hours`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(list => {
+        if (Array.isArray(list)) setDriverHours(list);
+      })
+      .catch(() => {})
+      .finally(() => setHoursLoaded(true));
+
+    const onDriverHours = (list) => {
+      if (Array.isArray(list)) {
+        setDriverHours(list);
+        setHoursLoaded(true);
+      }
+    };
+    socket.on('driver_hours', onDriverHours);
+    return () => {
+      socket.off('driver_hours', onDriverHours);
+      stopCameraScanner();
+    };
   }, []);
 
   // İmza Canvas Çizim Olayları
@@ -233,6 +267,38 @@ export default function DriverMobileView() {
     status: 'Yolda'
   };
 
+  const targetVehicleId = selectedVehicleId || shipmentData?.selectedVehicleId || shipmentData?.activeDelivery?.vehicle?.id;
+  const selectedFromList = shipmentData?.vehicles?.find(v => String(v.id) === String(targetVehicleId));
+  const targetPlate = selectedFromList?.plate || shipmentData?.activeDelivery?.vehicle?.plate;
+  const driverHour =
+    driverHours.find(h => targetVehicleId && String(h.vehicleId) === String(targetVehicleId)) ||
+    driverHours.find(h => targetPlate && h.plate === targetPlate) ||
+    null;
+
+  const drivingH = Math.max(0, Number(driverHour?.drivingHours) || 0);
+  const continuousH = Math.max(0, Number(driverHour?.continuousHours) || 0);
+  const remainingDailyH = driverHour && Number.isFinite(Number(driverHour.remainingDailyH))
+    ? Math.max(0, Number(driverHour.remainingDailyH))
+    : Math.max(0, 9 - drivingH);
+  const remainingContinuousH = driverHour && Number.isFinite(Number(driverHour.remainingContinuousH))
+    ? Math.max(0, Number(driverHour.remainingContinuousH))
+    : Math.max(0, 4.5 - continuousH);
+  const dailyPct = Math.min(100, Math.round((drivingH / 9) * 100));
+  const restType = driverHour?.restType || (driverHour?.status === 'Dinleniyor' ? ((Number(driverHour?.restRemainingH) || 0) > 1 ? 'GUNLUK' : 'MOLA') : null);
+  const isResting = Boolean(restType);
+  const dailyColor = (drivingH >= 9 || remainingDailyH <= 0 || dailyPct >= 100)
+    ? 'var(--crit)'
+    : dailyPct > 80
+      ? 'var(--warn)'
+      : 'var(--accent)';
+  const driverStateBadge = restType === 'GUNLUK'
+    ? { tone: 'badge-warn', label: 'Günlük dinlenme' }
+    : restType === 'MOLA'
+      ? { tone: 'badge-warn', label: 'Molada' }
+      : (driverHour?.onTrip || driverHour?.status === 'Transferde' || driverHour?.status === 'Yolda')
+        ? { tone: 'badge-info', label: 'Sürüyor' }
+        : { tone: 'badge-ok', label: 'Hazır' };
+
   return (
     <div style={{ maxWidth: '1000px' }}>
       {/* Üst Başlık */}
@@ -270,6 +336,85 @@ export default function DriverMobileView() {
             GÖREVDE
           </span>
         </div>
+      </div>
+
+      {/* Çalışma süresi */}
+      <div className="panel" style={{ marginBottom: '16px', padding: '16px' }}>
+        <div className="panel-header" style={{ marginBottom: '12px' }}>
+          <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Clock size={18} style={{ color: 'var(--accent)' }} /> Çalışma süresi
+          </h3>
+          {driverHour && (
+            <span className={`badge ${driverStateBadge.tone}`}>{driverStateBadge.label}</span>
+          )}
+        </div>
+
+        {!driverHour ? (
+          <p className="muted" style={{ fontSize: '0.8125rem' }}>
+            {hoursLoaded ? 'Bu araç için çalışma süresi kaydı bulunmuyor.' : 'Çalışma süresi yükleniyor...'}
+          </p>
+        ) : (
+          <div>
+            {isResting && (
+              <div
+                role="alert"
+                style={{
+                  marginBottom: '14px',
+                  padding: '12px 14px',
+                  borderRadius: '6px',
+                  background: 'var(--warn-soft)',
+                  border: '1px solid var(--warn)',
+                  borderLeft: '3px solid var(--warn)'
+                }}
+              >
+                <div style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--warn)' }}>
+                  {restType === 'GUNLUK'
+                    ? `Günlük dinlenme · ${formatHours(driverHour.restRemainingH)} kaldı`
+                    : `Mola · ${formatHours(driverHour.restRemainingH)} kaldı`}
+                </div>
+                <div style={{ fontSize: '0.8125rem', color: 'var(--text-1)', marginTop: '4px' }}>
+                  {restType === 'GUNLUK'
+                    ? 'Günlük 9 saat sürüş doldu; 11 saat günlük dinlenme.'
+                    : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
+                <div className="muted" style={{ fontSize: '0.75rem' }}>Bugünkü sürüş</div>
+                <div style={{ fontSize: '1.5rem', fontWeight: 600, lineHeight: 1.2, marginTop: '4px' }}>
+                  {formatHours(drivingH)}
+                </div>
+                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>9 sa günlük sınır</div>
+              </div>
+
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
+                <div className="muted" style={{ fontSize: '0.75rem' }}>Bugün kalan</div>
+                <div style={{ fontSize: '1.5rem', fontWeight: 600, lineHeight: 1.2, marginTop: '4px', color: dailyColor === 'var(--accent)' ? 'var(--ok)' : dailyColor }}>
+                  {formatHours(remainingDailyH)}
+                </div>
+                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>%{dailyPct} kullanıldı</div>
+              </div>
+
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
+                <div className="muted" style={{ fontSize: '0.75rem' }}>Kesintisiz sürüş</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 600, lineHeight: 1.25, marginTop: '4px', color: continuousH >= 4.5 ? 'var(--crit)' : continuousH >= 3.6 ? 'var(--warn)' : undefined }}>
+                  {formatHours(continuousH)} / 4,5 sa
+                </div>
+                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
+                  {isResting
+                    ? (restType === 'GUNLUK' ? 'Günlük dinlenme sürüyor' : 'Zorunlu mola sürüyor')
+                    : `Sonraki zorunlu molaya ${formatHours(remainingContinuousH)} kaldı`}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
+              <div style={{ width: `${dailyPct}%`, height: '100%', background: dailyColor }} />
+            </div>
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>

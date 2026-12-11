@@ -674,6 +674,7 @@ function LiveMap({ activeRoutes }) {
 function Inventory({ role }) {
   const [warehouses, setWarehouses] = useState([]);
   const [vehicles, setVehicles] = useState([]);
+  const [driverHours, setDriverHours] = useState([]);
   const emptyStop = { warehouseId: '', productId: '', quantity: 1 };
   const [transfer, setTransfer] = useState({ fromWarehouseId: '', vehicleId: '', stops: [emptyStop] });
   const updateStop = (idx, field, value) => setTransfer(prev => ({ ...prev, stops: prev.stops.map((s, i) => i === idx ? { ...s, [field]: value } : s) }));
@@ -687,15 +688,42 @@ function Inventory({ role }) {
   const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', category: 'Genel', quantity: 0, minQuantity: 0 });
   const [filter, setFilter] = useState({ warehouseId: '', criticalOnly: false, query: '' });
 
+  const formatHours = (hours) => {
+    const n = Number(hours);
+    if (!Number.isFinite(n) || n <= 0) return '0 dk';
+    const totalMin = Math.round(n * 60);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h === 0) return `${m} dk`;
+    if (m === 0) return `${h} sa`;
+    return `${h} sa ${m} dk`;
+  };
+
   useEffect(() => {
+    const loadDriverHours = () => {
+      fetch(`${API_URL}/api/drivers/hours`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => { if (Array.isArray(data)) setDriverHours(data); })
+        .catch(() => {});
+    };
     const loadData = () => {
       fetch(`${API_URL}/api/warehouses`).then(res => res.json()).then(data => setWarehouses(data));
       fetch(`${API_URL}/api/vehicles`).then(res => res.json()).then(data => setVehicles(data));
+      loadDriverHours();
     };
+    const onDriverHours = (list) => { if (Array.isArray(list)) setDriverHours(list); };
     loadData();
     socket.on('data_changed', loadData);
-    return () => socket.off('data_changed', loadData);
+    socket.on('driver_hours', onDriverHours);
+    return () => {
+      socket.off('data_changed', loadData);
+      socket.off('driver_hours', onDriverHours);
+    };
   }, []);
+
+  const hoursByVehicle = new Map(driverHours.map(h => [String(h.vehicleId), h]));
 
   const handleTransfer = async (e) => {
     e.preventDefault();
@@ -724,6 +752,15 @@ function Inventory({ role }) {
         toast.error(data.detail || data.error || 'Transfer başlatılamadı.', { id: loadingToast });
       } else {
         toast.success(data.message || 'Araç yola çıktı.', { id: loadingToast });
+        if (data.warning) {
+          toast(stripEmoji(data.warning), {
+            duration: 7000,
+            style: {
+              borderColor: 'var(--warn)',
+              borderLeft: '3px solid var(--warn)'
+            }
+          });
+        }
       }
     } catch {
       toast.error('Sunucuya bağlanılamadı.', { id: loadingToast });
@@ -816,7 +853,25 @@ function Inventory({ role }) {
             <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <div className="field" style={{ flex: 1 }}><label htmlFor="tr-src">Kaynak depo</label><select id="tr-src" value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="tr-veh">Araç</label><select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçin</option>{vehicles.filter(v => v.status === 'Boşta' && v.type !== 'DRONE').map(v => <option key={v.id} value={v.id}>{v.plate} · {v.driverName}{v.refrigerated ? ' · frigorifik' : ''}</option>)}</select></div>
+                <div className="field" style={{ flex: 1 }}>
+                  <label htmlFor="tr-veh">Araç</label>
+                  <select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}>
+                    <option value="">Seçin</option>
+                    {vehicles.filter(v => (v.status === 'Boşta' || v.status === 'Dinleniyor') && v.type !== 'DRONE').map(v => {
+                      const h = hoursByVehicle.get(String(v.id));
+                      const isTruck = v.type !== 'PLANE' && v.type !== 'DRONE';
+                      const isResting = v.status === 'Dinleniyor' || h?.status === 'Dinleniyor' || Boolean(h?.restType);
+                      const hourSuffix = isResting
+                        ? ' · dinlenmede'
+                        : (isTruck && h && Number.isFinite(Number(h.remainingDailyH)) ? ` · ${formatHours(h.remainingDailyH)} kaldı` : '');
+                      return (
+                        <option key={v.id} value={v.id} disabled={isResting}>
+                          {v.plate} · {v.driverName}{v.refrigerated ? ' · frigorifik' : ''}{hourSuffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label>Duraklar (sırayla uğranır)</label>
@@ -922,6 +977,18 @@ function Inventory({ role }) {
 function Alerts() {
   const [alerts, setAlerts] = useState([]);
   const [coldAlarms, setColdAlarms] = useState([]);
+  const [driverWarnings, setDriverWarnings] = useState([]);
+
+  const formatHours = (hours) => {
+    const n = Number(hours);
+    if (!Number.isFinite(n) || n <= 0) return '0 dk';
+    const totalMin = Math.round(n * 60);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h === 0) return `${m} dk`;
+    if (m === 0) return `${h} sa`;
+    return `${h} sa ${m} dk`;
+  };
 
   useEffect(() => {
     const loadAlerts = () => {
@@ -939,13 +1006,28 @@ function Alerts() {
         .then(applyColdChain)
         .catch(() => {});
     };
+    const applyDriverHours = (list) => {
+      if (!Array.isArray(list)) return;
+      setDriverWarnings(list.filter(item => item && (item.restType === 'GUNLUK' || Number(item.drivingHours) >= 8)));
+    };
+    const loadDriverHours = () => {
+      fetch(`${API_URL}/api/drivers/hours`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      })
+        .then(res => (res.ok ? res.json() : null))
+        .then(applyDriverHours)
+        .catch(() => {});
+    };
     loadAlerts();
     loadColdChain();
+    loadDriverHours();
     socket.on('data_changed', loadAlerts);
     socket.on('cold_chain', applyColdChain);
+    socket.on('driver_hours', applyDriverHours);
     return () => {
       socket.off('data_changed', loadAlerts);
       socket.off('cold_chain', applyColdChain);
+      socket.off('driver_hours', applyDriverHours);
     };
   }, []);
 
@@ -989,6 +1071,44 @@ function Alerts() {
               <Link to="/cargo" className="btn btn-sm">Dorse yüklerinde aç</Link>
             </div>
           ))}
+        </div>
+      )}
+      {driverWarnings.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          {driverWarnings.map(d => {
+            const isDailyRest = d.restType === 'GUNLUK';
+            const remainingDaily = Number.isFinite(Number(d.remainingDailyH))
+              ? Math.max(0, Number(d.remainingDailyH))
+              : Math.max(0, 9 - (Number(d.drivingHours) || 0));
+            return (
+              <div
+                key={d.vehicleId ?? d.plate}
+                role="alert"
+                className="panel"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                  padding: '12px 16px',
+                  borderColor: 'var(--warn)',
+                  borderLeft: '3px solid var(--warn)',
+                  background: 'var(--warn-soft)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
+                  <Plate value={d.plate} />
+                  <span>
+                    {isDailyRest
+                      ? `${d.driverName} (${d.plate}) günlük dinlenmede; ${formatHours(d.restRemainingH)} kaldı.`
+                      : `${d.driverName} (${d.plate}) bugün ${formatHours(d.drivingHours)} sürdü; ${formatHours(remainingDaily)} kaldı.`}
+                  </span>
+                </div>
+                <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
+              </div>
+            );
+          })}
         </div>
       )}
       {alerts.length === 0 ? (
