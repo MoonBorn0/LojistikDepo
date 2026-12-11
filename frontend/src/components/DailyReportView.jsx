@@ -131,8 +131,8 @@ function readChartTheme() {
     };
   }
   return {
-    orders: cssVar('--accent') || '#3b8bf5',
-    deliveries: cssVar('--ok') || '#2eb872',
+    orders: cssVar('--container-blue') || '#3b8bf5',
+    deliveries: cssVar('--accent') || '#2eb872',
     revenue: cssVar('--warn') || '#f0a030',
     grid: cssVar('--line') || '#243244',
     text: cssVar('--text-2') || '#8a99ac'

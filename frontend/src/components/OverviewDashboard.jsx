@@ -90,6 +90,8 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [resettingId, setResettingId] = useState(null);
   const [maintenance, setMaintenance] = useState(null);
   const [maintBusyId, setMaintBusyId] = useState(null);
+  const [fleetTab, setFleetTab] = useState('drivers');
+  const [fleetExpanded, setFleetExpanded] = useState(false);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
   useEffect(() => {
@@ -177,6 +179,8 @@ export default function OverviewDashboard({ activeRoutes }) {
     })),
     ...(openOrderCount ? [{ key: 'orders', tone: 'warn', content: <>{openOrderCount} bekleyen sipariş</>, to: '/erp' }] : [])
   ];
+  const visibleAttentionItems = attentionItems.slice(0, 4);
+  const hiddenAttentionCount = Math.max(0, attentionItems.length - visibleAttentionItems.length);
 
   const focusVehicle = (v) => {
     setSelectedId(v.id);
@@ -296,36 +300,32 @@ export default function OverviewDashboard({ activeRoutes }) {
         </>}
       />
 
-      <div className="kpi-strip" style={{ marginBottom: '16px', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        <div className="kpi">
-          <div className="kpi-label">Yoldaki araç</div>
-          <div className="kpi-value">{moving.length}</div>
-          <div className="kpi-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div>
+      <div className="ship-label" style={{ marginBottom: '16px' }}>
+        <div className="ship-label-head">
+          <div className="ship-label-title">Bugünkü sevkiyat</div>
+          <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
         </div>
-        <div className="kpi">
-          <div className="kpi-label">Kritik stok</div>
-          <div className="kpi-value" style={{ color: alerts.length ? 'var(--crit)' : undefined }}>{alerts.length}</div>
-          <div className="kpi-note">kalem sınırın altında</div>
+        <div className="ship-label-cells">
+          <div className="ship-label-cell"><div className="ship-label-num">{moving.length}</div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{alerts.length}</div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num">{openOrderCount}</div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{otif?.otifScore ?? '—'}</div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num">{salesCountText}</div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
         </div>
-        <div className="kpi">
-          <div className="kpi-label">Açık sipariş</div>
-          <div className="kpi-value">{openOrderCount}</div>
-          <div className="kpi-note">{orders.dispatching} dağıtımda</div>
-        </div>
-        <div className="kpi">
-          <div className="kpi-label">OTIF</div>
-          <div className="kpi-value" style={{ color: otifNum !== null && slaNum !== null && otifNum < slaNum ? 'var(--warn)' : undefined }}>{otif?.otifScore ?? '—'}</div>
-          <div className="kpi-note">hedef {otif?.slaTarget ?? '—'}</div>
-        </div>
-        <div className="kpi">
-          <div className="kpi-label">Bugünkü satış</div>
-          <div className="kpi-value">{salesCountText}</div>
-          <div className="kpi-note">{salesNoteText}</div>
+        <div className="ship-label-attention">
+          <div className="ship-label-cap">Dikkat gerektirenler</div>
+          {visibleAttentionItems.length === 0 ? <div className="label-row">Şu an müdahale gerektiren bir şey yok.</div> : visibleAttentionItems.map(item => (
+            <Link key={item.key} to={item.to} className="label-row">
+              <span className={`label-tag ${item.tone === 'warn' ? 'is-warn' : item.tone === 'crit' ? '' : 'is-info'}`}>{item.tone === 'crit' ? 'DİKKAT' : item.tone === 'warn' ? 'UYARI' : 'BİLGİ'}</span>
+              <span>{item.content}</span>
+            </Link>
+          ))}
+          {hiddenAttentionCount > 0 && <Link to="/alerts" className="label-row">+{hiddenAttentionCount} uyarı daha</Link>}
         </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '16px', marginBottom: '16px' }}>
-        <div className="panel card-map" style={{ height: '520px', position: 'relative' }}>
+        <div className="panel card-map" style={{ height: '460px', position: 'relative' }}>
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
             <MapFocusController target={focusTarget} />
@@ -341,7 +341,7 @@ export default function OverviewDashboard({ activeRoutes }) {
           </div>
         </div>
 
-        <div className="panel" style={{ padding: 0, height: '520px', overflowY: 'auto' }}>
+        <div className="panel" style={{ padding: 0, height: '460px', overflowY: 'auto' }}>
           <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
             <h2>Yoldaki araçlar</h2>
             <span className="panel-sub">{moving.length} sefer</span>
@@ -396,12 +396,15 @@ export default function OverviewDashboard({ activeRoutes }) {
 
       <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
         <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
-          <h2>Sürücü çalışma süreleri</h2>
-          <span className="panel-sub">{sortedDriverHours.length} kamyon · kesintisiz 4,5 sa / günlük 9 sa</span>
+          <h2>Filo durumu</h2>
+          <div className="tabs">
+            <button type="button" className={fleetTab === 'drivers' ? 'is-active' : ''} onClick={() => { setFleetTab('drivers'); setFleetExpanded(false); }}>Sürücü süreleri</button>
+            <button type="button" className={fleetTab === 'maintenance' ? 'is-active' : ''} onClick={() => { setFleetTab('maintenance'); setFleetExpanded(false); }}>Bakım ve yakıt</button>
+          </div>
         </div>
-        {sortedDriverHours.length === 0 ? (
+        {fleetTab === 'drivers' && (sortedDriverHours.length === 0 ? (
           <div className="empty-state">Sürücü çalışma süresi verisi yok.</div>
-        ) : (
+        ) : (<>
           <div style={{ overflowX: 'auto' }}>
             <table className="data-table">
               <thead>
@@ -414,7 +417,7 @@ export default function OverviewDashboard({ activeRoutes }) {
                 </tr>
               </thead>
               <tbody>
-                {sortedDriverHours.map(d => {
+                {(fleetExpanded ? sortedDriverHours : sortedDriverHours.slice(0, 6)).map(d => {
                   const driving = Math.max(0, Number(d.drivingHours) || 0);
                   const continuous = Math.max(0, Number(d.continuousHours) || 0);
                   const remainingDaily = Number.isFinite(Number(d.remainingDailyH))
@@ -470,17 +473,11 @@ export default function OverviewDashboard({ activeRoutes }) {
               </tbody>
             </table>
           </div>
-        )}
-      </div>
+          {sortedDriverHours.length > 6 && <button type="button" className="btn btn-sm btn-ghost" style={{ margin: '12px 16px 16px' }} onClick={() => setFleetExpanded(value => !value)}>{fleetExpanded ? 'Tümünü gizle' : `Tümünü göster (${sortedDriverHours.length})`}</button>}
+        </>))}
 
-      {sortedMaintenance !== null && (
-        <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
-          <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
-            <h2>Araç bakımı</h2>
-            <span className="panel-sub">
-              {sortedMaintenance.filter(m => m.type !== 'DRONE').length} kamyon · {sortedMaintenance.filter(m => m.type === 'DRONE').length} drone
-            </span>
-          </div>
+      {sortedMaintenance !== null && fleetTab === 'maintenance' && (
+        <>
           {sortedMaintenance.length === 0 ? (
             <div className="empty-state">Araç bakım verisi yok.</div>
           ) : (
@@ -497,7 +494,7 @@ export default function OverviewDashboard({ activeRoutes }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedMaintenance.map(m => {
+                  {(fleetExpanded ? sortedMaintenance : sortedMaintenance.slice(0, 6)).map(m => {
                     const kmSince = Math.max(0, Number(m.kmSinceService) || 0);
                     const interval = Math.max(1, Number(m.serviceIntervalKm) || 1);
                     const pct = Number.isFinite(Number(m.pct)) ? Number(m.pct) : (kmSince / interval) * 100;
@@ -596,25 +593,11 @@ export default function OverviewDashboard({ activeRoutes }) {
               </table>
             </div>
           )}
-        </div>
+          {sortedMaintenance.length > 6 && <button type="button" className="btn btn-sm btn-ghost" style={{ margin: '12px 16px 16px' }} onClick={() => setFleetExpanded(value => !value)}>{fleetExpanded ? 'Tümünü gizle' : `Tümünü göster (${sortedMaintenance.length})`}</button>}
+        </>
       )}
-
-      <div className="panel" style={{ padding: 0 }}>
-        <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
-          <h2>Dikkat gerektirenler</h2>
-          <span className="panel-sub">{attentionItems.length}</span>
-        </div>
-        {attentionItems.length === 0 ? <div className="empty-state">Şu an müdahale gerektiren bir şey yok.</div> : (
-          <div className="grid-2" style={{ gap: '0 24px', padding: '0 16px' }}>
-            {attentionItems.map(item => (
-              <Link key={item.key} to={item.to} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 0', borderBottom: '1px solid var(--line)', color: 'inherit', textDecoration: 'none', fontSize: '0.8125rem' }}>
-                <span style={{ width: '7px', height: '7px', flex: '0 0 7px', borderRadius: '50%', background: `var(--${item.tone})` }} />
-                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.content}</span>
-              </Link>
-            ))}
-          </div>
-        )}
       </div>
+
     </div>
   );
 }

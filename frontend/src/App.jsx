@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
@@ -402,9 +402,29 @@ function LiveMap({ activeRoutes }) {
   const [noFlyMode, setNoFlyMode] = useState(false);
   const [visibleTypes, setVisibleTypes] = useState({ TRUCK: true, PLANE: true, DRONE: true });
   const [droneDeliveries, setDroneDeliveries] = useState([]);
-  const [dronePanelOpen, setDronePanelOpen] = useState(true);
+  const [dronePanelOpen, setDronePanelOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsMenuRef = React.useRef(null);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
   const centerPosition = [39.0, 35.2];
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const handlePointerDown = (e) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target)) {
+        setToolsOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setToolsOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [toolsOpen]);
 
   useEffect(() => {
     fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
@@ -563,99 +583,199 @@ function LiveMap({ activeRoutes }) {
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 64px)' }}>
       <PageHeader
         title="Canlı harita"
-        description="Yoldaki araçlar, rotalar ve yol kapanmaları. Yol kapatmak için düğmeye basıp haritada bir noktaya tıklayın."
+        description="Yoldaki araçlar, rotalar ve yol kapanmaları."
         actions={<>
-          <div className="segmented" role="group" aria-label="Simülasyon hızı">
-            {SIM_SPEED_OPTIONS.map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                className={simSpeed === opt.value ? 'is-active' : ''}
-                title={opt.title}
-                onClick={() => changeSpeed(opt.value)}
-              >
-                {opt.value === 0 ? <Pause size={14} /> : opt.value === 1 ? <Play size={14} /> : <FastForward size={14} />} {opt.label}
-              </button>
-            ))}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <div className="segmented" role="group" aria-label="Simülasyon hızı">
+              {SIM_SPEED_OPTIONS.map(opt => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={simSpeed === opt.value ? 'is-active' : ''}
+                  title={opt.value === 0 ? 'Duraklat' : opt.title}
+                  aria-label={opt.value === 0 ? 'Duraklat' : undefined}
+                  onClick={() => changeSpeed(opt.value)}
+                >
+                  {opt.value === 0 ? <Pause size={14} /> : `${opt.value}x`}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              title="Gerçek saate eşitle"
+              aria-label="Gerçek saate eşitle"
+              disabled={syncingClock}
+              onClick={syncRealTime}
+              style={{ width: '28px', padding: 0 }}
+            >
+              <RefreshCcw size={14} />
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={syncingClock}
-            onClick={syncRealTime}
-          >
-            Gerçek saate eşitle
-          </button>
-          <button type="button" className="btn" onClick={startDemo}><Clapperboard size={15} /> Demo senaryosu</button>
-          <button
-            type="button"
-            className={`btn ${closeMode ? 'is-active' : ''}`}
-            onClick={() => {
-              setCloseMode(m => {
-                const next = !m;
-                if (next) setNoFlyMode(false);
-                return next;
-              });
-            }}
-          >
-            <Construction size={15} /> {closeMode ? 'Haritada bir nokta seçin' : 'Yol kapat'}
-          </button>
-          <button
-            type="button"
-            className={`btn ${noFlyMode ? 'is-active' : ''}`}
-            disabled={!isAdmin}
-            onClick={() => {
-              setNoFlyMode(m => {
-                const next = !m;
-                if (next) setCloseMode(false);
-                return next;
-              });
-            }}
-          >
-            <Ban size={15} /> {noFlyMode ? 'Haritada bir nokta seçin' : 'Uçuşa yasak bölge'}
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <div ref={toolsMenuRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`btn ${(toolsOpen || closeMode || noFlyMode) ? 'is-active' : ''}`}
+                aria-expanded={toolsOpen}
+                aria-haspopup="menu"
+                onClick={() => setToolsOpen(o => !o)}
+              >
+                <SlidersHorizontal size={15} /> Araçlar
+              </button>
+              {toolsOpen && (
+                <div
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    right: 0,
+                    minWidth: '200px',
+                    background: 'var(--surface)',
+                    border: '1px solid var(--line)',
+                    borderRadius: '6px',
+                    boxShadow: 'var(--shadow-pop)',
+                    padding: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    zIndex: 1000
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm btn-ghost"
+                    style={{ justifyContent: 'flex-start', width: '100%' }}
+                    onClick={() => {
+                      setToolsOpen(false);
+                      startDemo();
+                    }}
+                  >
+                    <Clapperboard size={14} /> Demo senaryosu
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`btn btn-sm btn-ghost ${closeMode ? 'is-active' : ''}`}
+                    style={{ justifyContent: 'flex-start', width: '100%' }}
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setCloseMode(m => {
+                        const next = !m;
+                        if (next) setNoFlyMode(false);
+                        return next;
+                      });
+                    }}
+                  >
+                    <Construction size={14} /> Yol kapat
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`btn btn-sm btn-ghost ${noFlyMode ? 'is-active' : ''}`}
+                    style={{ justifyContent: 'flex-start', width: '100%' }}
+                    disabled={!isAdmin}
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setNoFlyMode(m => {
+                        const next = !m;
+                        if (next) setCloseMode(false);
+                        return next;
+                      });
+                    }}
+                  >
+                    <Ban size={14} /> Uçuşa yasak bölge
+                  </button>
+                </div>
+              )}
+            </div>
+            {(closeMode || noFlyMode) && (
+              <>
+                <span className="badge badge-warn">Haritada bir nokta seçin</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setCloseMode(false);
+                    setNoFlyMode(false);
+                  }}
+                >
+                  Vazgeç
+                </button>
+              </>
+            )}
+          </div>
         </>}
       />
 
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px', fontSize: '0.8125rem', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className={`btn btn-sm ${visibleTypes.TRUCK ? 'is-active' : ''}`}
-          aria-pressed={visibleTypes.TRUCK}
-          onClick={() => toggleType('TRUCK')}
+      <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: (closeMode || noFlyMode) ? 'crosshair' : undefined }}>
+        <div
+          style={{
+            position: 'absolute',
+            top: '12px',
+            left: '60px',
+            zIndex: 500,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            borderRadius: '6px',
+            padding: '6px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            flexWrap: 'wrap',
+            maxWidth: 'calc(100% - 72px)',
+            boxShadow: 'var(--shadow-pop)',
+            fontSize: '0.75rem',
+            cursor: 'default'
+          }}
         >
-          <span className="mode mode-truck" aria-hidden="true" />
-          Kamyon · {countBy('TRUCK')}
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${visibleTypes.PLANE ? 'is-active' : ''}`}
-          aria-pressed={visibleTypes.PLANE}
-          onClick={() => toggleType('PLANE')}
-        >
-          <span className="mode mode-plane" aria-hidden="true" />
-          Uçak · {countBy('PLANE')}
-        </button>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           <button
             type="button"
-            className={`btn btn-sm ${visibleTypes.DRONE ? 'is-active' : ''}`}
-            aria-pressed={visibleTypes.DRONE}
-            onClick={() => toggleType('DRONE')}
+            className={`btn btn-sm ${visibleTypes.TRUCK ? 'is-active' : ''}`}
+            aria-pressed={visibleTypes.TRUCK}
+            onClick={() => toggleType('TRUCK')}
           >
-            <span className="mode mode-drone" aria-hidden="true" />
-            Drone · {activeDroneCount + idleDrones.length}
+            <span className="mode mode-truck" aria-hidden="true" />
+            Kamyon · {countBy('TRUCK')}
           </button>
-          <span className="muted" style={{ fontSize: '0.75rem' }}>
-            {activeDroneCount} uçuşta / {idleDrones.length} depoda
+          <button
+            type="button"
+            className={`btn btn-sm ${visibleTypes.PLANE ? 'is-active' : ''}`}
+            aria-pressed={visibleTypes.PLANE}
+            onClick={() => toggleType('PLANE')}
+          >
+            <span className="mode mode-plane" aria-hidden="true" />
+            Uçak · {countBy('PLANE')}
+          </button>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${visibleTypes.DRONE ? 'is-active' : ''}`}
+              aria-pressed={visibleTypes.DRONE}
+              onClick={() => toggleType('DRONE')}
+            >
+              <span className="mode mode-drone" aria-hidden="true" />
+              Drone · {activeDroneCount + idleDrones.length}
+            </button>
+            <span className="muted" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+              {activeDroneCount} uçuşta / {idleDrones.length} depoda
+            </span>
           </span>
-        </span>
-        <span className="mode" style={{ color: 'var(--warn)', marginLeft: '8px' }}>Bakımda · {onMap.filter(v => v.status === 'Bakımda').length}</span>
-        <span className="mode" style={{ color: 'var(--crit)', marginLeft: '8px' }}>Kapalı yol · {closures.length}</span>
-        <span className="mode" style={{ color: 'var(--crit)', marginLeft: '8px' }}>Yasak bölge · {noFlyZones.length}</span>
-      </div>
-
-      <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: (closeMode || noFlyMode) ? 'crosshair' : undefined }}>
+          <span
+            aria-hidden="true"
+            style={{ width: '1px', height: '18px', background: 'var(--line)', margin: '0 2px', flexShrink: 0 }}
+          />
+          <span className="mode" style={{ color: 'var(--warn)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+            Bakımda · {onMap.filter(v => v.status === 'Bakımda').length}
+          </span>
+          <span className="mode" style={{ color: 'var(--crit)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+            Kapalı yol · {closures.length}
+          </span>
+          <span className="mode" style={{ color: 'var(--crit)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+            Yasak bölge · {noFlyZones.length}
+          </span>
+        </div>
         <MapContainer center={centerPosition} zoom={6} scrollWheelZoom={true}>
           <TileLayer attribution='&copy; Google Maps' url={MAP_TILES} />
           <MapClickHandler active={closeMode || noFlyMode} onClick={noFlyMode ? createNoFlyZone : createClosure} />
@@ -740,37 +860,54 @@ function LiveMap({ activeRoutes }) {
           ))}
         </MapContainer>
 
-        <div
-          className="panel"
-          style={{
-            position: 'absolute',
-            top: '12px',
-            right: '12px',
-            zIndex: 500,
-            width: dronePanelOpen ? '272px' : 'auto',
-            maxWidth: 'calc(100% - 24px)',
-            padding: '10px 12px',
-            boxShadow: 'var(--shadow-pop)',
-            cursor: 'default'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', fontWeight: 600 }}>
-              <span className="mode mode-drone" aria-hidden="true" />
-              Drone teslimatları{droneDeliveries.length > 0 ? ` (${droneDeliveries.length})` : ''}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              aria-expanded={dronePanelOpen}
-              onClick={() => setDronePanelOpen(o => !o)}
-              style={{ height: '24px', padding: '0 6px', color: 'var(--text-2)' }}
-            >
-              {dronePanelOpen ? 'Gizle' : 'Aç'}
-            </button>
-          </div>
-          {dronePanelOpen && (
-            droneDeliveries.length === 0 ? (
+        {!dronePanelOpen ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-expanded={false}
+            onClick={() => setDronePanelOpen(true)}
+            style={{
+              position: 'absolute',
+              top: '12px',
+              right: '12px',
+              zIndex: 500,
+              boxShadow: 'var(--shadow-pop)'
+            }}
+          >
+            <span className="mode mode-drone" aria-hidden="true" />
+            Drone teslimatları ({droneDeliveries.length})
+          </button>
+        ) : (
+          <div
+            className="panel"
+            style={{
+              position: 'absolute',
+              top: '12px',
+              right: '12px',
+              zIndex: 500,
+              width: '272px',
+              maxWidth: 'calc(100% - 24px)',
+              padding: '10px 12px',
+              boxShadow: 'var(--shadow-pop)',
+              cursor: 'default'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', fontWeight: 600 }}>
+                <span className="mode mode-drone" aria-hidden="true" />
+                Drone teslimatları ({droneDeliveries.length})
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-expanded={true}
+                onClick={() => setDronePanelOpen(false)}
+                style={{ height: '24px', padding: '0 6px', color: 'var(--text-2)' }}
+              >
+                Gizle
+              </button>
+            </div>
+            {droneDeliveries.length === 0 ? (
               <p className="muted" style={{ fontSize: '0.75rem', marginTop: '8px', lineHeight: 1.45 }}>
                 Henüz drone teslimatı yok. Demo senaryosu drone uçuşlarını da başlatır.
               </p>
@@ -788,9 +925,9 @@ function LiveMap({ activeRoutes }) {
                   </li>
                 ))}
               </ul>
-            )
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

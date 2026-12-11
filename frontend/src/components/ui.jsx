@@ -92,7 +92,7 @@ function buildWarehouseIcon(name, showLabel, tone) {
   return L.divIcon({
     html: `<div style="display:flex;flex-direction:column;align-items:center;gap:3px">
       <div style="width:26px;height:26px;border-radius:5px;display:grid;place-items:center;background:var(--surface);color:${tone};border:1.5px solid ${tone};box-shadow:0 1px 4px rgba(0,0,0,.35)">${svg('warehouse', 15)}</div>
-      ${showLabel ? `<div style="font:600 11px/1 'IBM Plex Sans',sans-serif;color:var(--text-1);background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:2px 5px;white-space:nowrap">${escapeHtml(short)}</div>` : ''}
+      ${showLabel ? `<div style="font:600 11px/1 'Overpass',sans-serif;color:var(--text-1);background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:2px 5px;white-space:nowrap">${escapeHtml(short)}</div>` : ''}
     </div>`,
     className: 'custom-warehouse-marker',
     iconSize: [60, 46],
