@@ -207,6 +207,7 @@ function exportCsv(report, fallbackDate) {
     ['Teslimat', 'Toplam mesafe (km)', fmtDec(deliveries.totalKm, 1)],
     ['Teslimat', 'Yakıt maliyeti (TL)', fmtInt(deliveries.fuelCost)],
     ['Teslimat', 'Yakıt tüketimi (L)', fmtDec(deliveries.fuelLiters, 1)],
+    ...(isFiniteNum(deliveries.returnKm) ? [['Teslimat', 'Boş dönüş (km)', fmtDec(deliveries.returnKm, 1)]] : []),
     ['Teslimat', 'Toplam CO₂ (kg)', fmtDec(co2.total, 1)],
     ['Teslimat', 'Kamyon CO₂ (kg)', fmtDec(co2.truck, 1)],
     ['Teslimat', 'Uçak CO₂ (kg)', fmtDec(co2.plane, 1)],
@@ -769,6 +770,9 @@ export default function DailyReportView() {
                 {isFiniteNum(deliveries.fuelLiters) ? `${fmtDec(deliveries.fuelLiters, 1)} L` : '—'}
                 {isFiniteNum(deliveries.totalKm) ? ` · ${fmtDec(deliveries.totalKm, 1)} km` : ''}
               </div>
+              {Number(deliveries.returnKm) > 0 && (
+                <div className="kpi-note">boş dönüş: {fmtDec(deliveries.returnKm, 1)} km</div>
+              )}
             </div>
 
             <div className="kpi">

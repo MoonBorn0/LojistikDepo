@@ -840,10 +840,10 @@ export default function CargoView() {
                     </div>
                     <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span
-                        className={`badge ${isCustomerTrip ? 'badge-info' : ''}`}
+                        className={`badge ${isCustomerTrip && !current?.isReturn ? 'badge-info' : ''}`}
                         style={{ height: 18, padding: '0 6px', fontSize: 11 }}
                       >
-                        {isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
+                        {current?.isReturn ? 'Depoya dönüş · boş' : isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
                       </span>
                     </div>
                     <div style={{ marginTop: 6, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

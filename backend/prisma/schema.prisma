@@ -115,6 +115,7 @@ model Delivery {
   totalSteps    Int       @default(0)
   pointsPerStep Int       @default(1)
   isFlight      Boolean   @default(false)
+  isReturn      Boolean   @default(false) // Kamyonun son müşteri durağından en yakın depoya boş dönüşü
   orderId       Int?      // Aktarma merkezi seferinde taşınan müşteri siparişi
   customerId    Int?      // Kamyonla müşteri dağıtımı: bu durakta teslim edilen müşteri (warehouseId çıkış deposudur)
 

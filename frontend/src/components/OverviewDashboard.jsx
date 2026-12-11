@@ -114,7 +114,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const trips = moving.map(v => {
     const d = (v.deliveries || []).find(x => x.status === 'Yolda');
     const pct = d && d.totalSteps ? Math.min(100, Math.round((d.currentStep / d.totalSteps) * 100)) : null;
-    return { v, to: d ? (d.orderId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct };
+    return { v, to: d ? (d.isReturn ? `Dönüş: ${whName(d.warehouseId)}` : d.orderId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct };
   }).sort((a, b) => a.v.plate.localeCompare(b.v.plate, 'tr'));
 
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
