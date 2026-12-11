@@ -20,7 +20,9 @@ const DEFAULT_OVERVIEW = {
   limits: { maxPayloadKg: 5, maxRangeKm: 15 },
   drones: [],
   warehouses: [],
-  history: []
+  history: [],
+  queue: [],
+  automation: { autoSales: true, autoDispatch: true, lastSaleAt: null, salesToday: 0 }
 };
 
 const getJson = (path) => {
@@ -72,6 +74,7 @@ function statusBadge(drone) {
 export default function DroneOpsView({ activeRoutes }) {
   const [overview, setOverview] = useState(DEFAULT_OVERVIEW);
   const [routes, setRoutes] = useState({});
+  const [automationBusy, setAutomationBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,6 +88,7 @@ export default function DroneOpsView({ activeRoutes }) {
           drones: Array.isArray(data.drones) ? data.drones : [],
           warehouses: Array.isArray(data.warehouses) ? data.warehouses : [],
           history: Array.isArray(data.history) ? data.history : []
+          ,queue: Array.isArray(data.queue) ? data.queue : [], automation: data.automation || DEFAULT_OVERVIEW.automation
         });
       });
       getJson('/api/active-routes').then(data => {
@@ -118,6 +122,9 @@ export default function DroneOpsView({ activeRoutes }) {
     socket.on('location_updated', onLocation);
     socket.on('data_changed', scheduleLoad);
     socket.on('drone_dropped', scheduleLoad);
+    socket.on('auto_sale', scheduleLoad);
+    socket.on('drone_assigned', scheduleLoad);
+    socket.on('drone_battery', scheduleLoad);
 
     return () => {
       cancelled = true;
@@ -125,6 +132,9 @@ export default function DroneOpsView({ activeRoutes }) {
       socket.off('location_updated', onLocation);
       socket.off('data_changed', scheduleLoad);
       socket.off('drone_dropped', scheduleLoad);
+      socket.off('auto_sale', scheduleLoad);
+      socket.off('drone_assigned', scheduleLoad);
+      socket.off('drone_battery', scheduleLoad);
     };
   }, []);
 
@@ -133,6 +143,19 @@ export default function DroneOpsView({ activeRoutes }) {
   const drones = overview.drones;
   const warehouses = overview.warehouses;
   const history = overview.history;
+  const queue = overview.queue || [];
+  const automation = overview.automation || DEFAULT_OVERVIEW.automation;
+  const isAdmin = localStorage.getItem('role') === 'ADMIN';
+
+  const toggleAutomation = async (key) => {
+    if (!isAdmin || automationBusy) return;
+    setAutomationBusy(true);
+    try {
+      const token = localStorage.getItem('token');
+      await fetch(`${API_URL}/api/automation`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ [key]: !automation[key] }) });
+      getJson('/api/drones/overview').then(data => data && setOverview(prev => ({ ...prev, automation: data.automation || prev.automation, queue: data.queue || prev.queue })));
+    } finally { setAutomationBusy(false); }
+  };
 
   const sortedDrones = [...drones].sort((a, b) =>
     String(a.plate || '').localeCompare(String(b.plate || ''), 'tr')
@@ -164,6 +187,10 @@ export default function DroneOpsView({ activeRoutes }) {
       <PageHeader
         title="Drone operasyonu"
         description={`Şehir içi drone teslimatları: ${maxPayloadKg} kg'a kadar, depoya ${maxRangeKm} km içindeki müşterilere.`}
+        actions={<div style={{ display: 'flex', gap: '8px' }}>
+          <button className={`btn btn-sm ${automation.autoSales ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoSales')}>Otomatik satış</button>
+          <button className={`btn btn-sm ${automation.autoDispatch ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoDispatch')}>Otomatik drone dağıtımı</button>
+        </div>}
       />
 
       <div className="kpi-strip" style={{ marginBottom: '16px' }}>
@@ -183,7 +210,7 @@ export default function DroneOpsView({ activeRoutes }) {
           <div className="kpi-label">Depoda bekleyen</div>
           <div className="kpi-value">{idleDrones.length}</div>
           <div className="kpi-note">
-            {maintenanceDrones.length ? `${maintenanceDrones.length} bakımda` : 'göreve hazır'}
+            {[maintenanceDrones.length ? `${maintenanceDrones.length} bakımda` : null, `${drones.filter(d => d.charging).length} şarjda`].filter(Boolean).join(' · ')}
           </div>
         </div>
         <div className="kpi">
@@ -326,6 +353,7 @@ export default function DroneOpsView({ activeRoutes }) {
                 <th>Bağlı depo</th>
                 <th>Durum</th>
                 <th>Görev</th>
+                <th>Batarya</th>
                 <th>İlerleme</th>
               </tr>
             </thead>
@@ -351,6 +379,19 @@ export default function DroneOpsView({ activeRoutes }) {
                       ) : (
                         <span className="muted">—</span>
                       )}
+                    </td>
+                    <td style={{ minWidth: '125px' }}>
+                      {(() => {
+                        const battery = Math.max(0, Math.min(100, Math.round(Number(d.batteryPct ?? 100))));
+                        const color = battery < 15 ? 'var(--crit)' : battery < 30 ? 'var(--warn)' : 'var(--mode-drone)';
+                        return <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                          <div style={{ flex: 1, height: '4px', background: 'var(--surface-3)', borderRadius: '2px', overflow: 'hidden' }}>
+                            <div style={{ width: `${battery}%`, height: '100%', background: color }} />
+                          </div>
+                          <span className="muted" style={{ width: '30px', textAlign: 'right' }}>%{battery}</span>
+                          {d.charging && <span className="muted" style={{ fontSize: '0.7rem' }}>şarjda</span>}
+                        </div>;
+                      })()}
                     </td>
                     <td style={{ minWidth: '160px' }}>
                       {pct === null ? (
@@ -383,6 +424,17 @@ export default function DroneOpsView({ activeRoutes }) {
               })}
             </tbody>
           </table>
+        )}
+      </div>
+
+      <div className="panel" style={{ padding: 0, marginTop: '16px' }}>
+        <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+          <h2>Drone bekleyen siparişler</h2><span className="panel-sub">{queue.length} sipariş</span>
+        </div>
+        {queue.length === 0 ? <div className="empty-state">Kuyruk boş; uygun siparişler doğrudan drone'a atanıyor.</div> : (
+          <div>{queue.map(item => <div key={item.orderId} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr .6fr 1fr 1.5fr', gap: '12px', padding: '12px 16px', borderBottom: '1px solid var(--line)', fontSize: '0.8125rem', alignItems: 'center' }}>
+            <span className="mono">{item.orderNumber || `#${item.orderId}`}</span><span>{item.customerName}</span><span>{Number(item.totalWeight || 0).toFixed(1)} kg</span><span className="muted">{formatRelativeTime(item.waitingSince)}</span><span className="muted">{item.reason}</span>
+          </div>)}</div>
         )}
       </div>
     </div>

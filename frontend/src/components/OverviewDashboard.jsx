@@ -24,6 +24,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [alerts, setAlerts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [otif, setOtif] = useState(null);
+  const [salesToday, setSalesToday] = useState(null);
   const [routes, setRoutes] = useState({});
   const [closures, setClosures] = useState([]);
   const [simSpeed, setSimSpeed] = useState(1);
@@ -37,6 +38,9 @@ export default function OverviewDashboard({ activeRoutes }) {
       getJson('/api/alerts').then(d => d && setAlerts(d));
       getJson('/api/customer-orders', true).then(d => Array.isArray(d) && setOrders(d));
       getJson('/api/stats/otif', true).then(d => d && setOtif(d));
+      getJson('/api/sales/today', true).then(d => {
+        if (d && typeof d === 'object' && d.count !== undefined) setSalesToday(d);
+      });
       getJson('/api/active-routes').then(d => d && setRoutes(d));
       getJson('/api/road-closures').then(d => d && setClosures(d));
       getJson('/api/simulation').then(d => d && setSimSpeed(d.speed));
@@ -49,12 +53,14 @@ export default function OverviewDashboard({ activeRoutes }) {
     const onLocation = (data) => setVehicles(prev => prev.map(v => (v.id === data.id ? { ...v, latitude: data.latitude, longitude: data.longitude, status: data.status } : v)));
     const onSpeed = (d) => setSimSpeed(d.speed);
     socket.on('data_changed', scheduleLoad);
+    socket.on('auto_sale', scheduleLoad);
     socket.on('location_updated', onLocation);
     socket.on('simulation_speed', onSpeed);
     socket.on('road_closures', setClosures);
     return () => {
       clearTimeout(timer);
       socket.off('data_changed', scheduleLoad);
+      socket.off('auto_sale', scheduleLoad);
       socket.off('location_updated', onLocation);
       socket.off('simulation_speed', onSpeed);
       socket.off('road_closures', setClosures);
@@ -75,6 +81,11 @@ export default function OverviewDashboard({ activeRoutes }) {
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
   const otifNum = otif ? parseFloat(String(otif.otifScore).replace('%', '')) : null;
   const slaNum = otif ? parseFloat(String(otif.slaTarget).replace('%', '')) : null;
+  const hasSalesToday = salesToday !== null && Number.isFinite(Number(salesToday.count));
+  const salesCountText = hasSalesToday ? Number(salesToday.count).toLocaleString('tr-TR') : '—';
+  const salesNoteText = hasSalesToday
+    ? `₺${Math.round(Number(salesToday.revenue || 0)).toLocaleString('tr-TR')} · ${Number(salesToday.droneCount || 0).toLocaleString('tr-TR')} drone ile`
+    : '—';
   const attentionItems = [
     ...broken.map(v => ({ key: `vehicle-${v.id}`, tone: 'warn', content: <><Plate value={v.plate} /> <span className="muted">· Bakımda</span></>, to: '/map' })),
     ...(closures.length ? [{ key: 'closures', tone: 'crit', content: <>{closures.length} kapalı yol</>, to: '/map' }] : []),
@@ -105,7 +116,7 @@ export default function OverviewDashboard({ activeRoutes }) {
         </>}
       />
 
-      <div className="kpi-strip" style={{ marginBottom: '16px' }}>
+      <div className="kpi-strip" style={{ marginBottom: '16px', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
         <div className="kpi">
           <div className="kpi-label">Yoldaki araç</div>
           <div className="kpi-value">{moving.length}</div>
@@ -125,6 +136,11 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="kpi-label">OTIF</div>
           <div className="kpi-value" style={{ color: otifNum !== null && slaNum !== null && otifNum < slaNum ? 'var(--warn)' : undefined }}>{otif?.otifScore ?? '—'}</div>
           <div className="kpi-note">hedef {otif?.slaTarget ?? '—'}</div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Bugünkü satış</div>
+          <div className="kpi-value">{salesCountText}</div>
+          <div className="kpi-note">{salesNoteText}</div>
         </div>
       </div>
 

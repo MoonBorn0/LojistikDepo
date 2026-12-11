@@ -86,6 +86,30 @@ const DRONE_MAX_PAYLOAD_KG = 5;
 const DRONE_MAX_RANGE_KM = 15; // depodan müşteriye tek yön, kuş uçuşu
 const DRONE_HOME_RADIUS_KM = 1; // drone bu mesafedeki depoya bağlı sayılır
 const PLANE_MIN_DISTANCE_KM = 400; // aktarma merkezine bu mesafenin üstünde uçak tercih edilir
+const DRONE_BATTERY_RESERVE_PCT = 20;
+const DRONE_BATTERY_PER_KM = 70 / (DRONE_MAX_RANGE_KM * 2); // 15 km gidiş-dönüşte yaklaşık %70
+const droneBatteryState = new Map();
+const droneBatteryReservations = new Map();
+let lastDroneBatteryEventAt = 0;
+
+function getDroneBattery(droneId) {
+  if (!droneBatteryState.has(droneId)) {
+    droneBatteryState.set(droneId, { batteryPct: 100, charging: false });
+  }
+  return droneBatteryState.get(droneId);
+}
+
+function droneMissionConsumption(oneWayKm) {
+  return Math.max(1, Math.min(100, Math.round(Number(oneWayKm || 0) * 2 * DRONE_BATTERY_PER_KM)));
+}
+
+function emitDroneBattery(force = false) {
+  if (!force && Date.now() - lastDroneBatteryEventAt < 2000) return;
+  lastDroneBatteryEventAt = Date.now();
+  io.emit('drone_battery', Array.from(droneBatteryState.entries()).map(([id, state]) => ({
+    id, batteryPct: Math.round(state.batteryPct), charging: Boolean(state.charging)
+  })));
+}
 
 function interpolateCoordinates(source, target, numPoints = 150) {
   const coordinates = [];
@@ -535,33 +559,44 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
     const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
     if (!vehicle) return res.status(404).json({ error: 'Araç bulunamadı.' });
 
-    const deliveries = await prisma.delivery.findMany({
-      where: { vehicleId, status: { in: ['Yolda', 'Sırada'] } },
-      include: { product: true, warehouse: true },
-      orderBy: { id: 'asc' }
+    const allTripDeliveries = await prisma.delivery.findMany({
+      where: { vehicleId, sourceId: { not: null }, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } },
+      include: { product: true, warehouse: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
     });
+    const anchor = allTripDeliveries.find(d => d.status === 'Yolda' || d.status === 'Sırada') || allTripDeliveries[allTripDeliveries.length - 1];
+    const trip = anchor ? allTripDeliveries.filter(d => Math.abs(new Date(d.createdAt).getTime() - new Date(anchor.createdAt).getTime()) <= 10000) : [];
+    const deliveries = trip.filter(d => d.status === 'Yolda' || d.status === 'Sırada');
+    // Koli başına birim sayısı tüm sefer için bir kez hesaplanır; böylece durak boşaltıldığında koli sayısı değişmez.
+    const unitsPerBoxFor = (product) => {
+      const unitWeight = Number(product.weight) > 0 ? Number(product.weight) : 2;
+      const unitVolume = Number(product.volume) > 0 ? Number(product.volume) : 0.05;
+      return Math.max(1, Math.min(Math.max(1, Math.floor(25 / unitWeight)), Math.max(1, Math.floor(0.12 / unitVolume))));
+    };
+    const tripWithProduct = trip.filter(d => d.product && d.quantity > 0);
+    const tripBoxes = tripWithProduct.reduce((sum, d) => sum + Math.ceil(d.quantity / unitsPerBoxFor(d.product)), 0);
+    const boxMultiplier = tripBoxes > 80 ? Math.ceil(tripBoxes / 80) : 1;
+    const unitsPerBoxById = new Map(tripWithProduct.map(d => [d.id, unitsPerBoxFor(d.product) * boxMultiplier]));
+    const completedStops = trip.filter(d => d.status === 'Tamamlandı').map((d, i) => ({
+      stop: trip.findIndex(x => x.id === d.id) + 1, deliveryId: d.id, warehouseName: d.warehouse.name, productName: d.product?.name || 'Ürün',
+      quantity: d.quantity || 0, boxCount: d.product ? Math.ceil((d.quantity || 0) / (unitsPerBoxById.get(d.id) || unitsPerBoxFor(d.product))) : 0, arrivedAt: d.arrivedAt
+    }));
     const activeDeliveries = deliveries.filter(d => d.product && d.quantity > 0);
+    const initialBoxes = activeDeliveries.map(d => ({
+      delivery: d,
+      unitWeight: Number(d.product.weight) > 0 ? Number(d.product.weight) : 2,
+      unitVolume: Number(d.product.volume) > 0 ? Number(d.product.volume) : 0.05,
+      unitsPerBox: unitsPerBoxById.get(d.id)
+    }));
     const base = {
       vehicle: { id: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status },
       trailer: { lengthCm: 1360, widthCm: 245, heightCm: 270 },
-      stops: []
+      stops: [], completedStops
     };
     if (activeDeliveries.length === 0) return res.json({ ...base, packing: null });
 
-    const initialBoxes = activeDeliveries.map(d => {
-      const unitWeight = Number(d.product.weight) > 0 ? Number(d.product.weight) : 2;
-      const unitVolume = Number(d.product.volume) > 0 ? Number(d.product.volume) : 0.05;
-      const maxUnitsByWeight = Math.max(1, Math.floor(25 / unitWeight));
-      const maxUnitsByVolume = Math.max(1, Math.floor(0.12 / unitVolume));
-      return { delivery: d, unitWeight, unitVolume, unitsPerBox: Math.max(1, Math.min(maxUnitsByWeight, maxUnitsByVolume)) };
-    });
-    const totalBoxes = () => initialBoxes.reduce((sum, x) => sum + Math.ceil((x.delivery.quantity || 0) / x.unitsPerBox), 0);
-    if (totalBoxes() > 80) {
-      const multiplier = Math.ceil(totalBoxes() / 80);
-      initialBoxes.forEach(x => { x.unitsPerBox = Math.max(1, x.unitsPerBox * multiplier); });
-    }
 
-    const items = initialBoxes.map((x, stopIndex) => {
+    const items = initialBoxes.map((x) => {
+      const stopIndex = trip.findIndex(d => d.id === x.delivery.id);
       const boxCount = Math.ceil(x.delivery.quantity / x.unitsPerBox);
       const volumePerBox = Math.max(0.001, x.unitVolume * x.unitsPerBox);
       const edge = Math.cbrt(volumePerBox * 1000000);
@@ -597,8 +632,9 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
     const packing = await packingResponse.json();
     res.json({
       ...base,
-      stops: initialBoxes.map((x, i) => ({
-        stop: i + 1,
+      completedStops,
+      stops: initialBoxes.map((x) => ({
+        stop: trip.findIndex(d => d.id === x.delivery.id) + 1,
         deliveryId: x.delivery.id,
         status: x.delivery.status,
         warehouseName: x.delivery.warehouse.name,
@@ -633,6 +669,25 @@ app.get('/api/drones/overview', async (req, res) => {
       orderBy: { id: 'desc' },
       take: 20
     });
+    const waitingOrders = await prisma.customerOrder.findMany({
+      where: { status: 'DAGITIMDA', assignedVehicleId: null },
+      include: { customer: true }, orderBy: { createdAt: 'asc' }
+    });
+    const queue = waitingOrders.filter(order => {
+      let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+      const source = warehouses.find(w => w.id === Number(items[0]?.warehouseId));
+      return source && order.totalWeight <= DRONE_MAX_PAYLOAD_KG && calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM;
+    }).map(order => {
+      let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+      const source = warehouses.find(w => w.id === Number(items[0]?.warehouseId));
+      const distanceKm = source ? calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) : 0;
+      const required = droneMissionConsumption(distanceKm);
+      const batteryReady = drones.some(d => d.status === 'Boşta' &&
+        calculateHaversineDistance(d.latitude, d.longitude, source.latitude, source.longitude) <= DRONE_HOME_RADIUS_KM &&
+        getDroneBattery(d.id).batteryPct - (droneBatteryReservations.get(d.id)?.requiredBattery || 0) >= required + DRONE_BATTERY_RESERVE_PCT);
+      return { orderId: order.id, orderNumber: order.orderNumber, customerName: order.customer.name, totalWeight: order.totalWeight,
+        waitingSince: order.createdAt, reason: !automationState.autoDispatch ? 'Otomatik dağıtım kapalı' : batteryReady ? 'Boş drone bekleniyor' : 'Batarya şarj oluyor' };
+    });
     res.json({
       limits: { maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM },
       drones: drones.map(d => {
@@ -643,6 +698,8 @@ app.get('/api/drones/overview', async (req, res) => {
         return {
           id: d.id, plate: d.plate, status: d.status, latitude: d.latitude, longitude: d.longitude,
           homeWarehouse: mission ? warehouses.find(w => w.id === mission.warehouseId) || null : home?.w || null,
+          batteryPct: Math.round(getDroneBattery(d.id).batteryPct),
+          charging: Boolean(simulationSpeed > 0 && d.status === 'Boşta' && getDroneBattery(d.id).batteryPct < 100),
           mission: mission ? {
             deliveryId: mission.id,
             progressPct: mission.totalSteps ? Math.min(100, Math.round((mission.currentStep / mission.totalSteps) * 100)) : 0,
@@ -652,7 +709,9 @@ app.get('/api/drones/overview', async (req, res) => {
         };
       }),
       warehouses,
-      history: history.map(h => ({ id: h.id, details: h.details, createdAt: h.createdAt }))
+      history: history.map(h => ({ id: h.id, details: h.details, createdAt: h.createdAt })),
+      queue,
+      automation: getAutomationState()
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -933,9 +992,11 @@ async function tryLaunchDroneDelivery(order, warehouse) {
 
   const idleDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' } });
   const drone = idleDrones.find(d =>
-    calculateHaversineDistance(d.latitude, d.longitude, warehouse.latitude, warehouse.longitude) <= DRONE_HOME_RADIUS_KM
+    calculateHaversineDistance(d.latitude, d.longitude, warehouse.latitude, warehouse.longitude) <= DRONE_HOME_RADIUS_KM &&
+    getDroneBattery(d.id).batteryPct - (droneBatteryReservations.get(d.id)?.requiredBattery || 0) >= droneMissionConsumption(distanceKm) + DRONE_BATTERY_RESERVE_PCT
   );
   if (!drone) return null;
+  const requiredBattery = droneMissionConsumption(distanceKm);
 
   const outbound = interpolateCoordinates(warehouse, customer, 60);
   const inbound = interpolateCoordinates(customer, warehouse, 60).slice(1);
@@ -947,11 +1008,12 @@ async function tryLaunchDroneDelivery(order, warehouse) {
       data: { status: 'Transferde' }
     });
     if (claim.count === 0) return false;
-    await tx.delivery.create({
+    const delivery = await tx.delivery.create({
       data: {
         vehicleId: drone.id,
         warehouseId: warehouse.id, // görev sonunda drone bu depoya döner
         sourceId: warehouse.id,
+        orderId: order.id || null,
         distanceKm: Number((distanceKm * 2).toFixed(2)),
         fuelCost: 0,
         promisedAt: new Date(Date.now() + 3600 * 1000),
@@ -963,12 +1025,16 @@ async function tryLaunchDroneDelivery(order, warehouse) {
         isFlight: false
       }
     });
-    return true;
+    return delivery.id;
   });
   if (!claimed) return null;
+  const battery = getDroneBattery(drone.id);
+  droneBatteryReservations.set(drone.id, { deliveryId: claimed, requiredBattery, startBattery: battery.batteryPct });
+  battery.charging = false;
+  emitDroneBattery(true);
 
   io.emit('route_started', { vehicleId: drone.id, route: coordinates.map(c => [c[1], c[0]]), isFlight: false, isDrone: true });
-  return { drone, distanceKm: Number(distanceKm.toFixed(2)) };
+  return { drone, deliveryId: claimed, distanceKm: Number(distanceKm.toFixed(2)), requiredBattery };
 }
 
 // AKTARMA MERKEZİ: Hafif sipariş müşterinin şehrinden uzaktaki depodan çıkıyorsa, yük kamyon/uçakla
@@ -1263,6 +1329,15 @@ app.post('/api/simulation/speed', authenticateToken, authorizeAdmin, (req, res) 
   res.json({ speed });
 });
 
+app.get('/api/automation', (req, res) => res.json(getAutomationState()));
+app.post('/api/automation', authenticateToken, authorizeAdmin, (req, res) => {
+  if (typeof req.body.autoSales === 'boolean') automationState.autoSales = req.body.autoSales;
+  if (typeof req.body.autoDispatch === 'boolean') automationState.autoDispatch = req.body.autoDispatch;
+  const state = getAutomationState();
+  io.emit('automation', state);
+  res.json(state);
+});
+
 // Demo senaryosu: boştaki kamyonları şehirler arası seferlere (biri duraklı) çıkarır,
 // drone'ları da kendi depolarına yakın müşterilere gösterim uçuşuna gönderir (sipariş oluşturmaz).
 const DEMO_TRUCK_PLAN = [
@@ -1271,7 +1346,7 @@ const DEMO_TRUCK_PLAN = [
   { from: 'Ankara', stops: ['Eskişehir'] },
   { from: 'Bursa', stops: ['İstanbul'] }
 ];
-const DEMO_QTY = 10;
+const DEMO_QTY = 120;
 
 app.post('/api/simulation/demo', authenticateToken, authorizeAdmin, async (req, res) => {
   try {
@@ -1835,6 +1910,100 @@ app.get('/api/customer-orders', async (req, res) => {
   }
 });
 
+// Kimlik doğrulamasız müşteri takip uçları: yalnızca teslimat için gerekli alanları döndürür.
+app.get('/api/track/:orderNumber', async (req, res) => {
+  try {
+    const orderNumber = String(req.params.orderNumber || '').trim();
+    const order = (await prisma.customerOrder.findMany({ where: { orderNumber: { not: null } }, include: { customer: true } }))
+      .find(candidate => String(candidate.orderNumber).toLowerCase() === orderNumber.toLowerCase());
+    if (!order) return res.status(404).json({ error: 'Sipariş bulunamadı.' });
+
+    // Aracın geçmiş görevleri karışmasın: aktarma etapları (orderId) + atanan aracın bu siparişten sonra başlayan ilk görevi
+    const orderLegs = await prisma.delivery.findMany({ where: { orderId: order.id }, include: { vehicle: true, warehouse: true }, orderBy: { id: 'asc' } });
+    const vehicleMission = order.assignedVehicleId ? await prisma.delivery.findFirst({
+      where: { vehicleId: order.assignedVehicleId, orderId: null, createdAt: { gte: new Date(new Date(orderLegs.at(-1)?.arrivedAt || order.createdAt).getTime() - 2000) } },
+      include: { vehicle: true, warehouse: true }, orderBy: { id: 'asc' }
+    }) : null;
+    const deliveries = [...orderLegs, ...(vehicleMission ? [vehicleMission] : [])];
+    let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+    const originDelivery = deliveries.find(d => d.sourceId) || deliveries[0];
+    const originId = Number(items[0]?.warehouseId || originDelivery?.sourceId || originDelivery?.warehouseId);
+    const origin = originId ? await prisma.warehouse.findUnique({ where: { id: originId }, select: { name: true, latitude: true, longitude: true } }) : null;
+    const active = deliveries.find(d => d.status === 'Yolda' || d.status === 'Sırada') || deliveries[deliveries.length - 1] || null;
+    const activeVehicle = active?.vehicle || (order.assignedVehicleId ? await prisma.vehicle.findUnique({ where: { id: order.assignedVehicleId } }) : null);
+    const transfer = deliveries.some(d => d.orderId && d.vehicle.type !== 'DRONE');
+    const channel = activeVehicle?.type === 'DRONE' ? 'drone' : transfer ? 'aktarma' : activeVehicle ? 'kamyon' : null;
+    let route = null;
+    if (active?.routeJson) { try { route = JSON.parse(active.routeJson).map(([lng, lat]) => [lat, lng]); } catch {} }
+    const delivered = order.status === 'TESLIM_EDILDI' || Boolean(order.deliveredAt);
+    const progressPct = delivered ? 100 : active?.totalSteps ? Math.max(0, Math.min(100, Math.round((active.currentStep / active.totalSteps) * 100))) : 0;
+    const remainingSteps = active && active.status !== 'Tamamlandı' ? Math.max(0, (active.totalSteps || 0) - (active.currentStep || 0)) : 0;
+    const etaMinutes = delivered || !active || simulationSpeed === 0 ? null : Math.max(1, Math.ceil(remainingSteps / Math.max(1, active.pointsPerStep || 1) / Math.max(1, simulationSpeed) / 60));
+    const firstDeparture = deliveries.find(d => d.departedAt)?.departedAt || null;
+    const transferAt = deliveries.find(d => d.orderId && d.vehicle.type !== 'DRONE')?.arrivedAt || null;
+    const timeline = [
+      { key: 'received', label: 'Sipariş alındı', at: order.createdAt, done: true },
+      { key: 'preparing', label: 'Hazırlanıyor', at: order.status !== 'BEKLIYOR' ? (deliveries[0]?.createdAt || order.createdAt) : null, done: order.status !== 'BEKLIYOR' },
+      ...(transfer ? [{ key: 'transfer', label: 'Aktarma merkezinde', at: transferAt, done: Boolean(transferAt) || Boolean(active?.orderId) }] : []),
+      { key: 'departed', label: 'Yola çıktı', at: firstDeparture, done: Boolean(firstDeparture) },
+      { key: 'delivered', label: 'Teslim edildi', at: order.deliveredAt, done: delivered }
+    ];
+    res.json({
+      orderNumber: order.orderNumber, status: order.status, workflowStage: order.workflowStage,
+      createdAt: order.createdAt, deliveredAt: order.deliveredAt,
+      customer: { name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude },
+      origin: origin ? { warehouseName: origin.name, latitude: origin.latitude, longitude: origin.longitude } : null,
+      channel, vehicle: activeVehicle ? { plate: activeVehicle.plate, type: activeVehicle.type, latitude: activeVehicle.latitude, longitude: activeVehicle.longitude } : null,
+      progressPct, etaMinutes, route, timeline
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/track-recent', async (req, res) => {
+  try {
+    const orders = await prisma.customerOrder.findMany({ orderBy: { createdAt: 'desc' }, take: 8, include: { customer: true } });
+    res.json(orders.map(o => ({ orderNumber: o.orderNumber, customerName: o.customer.name, status: o.status, createdAt: o.createdAt })));
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.get('/api/sales/today', async (req, res) => {
+  try {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const orders = await prisma.customerOrder.findMany({ where: { createdAt: { gte: start, lt: end } }, include: { customer: true }, orderBy: { createdAt: 'desc' } });
+    const ids = orders.flatMap(o => { try { return JSON.parse(o.itemsJson || '[]').map(i => Number(i.productId)).filter(Boolean); } catch { return []; } });
+    const products = await prisma.product.findMany({ where: { id: { in: [...new Set(ids)] } } });
+    const productById = new Map(products.map(p => [p.id, p]));
+    const autoLogs = await prisma.auditLog.findMany({ where: { action: 'YENI_MUSTERI_SIPARISI', createdAt: { gte: start, lt: end } }, select: { details: true } });
+    const todayAutomatedOrders = new Set(automatedOrderNumbers);
+    autoLogs.forEach(log => {
+      const match = String(log.details || '').match(/ORD-[A-Z0-9-]+/i);
+      if (match) todayAutomatedOrders.add(match[0].toLowerCase());
+    });
+    const summarize = order => {
+      let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+      const amount = items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(productById.get(Number(item.productId))?.unitPrice || item.unitPrice || 0), 0);
+      const totalWeight = Number(order.totalWeight || items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.weight || 0), 0));
+      const vehicle = order.assignedVehicleId ? null : null;
+      return { orderNumber: order.orderNumber, customerName: order.customer.name, totalWeight, amount: Number(amount.toFixed(2)), channel: vehicle, createdAt: order.createdAt };
+    };
+    const enriched = await Promise.all(orders.map(async order => {
+      const deliveries = await prisma.delivery.findMany({ where: { OR: [{ orderId: order.id }, ...(order.assignedVehicleId ? [{ vehicleId: order.assignedVehicleId }] : [])] }, include: { vehicle: true } });
+      const drone = deliveries.some(d => d.vehicle.type === 'DRONE');
+      const transfer = deliveries.some(d => d.orderId && d.vehicle.type !== 'DRONE');
+      const row = summarize(order);
+      row.channel = drone ? 'drone' : transfer ? 'aktarma' : deliveries.length ? 'kamyon' : null;
+      row._auto = todayAutomatedOrders.has(String(order.orderNumber || '').toLowerCase());
+      return row;
+    }));
+    const autoCount = enriched.filter(o => o._auto).length;
+    res.json({ count: enriched.length, revenue: Number(enriched.reduce((sum, o) => sum + o.amount, 0).toFixed(2)), autoCount, droneCount: enriched.filter(o => o.channel === 'drone').length, recent: enriched.slice(0, 6).map(({ _auto, ...row }) => row) });
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
 // FAZ 4.5: 3D Kamyon / Konteyner Yükleme Optimizasyonu (3D Bin Packing)
 app.post('/api/optimization/bin-packing-3d', async (req, res) => {
   try {
@@ -2092,6 +2261,92 @@ setInterval(async () => {
   }
 }, 30000);
 
+// Otomatik müşteri satışı ve drone kuyruğu
+const automationState = { autoSales: true, autoDispatch: true, lastSaleAt: null, salesToday: 0 };
+const automatedOrderNumbers = new Set();
+let isAutomatedSaleRunning = false;
+let isDroneDispatchRunning = false;
+let lastAutomatedSaleAttemptAt = 0;
+const dispatchingDroneOrderIds = new Set();
+const getAutomationState = () => ({ ...automationState });
+
+async function createAutomatedCustomerOrder({ customer, warehouse, product, quantity }) {
+  const totalWeight = Number(((product.weight || 2) * quantity).toFixed(1));
+  // Drone'a (doğrudan ya da aktarma merkezi üzerinden) uygun olmayan ağır siparişler, elle girilenler gibi
+  // 'BEKLIYOR' olarak açılır ve Sipariş akışından kamyonla ilerler; aksi halde hiçbir araç onları almaz.
+  const droneEligible = totalWeight <= DRONE_MAX_PAYLOAD_KG;
+  const orderNumber = `ORD-2026-${Date.now().toString().slice(-6)}`;
+  const items = [{ productId: product.id, sku: product.sku, name: product.name, quantity, weight: product.weight || 2, lotNumber: product.lotNumber || 'LOT-FEFO-01', warehouseId: warehouse.id, warehouseName: warehouse.name }];
+  return prisma.$transaction(async tx => {
+    const stock = await tx.product.updateMany({ where: { id: product.id, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } });
+    if (!stock.count) return null;
+    const order = await tx.customerOrder.create({ data: { orderNumber, customerId: customer.id, status: droneEligible ? 'DAGITIMDA' : 'BEKLIYOR', workflowStage: droneEligible ? 'VRP_DAGITIM' : 'SIPARIS_ALINDI', totalWeight, itemsJson: JSON.stringify(items), barcodeCode: `SKU-${orderNumber}`, promisedAt: new Date(Date.now() + 6 * 3600 * 1000) }, include: { customer: true } });
+    await tx.stockMovement.create({ data: { productId: product.id, warehouseId: warehouse.id, type: 'OUT', quantity, unitPrice: product.unitPrice || 150, totalAmount: quantity * (product.unitPrice || 150), lotNumber: product.lotNumber, expiryDate: product.expiryDate, reference: orderNumber, notes: `${customer.name} otomatik siparişi`, performedBy: 'sistem' } });
+    await tx.auditLog.create({ data: { action: 'YENI_MUSTERI_SIPARISI', details: `${customer.name} için ${orderNumber} otomatik siparişi oluşturuldu (${quantity} adet ${product.name}, ${totalWeight} kg).` } });
+    automatedOrderNumbers.add(order.orderNumber);
+    return order;
+  });
+}
+
+async function runAutomaticSale() {
+  if (!automationState.autoSales || simulationSpeed === 0 || isAutomatedSaleRunning) return;
+  const intervalMs = 45000 / Math.max(1, simulationSpeed);
+  if (Date.now() - lastAutomatedSaleAttemptAt < intervalMs) return;
+  lastAutomatedSaleAttemptAt = Date.now();
+  isAutomatedSaleRunning = true;
+  try {
+    const [customers, products] = await Promise.all([prisma.customer.findMany(), prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } })]);
+    const candidates = products.flatMap(product => customers.map(customer => ({ customer, product, km: calculateHaversineDistance(product.warehouse.latitude, product.warehouse.longitude, customer.latitude, customer.longitude) })));
+    const pool = Math.random() < 0.6 ? candidates.filter(x => (x.product.weight || 2) <= DRONE_MAX_PAYLOAD_KG && x.km <= DRONE_MAX_RANGE_KM) : candidates.filter(x => (x.product.weight || 2) * 2 > DRONE_MAX_PAYLOAD_KG);
+    if (!pool.length) return;
+    const selected = pool[Math.floor(Math.random() * pool.length)];
+    const quantity = Math.max(1, Math.min(Math.floor(Math.random() * 2) + 1, selected.product.quantity));
+    const order = await createAutomatedCustomerOrder({ ...selected, warehouse: selected.product.warehouse, quantity });
+    if (!order) return;
+    let mission = order.status === 'DAGITIMDA' ? await tryLaunchDroneDelivery(order, selected.product.warehouse) : null;
+    if (!mission && selected.km > DRONE_MAX_RANGE_KM && order.totalWeight <= DRONE_MAX_PAYLOAD_KG) mission = await tryLaunchHubDelivery(order, selected.product.warehouse);
+    if (mission) await prisma.customerOrder.update({ where: { id: order.id }, data: { assignedVehicleId: mission.drone?.id || mission.vehicle?.id } });
+    // Menzil dışında ve aktarma merkezine de çıkamayan hafif sipariş: drone kuyruğu onu alamaz, Sipariş akışına bırak
+    if (!mission && order.status === 'DAGITIMDA' && selected.km > DRONE_MAX_RANGE_KM) {
+      await prisma.customerOrder.update({ where: { id: order.id }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI' } });
+    }
+    if (mission?.drone) io.emit('drone_assigned', { vehiclePlate: mission.drone.plate, orderNumber: order.orderNumber, customerName: order.customer.name });
+    automationState.lastSaleAt = new Date().toISOString(); automationState.salesToday += 1;
+    io.emit('auto_sale', { orderNumber: order.orderNumber, customerName: order.customer.name, totalWeight: order.totalWeight, channel: mission?.drone ? 'drone' : 'kamyon' });
+    io.emit('data_changed');
+  } catch (error) { console.error('Otomatik satış hatası:', error.message); } finally { isAutomatedSaleRunning = false; }
+}
+setInterval(runAutomaticSale, 1000);
+
+async function dispatchWaitingDroneOrders() {
+  if (!automationState.autoDispatch || simulationSpeed === 0 || isDroneDispatchRunning) return;
+  isDroneDispatchRunning = true;
+  try {
+    const orders = await prisma.customerOrder.findMany({ where: { status: 'DAGITIMDA', assignedVehicleId: null }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
+    for (const order of orders) {
+      if (dispatchingDroneOrderIds.has(order.id)) continue;
+      dispatchingDroneOrderIds.add(order.id);
+      try {
+      let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+      const source = items[0]?.warehouseId ? await prisma.warehouse.findUnique({ where: { id: Number(items[0].warehouseId) } }) : null;
+      if (!source || order.totalWeight > DRONE_MAX_PAYLOAD_KG || calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) > DRONE_MAX_RANGE_KM) continue;
+      let mission = await tryLaunchDroneDelivery(order, source);
+      if (!mission && items[0]?.sku) {
+        const stockWarehouses = await prisma.product.findMany({ where: { sku: items[0].sku, quantity: { gt: 0 } }, include: { warehouse: true } });
+        const alternatives = stockWarehouses.map(p => p.warehouse).filter(w => w.id !== source.id && calculateHaversineDistance(w.latitude, w.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM);
+        for (const warehouse of alternatives) { mission = await tryLaunchDroneDelivery(order, warehouse); if (mission) break; }
+      }
+      if (!mission) continue;
+      const claimed = await prisma.customerOrder.updateMany({ where: { id: order.id, assignedVehicleId: null, status: 'DAGITIMDA' }, data: { assignedVehicleId: mission.drone.id } });
+      if (!claimed.count) continue;
+      io.emit('drone_assigned', { vehiclePlate: mission.drone.plate, orderNumber: order.orderNumber, customerName: order.customer.name });
+      io.emit('data_changed');
+      } finally { dispatchingDroneOrderIds.delete(order.id); }
+    }
+  } catch (error) { console.error('Drone dağıtıcı hatası:', error.message); } finally { isDroneDispatchRunning = false; }
+}
+setInterval(dispatchWaitingDroneOrders, 5000);
+
 // 2. YAPAY ZEKA OTONOM TRANSFER YÖNETİCİSİ (Akıllı Stok Dengeleme & Kısmi İkmal Algoritması)
 async function runAutonomousBalancing() {
   const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
@@ -2248,6 +2503,19 @@ setInterval(async () => {
   try {
     await dispatchWaitingHubOrders();
 
+    const allDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE' }, select: { id: true, status: true } });
+    let batteryChanged = false;
+    for (const drone of allDrones) {
+      const state = getDroneBattery(drone.id);
+      if (drone.status === 'Boşta' && state.batteryPct < 100) {
+        const before = state.batteryPct;
+        state.batteryPct = Math.min(100, state.batteryPct + (100 / 240) * simulationSpeed);
+        state.charging = state.batteryPct < 100;
+        batteryChanged = batteryChanged || Math.floor(before) !== Math.floor(state.batteryPct);
+      } else state.charging = false;
+    }
+    if (batteryChanged) emitDroneBattery();
+
     const activeDeliveries = await prisma.delivery.findMany({ 
       where: { status: 'Yolda' },
       include: { vehicle: true, warehouse: true }
@@ -2264,6 +2532,19 @@ setInterval(async () => {
 
       const currentLng = coordinates[currentPointIndex][0];
       const currentLat = coordinates[currentPointIndex][1];
+
+      if (delivery.vehicle.type === 'DRONE') {
+        const reservation = droneBatteryReservations.get(delivery.vehicle.id) || {
+          deliveryId: delivery.id,
+          requiredBattery: droneMissionConsumption((delivery.distanceKm || 0) / 2),
+          startBattery: getDroneBattery(delivery.vehicle.id).batteryPct
+        };
+        droneBatteryReservations.set(delivery.vehicle.id, reservation);
+        const state = getDroneBattery(delivery.vehicle.id);
+        state.charging = false;
+        state.batteryPct = Math.max(0, reservation.startBattery - reservation.requiredBattery * (currentPointIndex / Math.max(1, delivery.totalSteps)));
+        emitDroneBattery();
+      }
 
       // Akıllı Geofencing
       if (currentPointIndex >= delivery.totalSteps * 0.85 && delivery.currentStep < delivery.totalSteps * 0.85) {
@@ -2316,6 +2597,13 @@ setInterval(async () => {
       });
 
       if (currentPointIndex >= delivery.totalSteps) {
+        if (delivery.vehicle.type === 'DRONE') {
+          const reservation = droneBatteryReservations.get(delivery.vehicle.id);
+          if (reservation) getDroneBattery(delivery.vehicle.id).batteryPct = Math.max(0, reservation.startBattery - reservation.requiredBattery);
+          droneBatteryReservations.delete(delivery.vehicle.id);
+          getDroneBattery(delivery.vehicle.id).charging = false;
+          emitDroneBattery(true);
+        }
         if (delivery.vehicle.plate === '34 ABC 123') {
           // Bolu hattı ana transfer aracı: Kesintisiz canlı simülasyon için rotayı tersine çevirip sürekli hareket halinde tut
           const reversedCoords = [...coordinates].reverse();
@@ -2433,6 +2721,9 @@ setInterval(async () => {
           });
         });
 
+        if (delivery.vehicle.type !== 'DRONE' && delivery.sourceId && !delivery.orderId) {
+          io.emit('stop_unloaded', { vehicleId: delivery.vehicle.id, vehiclePlate: delivery.vehicle.plate, deliveryId: delivery.id, warehouseName: delivery.warehouse.name });
+        }
         if (nextLeg) {
           io.emit('transfer_completed', { vehicleId: delivery.vehicle.id, message: `📦 ${delivery.vehicle.plate}: ${delivery.warehouse.name} durağında yük bırakıldı. Sonraki durak: ${nextLeg.warehouse.name}` });
           const nextRoute = JSON.parse(nextLeg.routeJson).map(c => [c[1], c[0]]);

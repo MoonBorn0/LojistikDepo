@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane } from 'lucide-react';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search } from 'lucide-react';
 import WlpPlanner from './components/WlpPlanner';
 import WarehousePicker from './components/WarehousePicker';
 import CvrpRouter from './components/CvrpRouter';
@@ -12,6 +12,7 @@ import EnterpriseERPView from './components/EnterpriseERPView';
 import LoginView from './components/LoginView';
 import CargoView from './components/CargoView';
 import DroneOpsView from './components/DroneOpsView';
+import TrackOrderView from './components/TrackOrderView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -48,7 +49,8 @@ const NAV = [
   ] },
   { title: 'Envanter ve siparişler', items: [
     { to: '/inventory', label: 'Stok ve transfer', icon: Package },
-    { to: '/erp', label: 'Sipariş ve tedarik', icon: Layers }
+    { to: '/erp', label: 'Sipariş ve tedarik', icon: Layers },
+    { to: '/track', label: 'Sipariş takibi', icon: Search }
   ] },
   { title: 'Planlama', items: [
     { to: '/cvrp', label: 'Rota ve yükleme', icon: Navigation2 },
@@ -262,6 +264,8 @@ function App() {
               <Route path="/erp" element={<EnterpriseERPView role={role} />} />
               <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
             <Route path="/cargo" element={<CargoView />} />
+            <Route path="/track" element={<TrackOrderView />} />
+            <Route path="/track/:orderNumber" element={<TrackOrderView />} />
             <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
               <Route path="/inventory" element={<Inventory role={role} />} />
               <Route path="/alerts" element={<Alerts />} />
