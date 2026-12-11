@@ -3654,6 +3654,8 @@ setInterval(async () => {
         status: 'Transferde',
         weather: currentWeatherData
       });
+      // Konum veritabanına da yazılır: sayfalar /api/vehicles ile yenilendiğinde araç çıkış noktasına sıçramasın
+      await prisma.vehicle.update({ where: { id: delivery.vehicle.id }, data: { latitude: currentLat, longitude: currentLng } });
 
       if (currentPointIndex >= delivery.totalSteps) {
         if (delivery.vehicle.type === 'DRONE') {
