@@ -316,6 +316,21 @@ function LiveMap({ activeRoutes }) {
     fetch(`${API_URL}/api/simulation`).then(res => res.json()).then(data => setSimSpeed(data.speed)).catch(() => {});
     fetch(`${API_URL}/api/road-closures`).then(res => res.json()).then(data => setClosures(data)).catch(() => {});
     fetch(`${API_URL}/api/no-fly-zones`).then(res => (res.ok ? res.json() : [])).then(data => { if (Array.isArray(data)) setNoFlyZones(data); }).catch(() => {});
+    // Kutu yalnızca canlı olaylarla dolarsa sayfa açılınca boş kalır; son teslimatları kayıttan yükle.
+    fetch(`${API_URL}/api/drones/overview`).then(res => (res.ok ? res.json() : null)).then(data => {
+      if (!Array.isArray(data?.history)) return;
+      const loaded = data.history.slice(0, 5).map(h => {
+        const m = /^\W*(\S+?),\s*(?:(\S+) siparişini|demo paketini) (.+) noktasına bıraktı/.exec(h.details || '');
+        return {
+          id: `log-${h.id}`,
+          vehiclePlate: m?.[1] || 'IHA',
+          customerName: m?.[3] || 'Müşteri',
+          orderNumber: m?.[2] || '',
+          time: new Date(h.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        };
+      });
+      setDroneDeliveries(prev => (prev.length ? prev : loaded));
+    }).catch(() => {});
     const handleSpeed = (data) => setSimSpeed(data.speed);
     const handleNoFlyZones = (list) => { if (Array.isArray(list)) setNoFlyZones(list); };
     const handleDroneDropped = (data) => {
