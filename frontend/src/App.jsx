@@ -72,6 +72,7 @@ function App() {
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
   const [collapsed, setCollapsed] = useState(localStorage.getItem('sidebarCollapsed') === '1');
+  const [simClock, setSimClock] = useState(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -94,6 +95,21 @@ function App() {
         }
       })
       .catch(() => {});
+
+    fetch(`${API_URL}/api/simulation`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data?.clock && typeof data.clock === 'object' && data.clock.label) {
+          setSimClock(data.clock);
+        }
+      })
+      .catch(() => {});
+
+    const handleSimClock = (clock) => {
+      if (clock && typeof clock === 'object' && clock.label) {
+        setSimClock(clock);
+      }
+    };
 
     const handleNewSale = (data) => {
       toast.success(`${stripEmoji(data.message)} (+₺${data.profit.toLocaleString('tr-TR')})`, { duration: 5000 });
@@ -156,8 +172,10 @@ function App() {
     socket.on('hub_handoff', handleHubHandoff);
     socket.on('route_rerouted', handleRouteRerouted);
     socket.on('vehicle_breakdown', handleVehicleBreakdown);
+    socket.on('sim_clock', handleSimClock);
 
     return () => {
+      socket.off('sim_clock', handleSimClock);
       socket.off('drone_dropped', handleDroneDropped);
       socket.off('hub_handoff', handleHubHandoff);
       socket.off('route_rerouted', handleRouteRerouted);
@@ -220,9 +238,32 @@ function App() {
             <div className="brand-mark"><Truck size={17} /></div>
             <div className="brand-text">
               <strong>MoonBorn Logistics</strong>
-              <span>Operasyon merkezi</span>
+              <span
+                title={simClock?.label ? `Simülasyon saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}` : undefined}
+                style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {simClock?.label
+                  ? `Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`
+                  : 'Operasyon merkezi'}
+              </span>
             </div>
           </div>
+          {collapsed && simClock?.label && (
+            <div
+              className="mono"
+              title={`Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`}
+              style={{
+                textAlign: 'center',
+                fontSize: '0.6875rem',
+                color: 'var(--text-2)',
+                padding: '6px 4px',
+                borderBottom: '1px solid var(--line)',
+                fontWeight: 500
+              }}
+            >
+              {simClock.label}
+            </div>
+          )}
 
           {NAV.map(group => (
             <div className="nav-group" key={group.title}>
@@ -978,6 +1019,8 @@ function Alerts() {
   const [alerts, setAlerts] = useState([]);
   const [coldAlarms, setColdAlarms] = useState([]);
   const [driverWarnings, setDriverWarnings] = useState([]);
+  const [maintenanceWarnings, setMaintenanceWarnings] = useState([]);
+  const [replenishmentWarnings, setReplenishmentWarnings] = useState([]);
 
   const formatHours = (hours) => {
     const n = Number(hours);
@@ -991,17 +1034,16 @@ function Alerts() {
   };
 
   useEffect(() => {
+    const authHeader = () => ({ 'Authorization': `Bearer ${localStorage.getItem('token')}` });
     const loadAlerts = () => {
-      fetch(`${API_URL}/api/alerts`).then(res => res.json()).then(data => setAlerts(data));
+      fetch(`${API_URL}/api/alerts`).then(res => res.json()).then(data => setAlerts(data)).catch(() => {});
     };
     const applyColdChain = (list) => {
       if (!Array.isArray(list)) return;
       setColdAlarms(list.filter(item => item && item.alarm));
     };
     const loadColdChain = () => {
-      fetch(`${API_URL}/api/cold-chain`, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
-      })
+      fetch(`${API_URL}/api/cold-chain`, { headers: authHeader() })
         .then(res => (res.ok ? res.json() : null))
         .then(applyColdChain)
         .catch(() => {});
@@ -1011,23 +1053,55 @@ function Alerts() {
       setDriverWarnings(list.filter(item => item && (item.restType === 'GUNLUK' || Number(item.drivingHours) >= 8)));
     };
     const loadDriverHours = () => {
-      fetch(`${API_URL}/api/drivers/hours`, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
-      })
+      fetch(`${API_URL}/api/drivers/hours`, { headers: authHeader() })
         .then(res => (res.ok ? res.json() : null))
         .then(applyDriverHours)
         .catch(() => {});
     };
+    const applyMaintenance = (list) => {
+      if (!Array.isArray(list)) return;
+      setMaintenanceWarnings(list.filter(item => item && item.status !== 'Bakımda' && (item.due || item.overdue)));
+    };
+    const loadMaintenance = () => {
+      fetch(`${API_URL}/api/maintenance`, { headers: authHeader() })
+        .then(res => (res.ok ? res.json() : null))
+        .then(applyMaintenance)
+        .catch(() => {});
+    };
+    const onMaintenanceChanged = (payload) => {
+      if (Array.isArray(payload)) applyMaintenance(payload);
+      else loadMaintenance();
+    };
+    const loadReplenishment = () => {
+      fetch(`${API_URL}/api/replenishment/forecast`, { headers: authHeader() })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (!Array.isArray(data)) return;
+          setReplenishmentWarnings(data.filter(item => item && item.status === 'TUKENIYOR'));
+        })
+        .catch(() => {});
+    };
+    const onDataChanged = () => {
+      loadAlerts();
+      loadMaintenance();
+      loadReplenishment();
+    };
     loadAlerts();
     loadColdChain();
     loadDriverHours();
-    socket.on('data_changed', loadAlerts);
+    loadMaintenance();
+    loadReplenishment();
+    socket.on('data_changed', onDataChanged);
     socket.on('cold_chain', applyColdChain);
     socket.on('driver_hours', applyDriverHours);
+    socket.on('maintenance_changed', onMaintenanceChanged);
+    socket.on('auto_purchase', loadReplenishment);
     return () => {
-      socket.off('data_changed', loadAlerts);
+      socket.off('data_changed', onDataChanged);
       socket.off('cold_chain', applyColdChain);
       socket.off('driver_hours', applyDriverHours);
+      socket.off('maintenance_changed', onMaintenanceChanged);
+      socket.off('auto_purchase', loadReplenishment);
     };
   }, []);
 
@@ -1109,6 +1183,72 @@ function Alerts() {
               </div>
             );
           })}
+        </div>
+      )}
+      {maintenanceWarnings.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          {maintenanceWarnings.map(m => {
+            const kmSince = Number(m.kmSinceService);
+            const interval = Number(m.serviceIntervalKm);
+            const diff = Number.isFinite(kmSince) && Number.isFinite(interval) ? Math.round(interval - kmSince) : null;
+            const isOverdue = Boolean(m.overdue) || (diff !== null && diff <= 0);
+            const kmVal = diff !== null ? Math.abs(diff).toLocaleString('tr-TR') : '0';
+            return (
+              <div
+                key={`maint-${m.vehicleId ?? m.plate}`}
+                role="alert"
+                className="panel"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                  padding: '12px 16px',
+                  borderColor: 'var(--warn)',
+                  borderLeft: '3px solid var(--warn)',
+                  background: 'var(--warn-soft)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
+                  <Plate value={m.plate} />
+                  <span>
+                    {isOverdue ? `bakımı ${kmVal} km geçti` : `bakıma ${kmVal} km kaldı`}
+                  </span>
+                </div>
+                <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {replenishmentWarnings.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          {replenishmentWarnings.map(r => (
+            <div
+              key={`rep-${r.productId ?? r.sku}-${r.warehouseName || ''}`}
+              role="alert"
+              className="panel"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+                padding: '12px 16px',
+                borderColor: 'var(--warn)',
+                borderLeft: '3px solid var(--warn)',
+                background: 'var(--warn-soft)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
+                <span>
+                  {r.name}{r.warehouseName ? ` (${r.warehouseName})` : ''} {formatBound(r.daysOfCover)} günde biter; tedarik {formatBound(r.leadTimeDays)} gün
+                </span>
+              </div>
+              <Link to="/erp" className="btn btn-sm">Tedarikte aç</Link>
+            </div>
+          ))}
         </div>
       )}
       {alerts.length === 0 ? (

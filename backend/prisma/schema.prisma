@@ -89,6 +89,10 @@ model Vehicle {
   continuousHours Float   @default(0.0)    // Son moladan beri kesintisiz sürüş, saat
   restRemainingH Float    @default(0.0)    // Devam eden mola/dinlenmenin kalan süresi, saat
   restType     String?                     // MOLA (45 dk) veya GUNLUK (11 sa)
+  kmSinceService        Float     @default(0.0)    // Son bakımdan beri kat edilen yol, km
+  serviceIntervalKm     Float     @default(3000.0) // Bakım aralığı, km (kamyon 3000, drone 300, uçak 20000)
+  maintenanceRemainingH Float     @default(0.0)    // Süren bakımın kalan süresi, simülasyon saati (0 = elle onarım bekler)
+  lastServiceAt         DateTime?                  // Son bakımın bittiği simülasyon zamanı
   status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
   batteryPct   Float      @default(100) // Drone batarya yüzdesi (diğer araçlarda kullanılmaz)
   refrigerated Boolean    @default(false) // Frigorifik (soğutmalı) araç
@@ -118,6 +122,11 @@ model Delivery {
   isReturn      Boolean   @default(false) // Kamyonun son müşteri durağından en yakın depoya boş dönüşü
   orderId       Int?      // Aktarma merkezi seferinde taşınan müşteri siparişi
   customerId    Int?      // Kamyonla müşteri dağıtımı: bu durakta teslim edilen müşteri (warehouseId çıkış deposudur)
+  returnRequestId Int?    // İade alım durağı: bu durakta müşteriden alınan iade
+  windowStart   Int?      // Durağın teslimat saat aralığı (dakika), müşteriden kopyalanır
+  windowEnd     Int?
+  plannedArrivalAt DateTime? // Planlanan varış (simülasyon zamanı)
+  arrivedSimAt  DateTime? // Gerçekleşen varış (simülasyon zamanı)
 
   createdAt     DateTime  @default(now())
   departedAt    DateTime  @default(now())
@@ -141,6 +150,8 @@ model Customer {
   latitude  Float
   longitude Float
   demand    Float           @default(50.0) // Talep miktarı (kg)
+  windowStart Int?          // Teslimat saat aralığı başlangıcı, gece yarısından dakika (ör. 540 = 09:00)
+  windowEnd   Int?          // Teslimat saat aralığı bitişi, dakika
   orders    CustomerOrder[]
 }
 
@@ -160,6 +171,7 @@ model CustomerOrder {
   isInFull          Boolean   @default(true)
   promisedAt        DateTime?
   deliveredAt       DateTime?
+  simAt             DateTime? // Siparişin verildiği simülasyon zamanı (talep tahmini için)
   createdAt         DateTime  @default(now())
 
   @@index([status])
@@ -218,6 +230,7 @@ model PurchaseOrder {
   lotNumber    String?
   expiryDate   DateTime?
   expectedDate DateTime?
+  expectedSimAt DateTime? // Simülasyon saatine göre beklenen teslim (talebe göre yenileme)
   receivedAt   DateTime?
   createdAt    DateTime  @default(now())
 
@@ -232,7 +245,9 @@ model PurchaseOrder {
 // Kritik Stok & SKT Bildirim Kayıtları (E-posta / Telegram)
 model NotificationLog {
   id        Int      @id @default(autoincrement())
-  channel   String   // TELEGRAM, EMAIL, WEBHOOK
+  channel   String   // TELEGRAM, EMAIL, WEBHOOK, SMS (müşteri bildirimi, simüle)
+  orderId   Int?     // Müşteri bildiriminin ait olduğu sipariş
+  simAt     DateTime? // Bildirimin gönderildiği simülasyon zamanı
   recipient String
   subject   String
   message   String
@@ -262,4 +277,27 @@ model User {
   email          String?
   telegramChatId String?
   createdAt      DateTime @default(now())
+}
+
+// Müşteri iadesi: kamyon seferine alım durağı olarak eklenir, depoya dönünce stoka girer
+model ReturnRequest {
+  id          Int       @id @default(autoincrement())
+  returnNumber String
+  orderId     Int
+  customerId  Int
+  warehouseId Int       // İadenin götürüleceği depo (siparişin çıkış deposu); stok, kamyonun döndüğü depoya girer
+  itemsJson   String    @db.Text // İade edilen ürünler (siparişin itemsJson biçiminde)
+  totalWeight Float     @default(0.0)
+  reason      String
+  status      String    @default("TALEP") // TALEP, PLANLANDI, ARACTA, DEPODA, IPTAL
+  isAuto      Boolean   @default(false)
+  vehicleId   Int?
+  receivedWarehouseId Int?
+  createdAt   DateTime  @default(now())
+  simAt       DateTime?
+  pickedUpAt  DateTime?
+  receivedAt  DateTime?
+
+  @@index([status])
+  @@index([orderId])
 }

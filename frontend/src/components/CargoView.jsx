@@ -300,15 +300,28 @@ function StopTimeline({ completedStops, stops, stopCounts, selectedStop, onSelec
                 <span>
                   <span style={{ color, fontWeight: 600 }}>{stopNum}.</span> durak
                 </span>
+                {s.isPickup && (
+                  <span className="badge badge-warn" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
+                    Alım
+                  </span>
+                )}
                 {s.customerName && (
                   <span className="badge badge-info" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
                     Müşteri
                   </span>
                 )}
                 <span>· {s.customerName || s.warehouseName}</span>
-                {boxes > 0 && <span className="muted">· {boxes} koli</span>}
+                {boxes > 0 ? (
+                  <span className="muted">· {boxes} koli</span>
+                ) : s.isPickup ? (
+                  <span className="muted">· iade alımı</span>
+                ) : null}
               </div>
-              <span className="badge badge-ok">{clock ? `Boşaltıldı · ${clock}` : 'Boşaltıldı'}</span>
+              <span className="badge badge-ok">
+                {clock
+                  ? `${s.isPickup ? 'Alındı' : 'Boşaltıldı'} · ${clock}`
+                  : (s.isPickup ? 'Alındı' : 'Boşaltıldı')}
+              </span>
             </div>
           </div>
         );
@@ -367,12 +380,19 @@ function StopTimeline({ completedStops, stops, stopCounts, selectedStop, onSelec
                 <span>
                   <span style={{ color, fontWeight: 600 }}>{stopNum}.</span> durak
                 </span>
+                {s.isPickup && (
+                  <span className="badge badge-warn" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
+                    Alım
+                  </span>
+                )}
                 {s.customerName && (
                   <span className="badge badge-info" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
                     Müşteri
                   </span>
                 )}
-                <span>· {s.customerName || s.warehouseName} · {boxes} koli</span>
+                <span>
+                  · {s.customerName || s.warehouseName} · {boxes > 0 ? `${boxes} koli` : (s.isPickup ? 'iade alımı' : '0 koli')}
+                </span>
               </span>
               {isUnloading ? (
                 <span className="badge badge-warn">Boşaltılıyor…</span>
@@ -817,6 +837,12 @@ export default function CargoView() {
                 const isCustomerTrip =
                   tripDeliveries.some(d => d.customerId != null || Boolean(d.customerName)) ||
                   (planMatches && [...stops, ...completedStops].some(s => Boolean(s.customerName || s.customerId)));
+                const nonReturnDeliveries = tripDeliveries.filter(d => !d.isReturn);
+                const nonReturnPlanStops = planMatches ? [...stops, ...completedStops].filter(s => !s.isReturn) : [];
+                const isPickupOnlyTrip = !current?.isReturn && (
+                  (nonReturnPlanStops.length > 0 && nonReturnPlanStops.every(s => Boolean(s.isPickup))) ||
+                  (nonReturnPlanStops.length === 0 && nonReturnDeliveries.length > 0 && nonReturnDeliveries.every(d => Boolean(d.isPickup)))
+                );
                 const currentPlanStop = planMatches
                   ? (stops.find(s => s.status === 'Yolda') || stops[0])
                   : null;
@@ -840,10 +866,10 @@ export default function CargoView() {
                     </div>
                     <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span
-                        className={`badge ${isCustomerTrip && !current?.isReturn ? 'badge-info' : ''}`}
+                        className={`badge ${current?.isReturn ? '' : isPickupOnlyTrip ? 'badge-warn' : isCustomerTrip ? 'badge-info' : ''}`}
                         style={{ height: 18, padding: '0 6px', fontSize: 11 }}
                       >
-                        {current?.isReturn ? 'Depoya dönüş · boş' : isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
+                        {current?.isReturn ? 'Depoya dönüş · boş' : isPickupOnlyTrip ? 'İade alımı' : isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
                       </span>
                     </div>
                     <div style={{ marginTop: 6, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

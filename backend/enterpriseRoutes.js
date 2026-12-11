@@ -341,7 +341,7 @@ async function receivePurchaseOrder(prisma, poId, performedBy = 'sistem') {
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
  */
-function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery }) {
+function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery, simNow }) {
 
   // =========================================================
   // 1. STOK HAREKET DEFTERİ (StockMovement: IN / OUT / TRANSFER / SALE / ADJUST)
@@ -743,7 +743,8 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           totalWeight,
           itemsJson: JSON.stringify(items),
           barcodeCode: `SKU-${orderNumber}`,
-          promisedAt: new Date(Date.now() + 6 * 3600 * 1000)
+          promisedAt: new Date(Date.now() + 6 * 3600 * 1000),
+          simAt: simNow()
         },
         include: { customer: true }
       });
@@ -1192,6 +1193,43 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
     } catch (error) {
       return sendProblem(res, 400, 'Bildirim Gönderilemedi', error.message, req);
     }
+  });
+
+  app.post('/api/returns', authenticateToken, async (req, res) => {
+    try {
+      const orderId = toPositiveInt(req.body.orderId, 'sipariş');
+      const reason = String(req.body.reason || '').trim();
+      const order = await prisma.customerOrder.findUnique({ where: { id: orderId }, include: { customer: true } });
+      if (!order || order.status !== 'TESLIM_EDILDI') return sendProblem(res, 400, 'İade açılamadı', 'Yalnızca teslim edilmiş siparişler için iade talebi açılabilir.', req);
+      const open = await prisma.returnRequest.findFirst({ where: { orderId, status: { not: 'IPTAL' } } });
+      if (open) return sendProblem(res, 400, 'İade açılamadı', 'Bu sipariş için zaten açık bir iade talebi var.', req);
+      let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
+      const warehouseId = Number(items[0]?.warehouseId);
+      if (!warehouseId) return sendProblem(res, 400, 'İade açılamadı', 'Sipariş çıkış deposu bulunamadı.', req);
+      const totalWeight = Number(order.totalWeight || items.reduce((s, i) => s + Number(i.quantity ?? i.qty ?? 0) * Number(i.weight || 0), 0));
+      const returnNumber = `RET-2026-${String(Date.now()).slice(-6)}`;
+      const request = await prisma.returnRequest.create({ data: { returnNumber, orderId, customerId: order.customerId, warehouseId, itemsJson: JSON.stringify(items), totalWeight, reason: reason || 'Müşteri iadesi', simAt: simNow() } });
+      const message = `${returnNumber} iade talebiniz alındı.`;
+      await prisma.notificationLog.create({ data: { channel: 'SMS', recipient: order.customer.name, subject: 'IADE_TALEBI', message, status: 'SIMULATED', orderId, simAt: simNow() } });
+      await prisma.auditLog.create({ data: { action: 'IADE_TALEBI', details: `${order.orderNumber || orderId} için ${returnNumber} iade talebi açıldı.` } });
+      io.emit('customer_notification', { orderNumber: order.orderNumber, customerName: order.customer.name, type: 'IADE_TALEBI', message }); io.emit('return_changed'); io.emit('data_changed');
+      res.json(request);
+    } catch (error) { return sendProblem(res, 400, 'İade açılamadı', error.message, req); }
+  });
+
+  app.get('/api/returns', authenticateToken, async (req, res) => {
+    try {
+      const rows = await prisma.returnRequest.findMany({ orderBy: { id: 'desc' } });
+      const ids = [...new Set(rows.flatMap(r => [r.customerId, r.warehouseId, r.receivedWarehouseId, r.vehicleId].filter(Boolean)))];
+      const [customers, warehouses, vehicles, orders] = await Promise.all([prisma.customer.findMany({ where: { id: { in: rows.map(r => r.customerId) } } }), prisma.warehouse.findMany({ where: { id: { in: rows.flatMap(r => [r.warehouseId, r.receivedWarehouseId].filter(Boolean)) } } }), prisma.vehicle.findMany({ where: { id: { in: rows.map(r => r.vehicleId).filter(Boolean) } } }), prisma.customerOrder.findMany({ where: { id: { in: rows.map(r => r.orderId) } }, select: { id: true, orderNumber: true } })]);
+      const cm = new Map(customers.map(x => [x.id, x.name])), wm = new Map(warehouses.map(x => [x.id, x.name])), vm = new Map(vehicles.map(x => [x.id, x.plate])), om = new Map(orders.map(x => [x.id, x.orderNumber]));
+      res.json(rows.map(r => ({ id: r.id, returnNumber: r.returnNumber, orderNumber: om.get(r.orderId), customerName: cm.get(r.customerId), warehouseName: wm.get(r.warehouseId), receivedWarehouseName: wm.get(r.receivedWarehouseId) || null, reason: r.reason, status: r.status, isAuto: r.isAuto, vehiclePlate: vm.get(r.vehicleId) || null, totalWeight: r.totalWeight, itemsJson: r.itemsJson, createdAt: r.createdAt, pickedUpAt: r.pickedUpAt, receivedAt: r.receivedAt })));
+    } catch (error) { return sendProblem(res, 500, 'İadeler alınamadı', error.message, req); }
+  });
+
+  app.post('/api/returns/:id/cancel', authenticateToken, async (req, res) => {
+    try { const id = toPositiveInt(req.params.id, 'iade'); const result = await prisma.returnRequest.updateMany({ where: { id, status: 'TALEP' }, data: { status: 'IPTAL' } }); if (!result.count) return sendProblem(res, 400, 'İade iptal edilemedi', 'İade yalnızca TALEP durumundayken iptal edilebilir.', req); io.emit('return_changed'); io.emit('data_changed'); res.json({ success: true }); }
+    catch (error) { return sendProblem(res, 400, 'İade iptal edilemedi', error.message, req); }
   });
 }
 

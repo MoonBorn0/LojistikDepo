@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, Polyline, Tooltip, useMap } from 'react-leaflet';
+import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import {
@@ -17,6 +18,37 @@ import {
 } from './ui';
 
 const DEFAULT_CENTER = [39.0, 35.2];
+
+const RETURN_REASONS = [
+  'Hasarlı ürün',
+  'Yanlış ürün',
+  'Eksik parça',
+  'Müşteri vazgeçti'
+];
+
+const RETURN_STATUS_META = {
+  TALEP: { label: 'Talep alındı', badgeClass: 'badge badge-warn' },
+  PLANLANDI: { label: 'Alım planlandı', badgeClass: 'badge badge-info' },
+  ARACTA: { label: 'Araçta', badgeClass: 'badge badge-info' },
+  DEPODA: { label: 'Depoya ulaştı', badgeClass: 'badge badge-ok' },
+  IPTAL: { label: 'İptal', badgeClass: 'badge' }
+};
+
+const WINDOW_STATUS_META = {
+  ZAMANINDA: { label: 'Zamanında', badgeClass: 'badge badge-ok' },
+  GEC: { label: 'Geç', badgeClass: 'badge badge-crit' },
+  BEKLIYOR: { label: 'Bekliyor', badgeClass: 'badge' }
+};
+
+function formatTimeOrClock(value) {
+  if (!value) return '';
+  const raw = String(value).trim();
+  const hhmm = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw);
+  if (hhmm) return `${hhmm[1].padStart(2, '0')}:${hhmm[2]}`;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+}
 
 // Müşteri noktası işareti: her render'da yeniden üretilmesin diye bileşen dışında tek kez oluşturulur
 const CUSTOMER_ICON = L.divIcon({
@@ -196,10 +228,15 @@ export default function TrackOrderView() {
   const [notFound, setNotFound] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [returnReason, setReturnReason] = useState(RETURN_REASONS[0]);
+  const [returnBusy, setReturnBusy] = useState(false);
   const plateToIdRef = useRef({});
 
   useEffect(() => {
     setQuery(activeOrderNo);
+    setShowReturnForm(false);
+    setReturnReason(RETURN_REASONS[0]);
   }, [activeOrderNo]);
 
   useEffect(() => {
@@ -311,11 +348,27 @@ export default function TrackOrderView() {
       });
     };
 
+    const onCustomerNotification = (payload) => {
+      if (!activeOrderNo) return;
+      if (!payload?.orderNumber || String(payload.orderNumber).trim() === activeOrderNo) {
+        scheduleLoad();
+      }
+    };
+
+    const onReturnChanged = (payload) => {
+      if (!activeOrderNo) return;
+      if (!payload?.orderNumber || String(payload.orderNumber).trim() === activeOrderNo) {
+        scheduleLoad();
+      }
+    };
+
     socket.on('location_updated', onLocation);
     socket.on('data_changed', scheduleLoad);
     socket.on('drone_dropped', scheduleLoad);
     socket.on('truck_dispatch', scheduleLoad);
     socket.on('truck_delivered', scheduleLoad);
+    socket.on('customer_notification', onCustomerNotification);
+    socket.on('return_changed', onReturnChanged);
 
     return () => {
       cancelled = true;
@@ -325,6 +378,8 @@ export default function TrackOrderView() {
       socket.off('drone_dropped', scheduleLoad);
       socket.off('truck_dispatch', scheduleLoad);
       socket.off('truck_delivered', scheduleLoad);
+      socket.off('customer_notification', onCustomerNotification);
+      socket.off('return_changed', onReturnChanged);
     };
   }, [activeOrderNo, reloadSeq]);
 
@@ -344,6 +399,38 @@ export default function TrackOrderView() {
   const handleSubmit = (e) => {
     e.preventDefault();
     goToOrder(query);
+  };
+
+  const handleReturnSubmit = async (e) => {
+    e.preventDefault();
+    const targetOrderId = order?.id ?? order?.orderId;
+    if (targetOrderId == null || returnBusy) return;
+    setReturnBusy(true);
+    try {
+      const token = localStorage.getItem('token');
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+      const res = await fetch(`${API_URL}/api/returns`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ orderId: targetOrderId, reason: returnReason })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.title || data.error || 'İade talebi oluşturulamadı.');
+      } else {
+        toast.success(data.message || (data.returnNumber ? `İade talebi oluşturuldu (${data.returnNumber}).` : 'İade talebi oluşturuldu.'));
+        setShowReturnForm(false);
+        setReturnReason(RETURN_REASONS[0]);
+        setReloadSeq(s => s + 1);
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setReturnBusy(false);
+    }
   };
 
   const routePositions = useMemo(() => normalizeRoute(order?.route), [order?.route]);
@@ -385,6 +472,13 @@ export default function TrackOrderView() {
 
   const timeline = Array.isArray(order?.timeline) ? order.timeline : [];
   const nextStepIdx = timeline.findIndex(step => !step.done);
+  const hasWindow = Boolean(order?.window && (order.window.start || order.window.end));
+  const windowMeta = order?.windowStatus ? WINDOW_STATUS_META[order.windowStatus] : null;
+  const orderNotifications = Array.isArray(order?.notifications) ? order.notifications : [];
+  const returnReq = order?.returnRequest && typeof order.returnRequest === 'object' ? order.returnRequest : null;
+  const returnReqMeta = returnReq ? (RETURN_STATUS_META[returnReq.status] || { label: returnReq.status || '—', badgeClass: 'badge' }) : null;
+  const returnOrderId = order?.id ?? order?.orderId ?? null;
+  const canRequestReturn = Boolean(isDelivered && !returnReq && returnOrderId != null);
 
   return (
     <div>
@@ -511,6 +605,27 @@ export default function TrackOrderView() {
                 {order.customer?.name && <span>· {order.customer.name}</span>}
                 {order.origin?.warehouseName && <span>· Çıkış: {order.origin.warehouseName}</span>}
               </div>
+              {hasWindow && (
+                <div style={{ fontSize: '0.8125rem', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span>
+                    Teslimat aralığı{' '}
+                    <span className="mono" style={{ fontWeight: 500 }}>
+                      {formatTimeOrClock(order.window.start)}–{formatTimeOrClock(order.window.end)}
+                    </span>
+                  </span>
+                  {(order.plannedArrival || (!order.arrivedSim && order.etaSim)) && (
+                    <span className="muted">
+                      · Planlanan <span className="mono">{formatTimeOrClock(order.plannedArrival || order.etaSim)}</span>
+                    </span>
+                  )}
+                  {order.arrivedSim && (
+                    <span className="muted">
+                      · Varış <span className="mono">{formatTimeOrClock(order.arrivedSim)}</span>
+                    </span>
+                  )}
+                  {windowMeta && <span className={windowMeta.badgeClass}>{windowMeta.label}</span>}
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -701,6 +816,111 @@ export default function TrackOrderView() {
               )}
             </div>
           </div>
+
+          {(returnReq || canRequestReturn) && (
+            <div className="panel" style={{ marginTop: '16px' }}>
+              <div className="panel-header" style={{ marginBottom: showReturnForm || returnReq ? '12px' : 0, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <h2>İade durumu</h2>
+                  {returnReqMeta && <span className={returnReqMeta.badgeClass}>{returnReqMeta.label}</span>}
+                </div>
+                {canRequestReturn && !showReturnForm && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setShowReturnForm(true);
+                      setReturnReason(RETURN_REASONS[0]);
+                    }}
+                  >
+                    İade talebi
+                  </button>
+                )}
+              </div>
+
+              {returnReq && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '0.8125rem' }}>
+                  {returnReq.returnNumber && <span className="mono" style={{ fontWeight: 600 }}>{returnReq.returnNumber}</span>}
+                  {returnReq.reason && <span>{returnReq.reason}</span>}
+                  {returnReq.pickedUpAt && (
+                    <span className="muted">· Alındı: <span className="mono">{formatDateTime(returnReq.pickedUpAt)}</span></span>
+                  )}
+                  {returnReq.receivedAt && (
+                    <span className="muted">· Depoda: <span className="mono">{formatDateTime(returnReq.receivedAt)}</span></span>
+                  )}
+                </div>
+              )}
+
+              {canRequestReturn && showReturnForm && (
+                <form
+                  onSubmit={handleReturnSubmit}
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
+                >
+                  <label htmlFor="track-return-reason">Gerekçe</label>
+                  <select
+                    id="track-return-reason"
+                    value={returnReason}
+                    onChange={e => setReturnReason(e.target.value)}
+                    style={{ minHeight: '30px', padding: '4px 8px', fontSize: '0.8125rem' }}
+                  >
+                    {RETURN_REASONS.map(reason => (
+                      <option key={reason} value={reason}>{reason}</option>
+                    ))}
+                  </select>
+                  <button type="submit" className="btn btn-sm btn-primary" disabled={returnBusy}>
+                    {returnBusy ? 'Gönderiliyor...' : 'Talebi gönder'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={returnBusy}
+                    onClick={() => setShowReturnForm(false)}
+                  >
+                    Vazgeç
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {orderNotifications.length > 0 && (
+            <div className="panel" style={{ padding: 0, marginTop: '16px' }}>
+              <div
+                className="panel-header"
+                style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
+              >
+                <h2>Müşteriye gönderilen bildirimler</h2>
+                <span className="panel-sub">{orderNotifications.length} bildirim</span>
+              </div>
+              <div>
+                {orderNotifications.map((n, idx) => {
+                  const clock = n?.time || formatTimeOrClock(n?.simAt);
+                  return (
+                    <div
+                      key={`${n?.simAt || n?.time || 'n'}-${idx}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 16px',
+                        borderBottom: idx === orderNotifications.length - 1 ? 'none' : '1px solid var(--line)',
+                        fontSize: '0.8125rem',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <span className="mono muted" style={{ fontSize: '0.75rem', minWidth: '42px' }}>
+                        {clock || '—'}
+                      </span>
+                      <span className="badge badge-info">SMS</span>
+                      <span style={{ color: 'var(--text-1)', flex: '1 1 200px' }}>
+                        {stripEmoji(n?.message) || '—'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -183,6 +183,14 @@ function exportCsv(report, fallbackDate) {
   const drone = report?.drone || {};
   const procurement = report?.procurement || {};
   const coldChain = report?.coldChain || {};
+  const returns = report?.returns;
+  const maintenance = report?.maintenance;
+  const hasReturns = Boolean(
+    returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
+  );
+  const hasMaintenance = Boolean(
+    maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
   const hourly = Array.isArray(report?.hourly) ? report.hourly : [];
@@ -215,12 +223,32 @@ function exportCsv(report, fallbackDate) {
     ['Teslimat', 'OTIF', fmtPct(deliveries.otifPct)],
     ['Teslimat', 'Zamanında teslimat', fmtPct(deliveries.onTimePct)],
     ['Teslimat', 'Tam teslimat', fmtPct(deliveries.inFullPct)],
+    ...(isFiniteNum(deliveries.windowCompliancePct)
+      ? [
+          ['Teslimat', 'Saat aralığına uyum', fmtPct(deliveries.windowCompliancePct)],
+          ...(isFiniteNum(deliveries.windowStops)
+            ? [['Teslimat', 'Saat aralıklı durak', fmtInt(deliveries.windowStops)]]
+            : [])
+        ]
+      : []),
     ['Drone', 'Görev sayısı', fmtInt(drone.missions)],
     ['Drone', 'Ortalama batarya kullanımı', fmtPct(drone.avgBatteryUsePct)],
     ['Drone', 'Hava nedeniyle bekleme', fmtInt(drone.weatherBlocks)],
     ['Soğuk zincir', 'Alarm sayısı', fmtInt(coldChain.alarms)],
     ['Soğuk zincir', 'En yüksek dorse sıcaklığı', fmtTemp(coldChain.maxTempC)],
     ['Soğuk zincir', 'Soğuk yüklü sefer', fmtInt(coldChain.tripsWithColdCargo)],
+    ...(hasReturns
+      ? [
+          ['İadeler', 'Açılan iade', fmtInt(returns.opened)],
+          ['İadeler', 'Depoya ulaşan iade', fmtInt(returns.received)]
+        ]
+      : []),
+    ...(hasMaintenance
+      ? [
+          ['Bakım', 'Planlı bakım', fmtInt(maintenance.services)],
+          ['Bakım', 'Arıza', fmtInt(maintenance.breakdowns)]
+        ]
+      : []),
     ['Tedarik', 'Otomatik açılan PO', fmtInt(procurement.autoPoOpened)],
     ['Tedarik', 'Teslim alınan otomatik PO', fmtInt(procurement.autoPoReceived)],
     ['Tedarik', 'Manuel açılan PO', fmtInt(procurement.manualPoOpened)],
@@ -282,6 +310,14 @@ function exportPdf(report, fallbackDate) {
   const drone = report?.drone || {};
   const procurement = report?.procurement || {};
   const coldChain = report?.coldChain || {};
+  const returns = report?.returns;
+  const maintenance = report?.maintenance;
+  const hasReturns = Boolean(
+    returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
+  );
+  const hasMaintenance = Boolean(
+    maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
 
@@ -369,7 +405,13 @@ function exportPdf(report, fallbackDate) {
       [
         toPdfAscii('OTIF'),
         toPdfAscii(fmtPct(deliveries.otifPct)),
-        toPdfAscii(`Zamanında: ${fmtPct(deliveries.onTimePct)} | Tam: ${fmtPct(deliveries.inFullPct)}`)
+        toPdfAscii(
+          `Zamanında: ${fmtPct(deliveries.onTimePct)} | Tam: ${fmtPct(deliveries.inFullPct)}${
+            isFiniteNum(deliveries.windowCompliancePct)
+              ? ` | Saat aralığına uyum: ${fmtPct(deliveries.windowCompliancePct)}${isFiniteNum(deliveries.windowStops) ? ` (${fmtInt(deliveries.windowStops)} durak)` : ''}`
+              : ''
+          }`
+        )
       ],
       [
         toPdfAscii('Yakıt maliyeti'),
@@ -442,6 +484,33 @@ function exportPdf(report, fallbackDate) {
     }
   });
   y = (doc.lastAutoTable?.finalY || y) + 8;
+
+  if (hasReturns || hasMaintenance) {
+    sectionTitle('İadeler ve Bakım');
+    autoTable(doc, {
+      ...tableBase,
+      startY: y,
+      head: [[toPdfAscii('Alan'), toPdfAscii('Metrik'), toPdfAscii('Değer')]],
+      body: [
+        ...(hasReturns
+          ? [
+              [toPdfAscii('İadeler'), toPdfAscii('Açılan iade'), toPdfAscii(fmtInt(returns.opened))],
+              [toPdfAscii('İadeler'), toPdfAscii('Depoya ulaşan iade'), toPdfAscii(fmtInt(returns.received))]
+            ]
+          : []),
+        ...(hasMaintenance
+          ? [
+              [toPdfAscii('Bakım'), toPdfAscii('Planlı bakım'), toPdfAscii(fmtInt(maintenance.services))],
+              [toPdfAscii('Bakım'), toPdfAscii('Arıza'), toPdfAscii(fmtInt(maintenance.breakdowns))]
+            ]
+          : [])
+      ],
+      columnStyles: {
+        2: { halign: 'right' }
+      }
+    });
+    y = (doc.lastAutoTable?.finalY || y) + 8;
+  }
 
   sectionTitle(`Olaylar (${incidents.length})`);
   autoTable(doc, {
@@ -641,6 +710,14 @@ export default function DailyReportView() {
   const drone = report?.drone || {};
   const procurement = report?.procurement || {};
   const coldChain = report?.coldChain || {};
+  const returns = report?.returns;
+  const maintenance = report?.maintenance;
+  const hasReturns = Boolean(
+    returns && typeof returns === 'object' && (isFiniteNum(returns.opened) || isFiniteNum(returns.received))
+  );
+  const hasMaintenance = Boolean(
+    maintenance && typeof maintenance === 'object' && (isFiniteNum(maintenance.services) || isFiniteNum(maintenance.breakdowns))
+  );
   const incidents = Array.isArray(report?.incidents) ? report.incidents : [];
   const criticalItems = Array.isArray(report?.stock?.criticalItems) ? report.stock.criticalItems : [];
   const criticalCount = isFiniteNum(report?.stock?.criticalCount)
@@ -761,6 +838,12 @@ export default function DailyReportView() {
               <div className="kpi-note">
                 Zamanında {fmtPct(deliveries.onTimePct)} · Tam {fmtPct(deliveries.inFullPct)}
               </div>
+              {isFiniteNum(deliveries.windowCompliancePct) && (
+                <div className="kpi-note">
+                  saat aralığına uyum {fmtPct(deliveries.windowCompliancePct)}
+                  {isFiniteNum(deliveries.windowStops) ? ` (${fmtInt(deliveries.windowStops)} durak)` : ''}
+                </div>
+              )}
             </div>
 
             <div className="kpi">
@@ -896,6 +979,42 @@ export default function DailyReportView() {
                   <MetricRow label="Soğuk yüklü sefer" value={fmtInt(coldChain.tripsWithColdCargo)} isLast />
                 </div>
               </div>
+
+              {(hasReturns || hasMaintenance) && (
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2>İadeler ve bakım</h2>
+                    {isFiniteNum(maintenance?.breakdowns) && Number(maintenance.breakdowns) > 0 && (
+                      <span className="badge badge-warn">{fmtInt(maintenance.breakdowns)} arıza</span>
+                    )}
+                  </div>
+
+                  {hasReturns && (
+                    <div style={{ marginBottom: hasMaintenance ? '14px' : 0 }}>
+                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '4px' }}>
+                        İadeler
+                      </div>
+                      <MetricRow label="Açılan iade" value={fmtInt(returns.opened)} />
+                      <MetricRow label="Depoya ulaşan iade" value={fmtInt(returns.received)} isLast />
+                    </div>
+                  )}
+
+                  {hasMaintenance && (
+                    <div style={hasReturns ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined}>
+                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--warn)', marginBottom: '4px' }}>
+                        Araç bakımı
+                      </div>
+                      <MetricRow label="Planlı bakım" value={fmtInt(maintenance.services)} />
+                      <MetricRow
+                        label="Arıza"
+                        value={fmtInt(maintenance.breakdowns)}
+                        valueColor={isFiniteNum(maintenance.breakdowns) && Number(maintenance.breakdowns) > 0 ? 'var(--crit)' : undefined}
+                        isLast
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="panel">
                 <div className="panel-header">

@@ -465,31 +465,31 @@ async function main() {
   // 5. Müşteri Noktaları ve Mağazalar (Tüm Bölgeler)
   console.log('Müşteri mağazaları ve şubeler ekleniyor...');
   const customer1 = await prisma.customer.create({
-    data: { name: 'Kadıköy Teknoloji Mağazası', address: 'Bağdat Cad. No:42, Kadıköy / İstanbul', latitude: 40.9632, longitude: 29.0631, demand: 420.0 }
+    data: { name: 'Kadıköy Teknoloji Mağazası', address: 'Bağdat Cad. No:42, Kadıköy / İstanbul', latitude: 40.9632, longitude: 29.0631, demand: 420.0, windowStart: 540, windowEnd: 720 }
   });
   const customer2 = await prisma.customer.create({
-    data: { name: 'Beşiktaş AVM Şubesi', address: 'Barbaros Bulvarı No:18, Beşiktaş / İstanbul', latitude: 41.0428, longitude: 29.0077, demand: 380.0 }
+    data: { name: 'Beşiktaş AVM Şubesi', address: 'Barbaros Bulvarı No:18, Beşiktaş / İstanbul', latitude: 41.0428, longitude: 29.0077, demand: 380.0, windowStart: 720, windowEnd: 900 }
   });
   const customer3 = await prisma.customer.create({
-    data: { name: 'Bakırköy Dağıtım Noktası', address: 'İncirli Cad. No:95, Bakırköy / İstanbul', latitude: 40.9781, longitude: 28.8724, demand: 310.0 }
+    data: { name: 'Bakırköy Dağıtım Noktası', address: 'İncirli Cad. No:95, Bakırköy / İstanbul', latitude: 40.9781, longitude: 28.8724, demand: 310.0, windowStart: 900, windowEnd: 1080 }
   });
   const customer4 = await prisma.customer.create({
-    data: { name: 'Gebze Sanayi Müşterisi', address: 'Organize Sanayi Bölgesi 4. Cadde, Gebze / Kocaeli', latitude: 40.8175, longitude: 29.4312, demand: 620.0 }
+    data: { name: 'Gebze Sanayi Müşterisi', address: 'Organize Sanayi Bölgesi 4. Cadde, Gebze / Kocaeli', latitude: 40.8175, longitude: 29.4312, demand: 620.0, windowStart: 480, windowEnd: 1080 }
   });
   const customer5 = await prisma.customer.create({
-    data: { name: 'Bursa Nilüfer Dağıtım', address: 'FSM Bulvarı No:60, Nilüfer / Bursa', latitude: 40.2185, longitude: 28.9856, demand: 450.0 }
+    data: { name: 'Bursa Nilüfer Dağıtım', address: 'FSM Bulvarı No:60, Nilüfer / Bursa', latitude: 40.2185, longitude: 28.9856, demand: 450.0, windowStart: 540, windowEnd: 1020 }
   });
   const customer6 = await prisma.customer.create({
-    data: { name: 'Ankara Kızılay Mağazası', address: 'Atatürk Bulvarı No:102, Çankaya / Ankara', latitude: 39.9208, longitude: 32.8541, demand: 520.0 }
+    data: { name: 'Ankara Kızılay Mağazası', address: 'Atatürk Bulvarı No:102, Çankaya / Ankara', latitude: 39.9208, longitude: 32.8541, demand: 520.0, windowStart: 540, windowEnd: 1020 }
   });
   const customer7 = await prisma.customer.create({
-    data: { name: 'İzmir Konak Dağıtım', address: 'Fevzipaşa Bulvarı No:45, Konak / İzmir', latitude: 38.4192, longitude: 27.1287, demand: 480.0 }
+    data: { name: 'İzmir Konak Dağıtım', address: 'Fevzipaşa Bulvarı No:45, Konak / İzmir', latitude: 38.4192, longitude: 27.1287, demand: 480.0, windowStart: 540, windowEnd: 720 }
   });
   const customer8 = await prisma.customer.create({
-    data: { name: 'Eskişehir Tepebaşı Şubesi', address: 'İsmet İnönü Cad. No:33, Tepebaşı / Eskişehir', latitude: 39.7767, longitude: 30.5156, demand: 340.0 }
+    data: { name: 'Eskişehir Tepebaşı Şubesi', address: 'İsmet İnönü Cad. No:33, Tepebaşı / Eskişehir', latitude: 39.7767, longitude: 30.5156, demand: 340.0, windowStart: 720, windowEnd: 900 }
   });
   const customer9 = await prisma.customer.create({
-    data: { name: 'Antalya Muratpaşa Şubesi', address: 'Işıklar Cad. No:88, Muratpaşa / Antalya', latitude: 36.8841, longitude: 30.7056, demand: 390.0 }
+    data: { name: 'Antalya Muratpaşa Şubesi', address: 'Işıklar Cad. No:88, Muratpaşa / Antalya', latitude: 36.8841, longitude: 30.7056, demand: 390.0, windowStart: 900, windowEnd: 1080 }
   });
 
   // 6. Müşteri Siparişleri (Tüm Mağazalar ve Depolara Yayılmış Toplama Görevleri)

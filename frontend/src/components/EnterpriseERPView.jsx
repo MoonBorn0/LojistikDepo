@@ -4,11 +4,53 @@ import { useNavigate } from 'react-router-dom';
 import {
   Layers, ArrowRight, RefreshCw, Download, Plus, CheckCircle, AlertTriangle,
   Truck, Warehouse, Users, Bell, Calendar, Edit3, Trash2, ShoppingCart, Package, ShieldAlert,
-  Workflow, ArrowLeftRight, CalendarClock, Settings2, BarChart3
+  Workflow, ArrowLeftRight, CalendarClock, Settings2, BarChart3, RotateCcw
 } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { PageHeader } from './ui';
+import { PageHeader, Plate } from './ui';
+
+const RETURN_REASONS = [
+  'Hasarlı ürün',
+  'Yanlış ürün',
+  'Eksik parça',
+  'Müşteri vazgeçti'
+];
+
+const RETURN_STATUS_META = {
+  TALEP: { label: 'Talep alındı', badgeClass: 'badge badge-warn' },
+  PLANLANDI: { label: 'Alım planlandı', badgeClass: 'badge badge-info' },
+  ARACTA: { label: 'Araçta', badgeClass: 'badge badge-info' },
+  DEPODA: { label: 'Depoya ulaştı', badgeClass: 'badge badge-ok' },
+  IPTAL: { label: 'İptal', badgeClass: 'badge' }
+};
+
+const REPLENISHMENT_ORDER = { TUKENIYOR: 0, SIPARIS_NOKTASI: 1, YETERLI: 2 };
+
+const REPLENISHMENT_STATUS_META = {
+  TUKENIYOR: { label: 'Tükeniyor', badgeClass: 'badge badge-crit' },
+  SIPARIS_NOKTASI: { label: 'Sipariş noktası', badgeClass: 'badge badge-warn' },
+  YETERLI: { label: 'Yeterli', badgeClass: 'badge badge-ok' }
+};
+
+function fmtDec(val, maxDigits = 1) {
+  const n = Number(val);
+  if (val === null || val === undefined || val === '' || !Number.isFinite(n)) return '—';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: maxDigits });
+}
+
+function fmtInt(val) {
+  const n = Number(val);
+  if (val === null || val === undefined || val === '' || !Number.isFinite(n)) return '—';
+  return Math.round(n).toLocaleString('tr-TR');
+}
+
+function fmtDateShort(val) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 
 export default function EnterpriseERPView({ warehouses: initialWarehouses = [], vehicles: initialVehicles = [], role = 'ADMIN' }) {
   const navigate = useNavigate();
@@ -37,6 +79,12 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   const [autoTruckBusy, setAutoTruckBusy] = useState(false);
   const [newSupplier, setNewSupplier] = useState({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2, categories: [] });
   const [newPo, setNewPo] = useState({ supplierId: '', warehouseId: '', productId: '', quantity: 250, unitCost: 110, lotNumber: '', expiryDate: '' });
+  const [forecast, setForecast] = useState(null);
+  const [returns, setReturns] = useState(null);
+  const [returnFormOrderId, setReturnFormOrderId] = useState(null);
+  const [returnReason, setReturnReason] = useState(RETURN_REASONS[0]);
+  const [returnBusy, setReturnBusy] = useState(false);
+  const [cancellingReturnId, setCancellingReturnId] = useState(null);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
   // 4. FEFO & SKT State
@@ -113,6 +161,26 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     } catch {}
   }, [authHeaders]);
 
+  const loadReplenishmentForecast = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/replenishment/forecast`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setForecast(data);
+      }
+    } catch {}
+  }, [authHeaders]);
+
+  const loadReturns = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/returns`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setReturns(data);
+      }
+    } catch {}
+  }, [authHeaders]);
+
   const loadAutomation = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/automation`, { headers: authHeaders() });
@@ -169,15 +237,26 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     loadPipelineData();
     loadMovements(true);
     loadSupplyChain();
+    loadReplenishmentForecast();
+    loadReturns();
     loadAutomation();
     loadFefo();
     loadUsers();
     loadLogsAndNotifications(true);
-  }, [loadPipelineData, loadMovements, loadSupplyChain, loadAutomation, loadFefo, loadUsers, loadLogsAndNotifications]);
+  }, [loadPipelineData, loadMovements, loadSupplyChain, loadReplenishmentForecast, loadReturns, loadAutomation, loadFefo, loadUsers, loadLogsAndNotifications]);
 
   useEffect(() => {
     const handleAutoPurchase = () => {
       loadSupplyChain();
+      loadReplenishmentForecast();
+    };
+    const handleReturnChanged = () => {
+      loadReturns();
+      loadPipelineData();
+    };
+    const handleCustomerNotification = () => {
+      loadLogsAndNotifications(true);
+      loadPipelineData();
     };
     const handleTruckDispatch = (payload) => {
       loadPipelineData();
@@ -190,16 +269,21 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     };
     const handleTruckDelivered = () => {
       loadPipelineData();
+      loadReplenishmentForecast();
     };
     socket.on('auto_purchase', handleAutoPurchase);
+    socket.on('return_changed', handleReturnChanged);
+    socket.on('customer_notification', handleCustomerNotification);
     socket.on('truck_dispatch', handleTruckDispatch);
     socket.on('truck_delivered', handleTruckDelivered);
     return () => {
       socket.off('auto_purchase', handleAutoPurchase);
+      socket.off('return_changed', handleReturnChanged);
+      socket.off('customer_notification', handleCustomerNotification);
       socket.off('truck_dispatch', handleTruckDispatch);
       socket.off('truck_delivered', handleTruckDelivered);
     };
-  }, [loadSupplyChain, loadPipelineData]);
+  }, [loadSupplyChain, loadReplenishmentForecast, loadReturns, loadLogsAndNotifications, loadPipelineData]);
 
   // Excel (UTF-8 BOM CSV) Dışa Aktarma Yardımcısı
   const exportToExcelCsv = (filename, headers, rows) => {
@@ -305,6 +389,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       if (!res.ok) return toast.error(data.error || 'Satın alma siparişi açılamadı');
       toast.success(`Satın alma siparişi (${data.poNumber}) oluşturuldu!`);
       loadSupplyChain();
+      loadReplenishmentForecast();
     } catch {
       toast.error('Sunucu hatası');
     }
@@ -320,10 +405,59 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       if (!res.ok) return toast.error(data.error || 'Mal kabul yapılamadı');
       toast.success('Mal kabul tamamlandı, depo stoğu ve Lot/SKT güncellendi!');
       loadSupplyChain();
+      loadReplenishmentForecast();
       loadMovements(true);
       loadFefo();
     } catch {
       toast.error('Sunucu hatası');
+    }
+  };
+
+  const handleCreateReturn = async (e, orderId) => {
+    e.preventDefault();
+    if (returnBusy) return;
+    setReturnBusy(true);
+    try {
+      const res = await fetch(`${API_URL}/api/returns`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ orderId, reason: returnReason })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.title || data.error || 'İade talebi oluşturulamadı.');
+      } else {
+        toast.success(data.message || (data.returnNumber ? `İade talebi oluşturuldu (${data.returnNumber}).` : 'İade talebi oluşturuldu.'));
+        setReturnFormOrderId(null);
+        setReturnReason(RETURN_REASONS[0]);
+        loadReturns();
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setReturnBusy(false);
+    }
+  };
+
+  const handleCancelReturn = async (returnId) => {
+    if (!isAdmin || cancellingReturnId === returnId) return;
+    setCancellingReturnId(returnId);
+    try {
+      const res = await fetch(`${API_URL}/api/returns/${returnId}/cancel`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.title || data.error || 'İade iptal edilemedi.');
+      } else {
+        toast.success(data.message || 'İade talebi iptal edildi.');
+        loadReturns();
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setCancellingReturnId(null);
     }
   };
 
@@ -482,6 +616,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       <div className="tabs" role="tablist">
         {[
           { id: 'pipeline', label: 'Sipariş akışı', icon: Workflow },
+          ...(Array.isArray(returns) ? [{ id: 'returns', label: 'İadeler', icon: RotateCcw }] : []),
           { id: 'movements', label: 'Stok hareketleri', icon: ArrowLeftRight },
           { id: 'supply', label: 'Tedarikçi siparişleri', icon: ShoppingCart },
           { id: 'fefo', label: 'Lot ve SKT', icon: CalendarClock },
@@ -573,6 +708,12 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
             {orders.map(order => {
               const currentStage = order.workflowStage || (order.status === 'TESLIM_EDILDI' ? 'POD_TESLIM_EDILDI' : 'SIPARIS_ALINDI');
               const currentIdx = Math.max(0, WORKFLOW_STEPS.findIndex(s => s.key === currentStage));
+              const isDelivered = order.status === 'TESLIM_EDILDI';
+              const activeReturn = Array.isArray(returns)
+                ? returns.find(r => r && r.orderNumber === order.orderNumber && r.status !== 'IPTAL')
+                : null;
+              const activeReturnMeta = activeReturn ? (RETURN_STATUS_META[activeReturn.status] || { label: activeReturn.status, badgeClass: 'badge' }) : null;
+              const isReturnFormOpen = returnFormOrderId === order.id;
 
               return (
                 <div key={order.id} className="panel" style={{ padding: '14px 16px' }}>
@@ -582,14 +723,71 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                       <span style={{ fontWeight: 500 }}>{order.customer?.name || 'Kurumsal müşteri'}</span>
                       <span className="muted" style={{ fontSize: '0.8125rem' }}>{order.totalWeight || 50} kg · {order.warehouseName || 'Merkez depo'}</span>
                     </div>
-                    {currentIdx < WORKFLOW_STEPS.length - 1 ? (
-                      <button type="button" className="btn btn-sm" onClick={() => handleAdvanceOrder(order.id)}>
-                        {WORKFLOW_STEPS[currentIdx + 1].label} adımına geç <ArrowRight size={14} />
-                      </button>
-                    ) : (
-                      <span className="badge badge-ok">Teslim edildi · {order.recipientName || 'imzalı'}</span>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {currentIdx < WORKFLOW_STEPS.length - 1 ? (
+                        <button type="button" className="btn btn-sm" onClick={() => handleAdvanceOrder(order.id)}>
+                          {WORKFLOW_STEPS[currentIdx + 1].label} adımına geç <ArrowRight size={14} />
+                        </button>
+                      ) : (
+                        <span className="badge badge-ok">Teslim edildi · {order.recipientName || 'imzalı'}</span>
+                      )}
+                      {isDelivered && activeReturnMeta && (
+                        <span className={activeReturnMeta.badgeClass}>İade · {activeReturnMeta.label}</span>
+                      )}
+                      {isDelivered && Array.isArray(returns) && !activeReturn && !isReturnFormOpen && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setReturnFormOrderId(order.id);
+                            setReturnReason(RETURN_REASONS[0]);
+                          }}
+                        >
+                          <RotateCcw size={13} /> İade talebi
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {isDelivered && isReturnFormOpen && (
+                    <form
+                      onSubmit={(e) => handleCreateReturn(e, order.id)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        padding: '10px 12px',
+                        marginBottom: '14px',
+                        borderRadius: '6px',
+                        background: 'var(--surface-2)',
+                        border: '1px solid var(--line)'
+                      }}
+                    >
+                      <label htmlFor={`ret-reason-${order.id}`} style={{ fontSize: '0.8125rem' }}>İade gerekçesi</label>
+                      <select
+                        id={`ret-reason-${order.id}`}
+                        value={returnReason}
+                        onChange={e => setReturnReason(e.target.value)}
+                        style={{ minHeight: '28px', padding: '4px 8px', fontSize: '0.8125rem' }}
+                      >
+                        {RETURN_REASONS.map(reason => (
+                          <option key={reason} value={reason}>{reason}</option>
+                        ))}
+                      </select>
+                      <button type="submit" className="btn btn-sm btn-primary" disabled={returnBusy}>
+                        {returnBusy ? 'Gönderiliyor...' : 'Talebi aç'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={returnBusy}
+                        onClick={() => setReturnFormOrderId(null)}
+                      >
+                        Vazgeç
+                      </button>
+                    </form>
+                  )}
 
                   {/* 5 adımlı sipariş akışı */}
                   <ol style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', listStyle: 'none', gap: '0' }}>
@@ -620,6 +818,85 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* SEKME: İADELER                                            */}
+      {/* ========================================================= */}
+      {activeTab === 'returns' && Array.isArray(returns) && (
+        <div className="panel" style={{ padding: 0 }}>
+          <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+            <h2>İadeler</h2>
+            <span className="panel-sub">{returns.length} kayıt</span>
+          </div>
+          {returns.length === 0 ? (
+            <div className="empty-state">Henüz iade kaydı yok.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>İade no</th>
+                    <th>Sipariş</th>
+                    <th>Müşteri</th>
+                    <th>Gerekçe</th>
+                    <th>Durum</th>
+                    <th>Araç</th>
+                    <th>Kaynak</th>
+                    <th>Tarih</th>
+                    {isAdmin && <th style={{ textAlign: 'right' }}></th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {returns.map(r => {
+                    const meta = RETURN_STATUS_META[r.status] || { label: r.status || '—', badgeClass: 'badge' };
+                    return (
+                      <tr key={r.id ?? r.returnNumber}>
+                        <td className="mono" style={{ fontWeight: 600 }}>{r.returnNumber || '—'}</td>
+                        <td className="mono">{r.orderNumber || '—'}</td>
+                        <td>
+                          <div>{r.customerName || '—'}</div>
+                          {(r.receivedWarehouseName || r.warehouseName) && (
+                            <div className="muted" style={{ fontSize: '0.75rem' }}>{r.receivedWarehouseName || r.warehouseName}</div>
+                          )}
+                        </td>
+                        <td>{r.reason || '—'}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span className={meta.badgeClass}>{meta.label}</span>
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {r.vehiclePlate ? <Plate value={r.vehiclePlate} /> : <span className="muted">—</span>}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span className={`badge ${r.isAuto ? 'badge-ai' : ''}`}>
+                            {r.isAuto ? 'Otomatik' : 'Elle'}
+                          </span>
+                        </td>
+                        <td className="mono muted" style={{ whiteSpace: 'nowrap', fontSize: '0.75rem' }}>
+                          {fmtDateShort(r.createdAt)}
+                        </td>
+                        {isAdmin && (
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {r.status === 'TALEP' && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                disabled={cancellingReturnId === r.id}
+                                onClick={() => handleCancelReturn(r.id)}
+                              >
+                                {cancellingReturnId === r.id ? 'İptal ediliyor...' : 'İptal et'}
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -775,7 +1052,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
             }}
           >
             <span className="muted" style={{ fontSize: '0.8125rem' }}>
-              Kritik stokta, hiçbir depoda fazla stok yoksa tedarikçiye otomatik sipariş açılır.
+              Stok, son 3 simülasyon günündeki talebe göre hesaplanan sipariş noktasına inince ve başka depoda yeterli fazla yoksa tedarikçiye otomatik sipariş açılır.
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span className={`badge ${autoProcurement ? 'badge-ok' : ''}`}>
@@ -791,6 +1068,86 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               </button>
             </div>
           </div>
+
+          {Array.isArray(forecast) && (
+            <div className="panel" style={{ padding: 0 }}>
+              <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+                <h2>Talebe göre yenileme</h2>
+                <span className="panel-sub">{forecast.length} ürün</span>
+              </div>
+              {forecast.length === 0 ? (
+                <div className="empty-state">Yenileme tahmini verisi yok.</div>
+              ) : (
+                <div style={{ maxHeight: '340px', overflow: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Ürün</th>
+                        <th>Depo</th>
+                        <th className="num">Stok</th>
+                        <th className="num">Günlük talep</th>
+                        <th className="num">Sipariş noktası</th>
+                        <th className="num">Kaç gün yeter</th>
+                        <th>Açık sipariş</th>
+                        <th>Durum</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...forecast]
+                        .sort((a, b) => {
+                          const pa = REPLENISHMENT_ORDER[a?.status] ?? 3;
+                          const pb = REPLENISHMENT_ORDER[b?.status] ?? 3;
+                          if (pa !== pb) return pa - pb;
+                          const da = a?.daysOfCover != null && Number.isFinite(Number(a.daysOfCover)) ? Number(a.daysOfCover) : Infinity; // null (talep yok) sona
+                          const db = b?.daysOfCover != null && Number.isFinite(Number(b.daysOfCover)) ? Number(b.daysOfCover) : Infinity; // null (talep yok) sona
+                          return da - db;
+                        })
+                        .map(item => {
+                          const meta = REPLENISHMENT_STATUS_META[item.status] || { label: item.status || '—', badgeClass: 'badge' };
+                          const coverColor = item.status === 'TUKENIYOR'
+                            ? 'var(--crit)'
+                            : item.status === 'SIPARIS_NOKTASI'
+                              ? 'var(--warn)'
+                              : undefined;
+                          return (
+                            <tr key={`${item.productId ?? item.sku}-${item.warehouseName || ''}`}>
+                              <td>
+                                <span style={{ fontWeight: 500 }}>{item.name || '—'}</span>
+                                {item.sku && <span className="mono muted" style={{ fontSize: '0.75rem', marginLeft: '6px' }}>{item.sku}</span>}
+                              </td>
+                              <td>{item.warehouseName || '—'}</td>
+                              <td className="num">{fmtInt(item.quantity)}</td>
+                              <td className="num">{fmtDec(item.dailyDemand)}</td>
+                              <td className="num muted">{fmtInt(item.reorderPoint)}</td>
+                              <td className="num" style={{ fontWeight: 600, color: coverColor }}>
+                                {item.daysOfCover !== null && item.daysOfCover !== undefined && Number.isFinite(Number(item.daysOfCover))
+                                  ? `${fmtDec(item.daysOfCover)} gün`
+                                  : '—'}
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                {item.openPo ? (
+                                  <span>
+                                    <span className="mono">{item.openPo.poNumber}</span>
+                                    {item.openPo.quantity != null && (
+                                      <span className="muted" style={{ fontSize: '0.75rem' }}> · {fmtInt(item.openPo.quantity)}</span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <span className={meta.badgeClass}>{meta.label}</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '20px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>

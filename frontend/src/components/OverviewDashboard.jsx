@@ -41,6 +41,22 @@ function driverStatusBadge(d) {
   return { tone: 'badge-ok', label: 'Hazır' };
 }
 
+function maintenanceStatusBadge(m) {
+  if (m.status === 'Bakımda') {
+    const remH = Number(m.maintenanceRemainingH);
+    if (Number.isFinite(remH) && remH > 0) {
+      return { tone: 'badge-warn', label: `Bakımda · ${formatHours(remH)}` };
+    }
+    return { tone: 'badge-warn', label: 'Bakımda' };
+  }
+  if (m.overdue) return { tone: 'badge-crit', label: 'Bakım gecikti' };
+  if (m.due) return { tone: 'badge-warn', label: 'Bakım yaklaştı' };
+  if (m.status === 'Transferde' || m.status === 'Yolda') {
+    return { tone: 'badge-info', label: m.status };
+  }
+  return { tone: 'badge-ok', label: m.status || 'Hazır' };
+}
+
 function MapFocusController({ target }) {
   const map = useMap();
   useEffect(() => {
@@ -64,6 +80,8 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [focusTarget, setFocusTarget] = useState(null);
   const [driverHours, setDriverHours] = useState([]);
   const [resettingId, setResettingId] = useState(null);
+  const [maintenance, setMaintenance] = useState(null);
+  const [maintBusyId, setMaintBusyId] = useState(null);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
   useEffect(() => {
@@ -80,6 +98,9 @@ export default function OverviewDashboard({ activeRoutes }) {
       getJson('/api/road-closures').then(d => d && setClosures(d));
       getJson('/api/simulation').then(d => d && setSimSpeed(d.speed));
       getJson('/api/drivers/hours', true).then(d => Array.isArray(d) && setDriverHours(d));
+      getJson('/api/maintenance', true).then(d => {
+        if (Array.isArray(d)) setMaintenance(d);
+      });
     };
     load();
     // Teslimat/varış gibi olaylar art arda gelir; her birinde 8 isteği yeniden atmak yerine
@@ -89,12 +110,23 @@ export default function OverviewDashboard({ activeRoutes }) {
     const onLocation = (data) => setVehicles(prev => prev.map(v => (v.id === data.id ? { ...v, latitude: data.latitude, longitude: data.longitude, status: data.status } : v)));
     const onSpeed = (d) => setSimSpeed(d.speed);
     const onDriverHours = (list) => { if (Array.isArray(list)) setDriverHours(list); };
+    const onMaintenanceChanged = (payload) => {
+      if (Array.isArray(payload)) {
+        setMaintenance(payload);
+      } else {
+        getJson('/api/maintenance', true).then(d => {
+          if (Array.isArray(d)) setMaintenance(d);
+        });
+      }
+      scheduleLoad();
+    };
     socket.on('data_changed', scheduleLoad);
     socket.on('auto_sale', scheduleLoad);
     socket.on('location_updated', onLocation);
     socket.on('simulation_speed', onSpeed);
     socket.on('road_closures', setClosures);
     socket.on('driver_hours', onDriverHours);
+    socket.on('maintenance_changed', onMaintenanceChanged);
     return () => {
       clearTimeout(timer);
       socket.off('data_changed', scheduleLoad);
@@ -103,6 +135,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       socket.off('simulation_speed', onSpeed);
       socket.off('road_closures', setClosures);
       socket.off('driver_hours', onDriverHours);
+      socket.off('maintenance_changed', onMaintenanceChanged);
     };
   }, []);
 
@@ -145,6 +178,68 @@ export default function OverviewDashboard({ activeRoutes }) {
   };
 
   const sortedDriverHours = [...driverHours].sort((a, b) => String(a.plate || '').localeCompare(String(b.plate || ''), 'tr'));
+
+  const sortedMaintenance = Array.isArray(maintenance)
+    ? maintenance
+        .filter(m => m && (m.type === 'TRUCK' || m.type === 'DRONE' || !m.type))
+        .sort((a, b) => {
+          const aInMaint = a.status === 'Bakımda' ? 0 : 1;
+          const bInMaint = b.status === 'Bakımda' ? 0 : 1;
+          if (aInMaint !== bInMaint) return aInMaint - bInMaint;
+          const aPct = Number.isFinite(Number(a.pct))
+            ? Number(a.pct)
+            : (Number(a.kmSinceService) || 0) / Math.max(1, Number(a.serviceIntervalKm) || 1) * 100;
+          const bPct = Number.isFinite(Number(b.pct))
+            ? Number(b.pct)
+            : (Number(b.kmSinceService) || 0) / Math.max(1, Number(b.serviceIntervalKm) || 1) * 100;
+          if (bPct !== aPct) return bPct - aPct;
+          return String(a.plate || '').localeCompare(String(b.plate || ''), 'tr');
+        })
+    : null;
+
+  const handleStartMaintenance = async (vehicleId) => {
+    setMaintBusyId(vehicleId);
+    try {
+      const res = await fetch(`${API_URL}/api/maintenance/${vehicleId}/start`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.title || data.error || 'Bakım başlatılamadı.');
+      } else {
+        toast.success(data.message || 'Araç bakıma alındı.');
+        getJson('/api/maintenance', true).then(d => Array.isArray(d) && setMaintenance(d));
+        getJson('/api/vehicles').then(d => d && setVehicles(d));
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setMaintBusyId(null);
+    }
+  };
+
+  const handleFinishRepair = async (vehicleId) => {
+    setMaintBusyId(vehicleId);
+    try {
+      const res = await fetch(`${API_URL}/api/vehicles/${vehicleId}/repair`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.detail || data.title || data.error || 'Onarım tamamlanamadı.');
+      } else {
+        toast.success(data.message || 'Onarım tamamlandı.');
+        getJson('/api/maintenance', true).then(d => Array.isArray(d) && setMaintenance(d));
+        getJson('/api/vehicles').then(d => d && setVehicles(d));
+      }
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setMaintBusyId(null);
+    }
+  };
 
   const handleResetHours = async (vehicleId) => {
     setResettingId(vehicleId);
@@ -354,6 +449,104 @@ export default function OverviewDashboard({ activeRoutes }) {
           </div>
         )}
       </div>
+
+      {sortedMaintenance !== null && (
+        <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
+          <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
+            <h2>Araç bakımı</h2>
+            <span className="panel-sub">
+              {sortedMaintenance.filter(m => m.type !== 'DRONE').length} kamyon · {sortedMaintenance.filter(m => m.type === 'DRONE').length} drone
+            </span>
+          </div>
+          {sortedMaintenance.length === 0 ? (
+            <div className="empty-state">Araç bakım verisi yok.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Plaka</th>
+                    <th>Tür</th>
+                    <th style={{ minWidth: '240px' }}>Bakım aralığı</th>
+                    <th>Durum</th>
+                    {isAdmin && <th style={{ textAlign: 'right' }}></th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedMaintenance.map(m => {
+                    const kmSince = Math.max(0, Number(m.kmSinceService) || 0);
+                    const interval = Math.max(1, Number(m.serviceIntervalKm) || 1);
+                    const pct = Number.isFinite(Number(m.pct)) ? Number(m.pct) : (kmSince / interval) * 100;
+                    const barPct = Math.min(100, Math.max(0, Math.round(pct)));
+                    const remainingKm = Math.round(interval - kmSince);
+                    const isOverdue = Boolean(m.overdue) || remainingKm < 0;
+                    const barColor = (isOverdue || pct >= 100)
+                      ? 'var(--crit)'
+                      : (m.due || pct >= 80)
+                        ? 'var(--warn)'
+                        : 'var(--accent)';
+                    const badge = maintenanceStatusBadge(m);
+                    const canStart = isAdmin && m.status === 'Boşta';
+                    const canFinishRepair = isAdmin && m.status === 'Bakımda' && Number(m.maintenanceRemainingH || 0) <= 0;
+                    return (
+                      <tr key={m.vehicleId ?? m.plate}>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <Plate value={m.plate} />
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <Mode type={m.type || 'TRUCK'} />
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '220px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem' }}>
+                              <span>{Math.round(kmSince).toLocaleString('tr-TR')} / {Math.round(interval).toLocaleString('tr-TR')} km</span>
+                              <span className={isOverdue ? undefined : 'muted'} style={isOverdue ? { color: 'var(--crit)', fontWeight: 500 } : undefined}>
+                                {isOverdue
+                                  ? `${Math.abs(remainingKm).toLocaleString('tr-TR')} km geçti`
+                                  : `kalan ${remainingKm.toLocaleString('tr-TR')} km`}
+                              </span>
+                            </div>
+                            <div style={{ height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
+                              <div style={{ width: `${barPct}%`, height: '100%', background: barColor }} />
+                            </div>
+                          </div>
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                        </td>
+                        {isAdmin && (
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {canStart && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={maintBusyId === m.vehicleId}
+                                onClick={() => handleStartMaintenance(m.vehicleId)}
+                              >
+                                {maintBusyId === m.vehicleId ? 'İşleniyor...' : 'Bakıma al'}
+                              </button>
+                            )}
+                            {canFinishRepair && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={maintBusyId === m.vehicleId}
+                                onClick={() => handleFinishRepair(m.vehicleId)}
+                              >
+                                {maintBusyId === m.vehicleId ? 'İşleniyor...' : 'Onarımı bitir'}
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="panel" style={{ padding: 0 }}>
         <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
