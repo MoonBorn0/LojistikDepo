@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban } from 'lucide-react';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, Play, FastForward, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText } from 'lucide-react';
 import WlpPlanner from './components/WlpPlanner';
 import WarehousePicker from './components/WarehousePicker';
 import CvrpRouter from './components/CvrpRouter';
@@ -13,6 +13,7 @@ import LoginView from './components/LoginView';
 import CargoView from './components/CargoView';
 import DroneOpsView from './components/DroneOpsView';
 import TrackOrderView from './components/TrackOrderView';
+import DailyReportView from './components/DailyReportView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -45,7 +46,8 @@ const NAV = [
     { to: '/map', label: 'Canlı harita', icon: MapIcon },
     { to: '/cargo', label: 'Dorse yükleri', icon: Container },
     { to: '/drones', label: 'Drone operasyonu', icon: Plane },
-    { to: '/alerts', label: 'Uyarılar', icon: Bell }
+    { to: '/alerts', label: 'Uyarılar', icon: Bell },
+    { to: '/report', label: 'Günlük rapor', icon: FileText }
   ] },
   { title: 'Envanter ve siparişler', items: [
     { to: '/inventory', label: 'Stok ve transfer', icon: Package },
@@ -265,6 +267,7 @@ function App() {
               <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
             <Route path="/cargo" element={<CargoView />} />
             <Route path="/track" element={<TrackOrderView />} />
+            <Route path="/report" element={<DailyReportView />} />
             <Route path="/track/:orderNumber" element={<TrackOrderView />} />
             <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
               <Route path="/inventory" element={<Inventory role={role} />} />
