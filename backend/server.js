@@ -508,6 +508,25 @@ async function getRoadRouteAvoiding(source, target) {
 
 const app = express();
 const prisma = new PrismaClient();
+// Sipariş takibi simülasyon saatini gösterir: etap açılış/yola çıkış ve sipariş teslim anlarının
+// simülasyon zamanı her yazma noktasında ayrı ayrı değil, burada tek yerden doldurulur.
+prisma.$use(async (params, next) => {
+  if (simClockMs != null) {
+    const stamp = (data) => {
+      if (!data || typeof data !== 'object') return;
+      if (params.model === 'Delivery') {
+        if (params.action === 'create' && data.createdSimAt === undefined) data.createdSimAt = simNow();
+        if (data.status === 'Yolda' && data.departedSimAt === undefined) data.departedSimAt = simNow();
+      }
+      if (params.model === 'CustomerOrder') {
+        if (params.action === 'create' && data.simAt === undefined) data.simAt = simNow();
+        if (data.deliveredAt && data.deliveredSimAt === undefined) data.deliveredSimAt = simNow();
+      }
+    };
+    if (['create', 'update', 'updateMany'].includes(params.action)) stamp(params.args?.data);
+  }
+  return next(params);
+});
 
 app.use(cors());
 app.use(express.json());
@@ -1325,6 +1344,10 @@ async function computeLegRoute(vehicle, from, to, cargoWeight) {
     const fuelLiters = Number((distanceKm * 4.5).toFixed(2));
     return { coordinates: interpolateCoordinates(from, to, 150), distanceKm, fuelLiters };
   }
+  // Aynı müşteriye giden ardışık duraklar: yol servisi aynı nokta için anlamsız mesafe döndürebiliyor
+  if (calculateHaversineDistance(from.latitude, from.longitude, to.latitude, to.longitude) < 0.05) {
+    return { coordinates: [[from.longitude, from.latitude], [to.longitude, to.latitude]], distanceKm: 0, fuelLiters: 0 };
+  }
   const roadRoute = await getRoadRouteAvoiding(from, to);
   const distanceKm = Number(roadRoute.distanceKm) || 0;
   const totalVehicleWeight = (vehicle.emptyWeight || 8000.0) + cargoWeight;
@@ -1951,6 +1974,11 @@ function simNow() { return new Date(simClockMs ?? Date.now()); }
 // Türkiye saatine göre gün içi dakika (0-1439)
 function simMinuteOfDay(date = simNow()) { const d = new Date(date.getTime() + 3 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); }
 function formatSimTime(date) { return new Date(date).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' }); }
+// "14:03" (simülasyonun bugünü) ya da "20 Ara 14:03"
+function simStampLabel(date) {
+  const day = d => new Date(d).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' });
+  return day(date) === day(simNow()) ? formatSimTime(date) : `${day(date)} ${formatSimTime(date)}`;
+}
 function simClockPayload() { return { simTime: simNow().toISOString(), label: formatSimTime(simNow()), date: simNow().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' }), speed: simulationSpeed }; }
 function windowText(start, end) { return `${String(Math.floor(start / 60)).padStart(2, '0')}:${String(start % 60).padStart(2, '0')}–${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`; }
 async function customerNotification(order, type, message) {
@@ -2639,7 +2667,7 @@ app.get('/api/track/:orderNumber', async (req, res) => {
     const ownTruckStop = deliveries.find(d => d.customerId && d.vehicle?.type === 'TRUCK');
     const truckTripStops = ownTruckStop ? await prisma.delivery.findMany({
       where: { vehicleId: ownTruckStop.vehicleId, customerId: { not: null }, createdAt: { gte: new Date(ownTruckStop.createdAt.getTime() - 10000), lte: new Date(ownTruckStop.createdAt.getTime() + 10000) } },
-      orderBy: { id: 'asc' }, select: { id: true }
+      orderBy: { id: 'asc' }, select: { id: true, departedSimAt: true }
     }) : [];
     let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
     const originDelivery = deliveries.find(d => d.sourceId) || deliveries[0];
@@ -2655,25 +2683,33 @@ app.get('/api/track/:orderNumber', async (req, res) => {
     const progressPct = delivered ? 100 : active?.totalSteps ? Math.max(0, Math.min(100, Math.round((active.currentStep / active.totalSteps) * 100))) : 0;
     const remainingSteps = active && active.status !== 'Tamamlandı' ? Math.max(0, (active.totalSteps || 0) - (active.currentStep || 0)) : 0;
     const remainingKm = active ? Number(active.distanceKm || 0) * remainingSteps / Math.max(1, active.totalSteps || 1) : 0;
-    const etaMinutes = delivered || !active || simulationSpeed === 0 ? null : Math.max(1, Math.ceil((remainingKm / TRUCK_AVG_SPEED_KMH) / simHoursPerTick() * 60));
-    const etaSim = delivered || !active ? null : formatSimTime(new Date(simNow().getTime() + (remainingKm / TRUCK_AVG_SPEED_KMH) * 3600000));
+    // Kamyon simülasyon saatine göre 70 km/s ilerler; drone ve uçak adım modeliyle (gerçek saniye) ilerler
+    const truckLeg = active?.vehicle?.type === 'TRUCK';
+    const etaMinutes = delivered || !active || simulationSpeed === 0 ? null : truckLeg
+      ? Math.max(1, Math.ceil((remainingKm / TRUCK_AVG_SPEED_KMH) / simHoursPerTick() / 60))
+      : Math.max(1, Math.ceil(remainingSteps / Math.max(1, (active.pointsPerStep || 1) * simulationSpeed) / 60));
+    const etaSim = delivered || !active || !truckLeg ? null : formatSimTime(new Date(simNow().getTime() + (remainingKm / TRUCK_AVG_SPEED_KMH) * 3600000));
     const notificationRows = await prisma.notificationLog.findMany({ where: { orderId: order.id, channel: 'SMS' }, orderBy: { id: 'asc' } });
     const stop = deliveries.find(d => d.customerId) || null;
     const windowStatus = !stop?.windowStart ? null : !stop.arrivedSimAt ? (simMinuteOfDay(simNow()) < stop.windowStart ? 'BEKLIYOR' : null) : (simMinuteOfDay(stop.arrivedSimAt) <= stop.windowEnd ? 'ZAMANINDA' : 'GEC');
     const returnRequest = await prisma.returnRequest.findFirst({ where: { orderId: order.id, status: { not: 'IPTAL' } }, orderBy: { id: 'desc' } });
-    const firstDeparture = deliveries.find(d => d.departedAt)?.departedAt || null;
-    const transferAt = deliveries.find(d => d.orderId && d.vehicle.type !== 'DRONE')?.arrivedAt || null;
+    // Zaman çizelgesi simülasyon saatiyle: alanlar yoksa (eski kayıtlar) saat gösterilmez
+    const ownStop = deliveries.find(d => d.customerId && d.orderId === order.id) || null;
+    const firstDeparture = truckTripStops[0]?.departedSimAt || deliveries.find(d => d.departedSimAt)?.departedSimAt || null;
+    const transferAt = deliveries.find(d => d.orderId && !d.customerId && d.vehicle.type !== 'DRONE')?.arrivedSimAt || null;
+    const deliveredSimAt = order.deliveredSimAt || ownStop?.arrivedSimAt || null;
     const timeline = [
-      { key: 'received', label: 'Sipariş alındı', at: order.createdAt, done: true },
-      { key: 'preparing', label: 'Hazırlanıyor', at: order.status !== 'BEKLIYOR' ? (deliveries[0]?.createdAt || order.createdAt) : null, done: order.status !== 'BEKLIYOR' },
+      { key: 'received', label: 'Sipariş alındı', at: order.simAt, done: true },
+      { key: 'preparing', label: 'Hazırlanıyor', at: order.status !== 'BEKLIYOR' ? (deliveries[0]?.createdSimAt || null) : null, done: order.status !== 'BEKLIYOR' },
       ...(transfer ? [{ key: 'transfer', label: 'Aktarma merkezinde', at: transferAt, done: Boolean(transferAt) || Boolean(active?.orderId) }] : []),
-      ...(deliveries.some(d => d.customerId && d.vehicle.type === 'TRUCK') ? [{ key: 'loaded', label: 'Kamyona yüklendi', at: deliveries.find(d => d.customerId)?.createdAt || null, done: true }] : []),
-      { key: 'departed', label: 'Yola çıktı', at: firstDeparture, done: Boolean(firstDeparture) },
-      { key: 'delivered', label: 'Teslim edildi', at: order.deliveredAt, done: delivered }
-    ];
+      ...(deliveries.some(d => d.customerId && d.vehicle.type === 'TRUCK') ? [{ key: 'loaded', label: 'Kamyona yüklendi', at: ownStop?.createdSimAt || null, done: true }] : []),
+      { key: 'departed', label: 'Yola çıktı', at: firstDeparture, done: Boolean(firstDeparture) || delivered },
+      { key: 'delivered', label: 'Teslim edildi', at: deliveredSimAt, done: delivered }
+    ].map(step => ({ ...step, time: step.at ? simStampLabel(step.at) : null }));
     res.json({
       orderNumber: order.orderNumber, status: order.status, workflowStage: order.workflowStage,
       createdAt: order.createdAt, deliveredAt: order.deliveredAt,
+      deliveredSim: deliveredSimAt ? simStampLabel(deliveredSimAt) : null,
       customer: { name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude },
       origin: origin ? { warehouseName: origin.name, latitude: origin.latitude, longitude: origin.longitude } : null,
       channel, vehicle: activeVehicle ? { plate: activeVehicle.plate, type: activeVehicle.type, latitude: activeVehicle.latitude, longitude: activeVehicle.longitude } : null,

@@ -460,8 +460,10 @@ export default function TrackOrderView() {
   let headlineText = '';
   if (order && statusInfo) {
     if (isDelivered) {
-      const clock = formatClock(order.deliveredAt);
+      const clock = order.deliveredSim || formatClock(order.deliveredAt);
       headlineText = clock ? `Teslim edildi · ${clock}` : 'Teslim edildi';
+    } else if (order.etaSim) {
+      headlineText = `${statusInfo.label} · tahmini varış ${order.etaSim}`;
     } else if (order.etaMinutes != null && Number.isFinite(Number(order.etaMinutes))) {
       const mins = Math.max(1, Math.round(Number(order.etaMinutes)));
       headlineText = `${statusInfo.label} · tahmini ${mins} dk`;
@@ -800,7 +802,7 @@ export default function TrackOrderView() {
                             </span>
                             {step.at ? (
                               <span className="mono muted" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
-                                {formatDateTime(step.at)}
+                                {step.time || formatDateTime(step.at)}
                               </span>
                             ) : isCurrent ? (
                               <span style={{ fontSize: '0.75rem', color: 'var(--accent)', whiteSpace: 'nowrap' }}>

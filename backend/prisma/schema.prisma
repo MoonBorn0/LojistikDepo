@@ -127,6 +127,8 @@ model Delivery {
   windowEnd     Int?
   plannedArrivalAt DateTime? // Planlanan varış (simülasyon zamanı)
   arrivedSimAt  DateTime? // Gerçekleşen varış (simülasyon zamanı)
+  createdSimAt  DateTime? // Etabın açıldığı simülasyon zamanı (yükleme)
+  departedSimAt DateTime? // Etabın yola çıktığı simülasyon zamanı
 
   createdAt     DateTime  @default(now())
   departedAt    DateTime  @default(now())
@@ -172,6 +174,7 @@ model CustomerOrder {
   promisedAt        DateTime?
   deliveredAt       DateTime?
   simAt             DateTime? // Siparişin verildiği simülasyon zamanı (talep tahmini için)
+  deliveredSimAt    DateTime? // Teslim edildiği simülasyon zamanı
   createdAt         DateTime  @default(now())
 
   @@index([status])
