@@ -3,6 +3,20 @@ const fs = require('fs');
 const path = require('path');
 const prisma = new PrismaClient();
 
+// depot: 0 İstanbul, 1 Kocaeli, 2 Bursa, 3 Ankara, 4 İzmir, 5 Eskişehir, 6 Antalya
+const EXTRA_TRUCKS = [
+  { plate: '34 LJS 214', driverName: 'Hasan Öztürk', depot: 0, capacity: 5000.0, refrigerated: false },
+  { plate: '41 GBZ 318', driverName: 'Emre Kaya', depot: 1, capacity: 5000.0, refrigerated: true },
+  { plate: '41 GBZ 427', driverName: 'Burak Şahin', depot: 1, capacity: 4500.0, refrigerated: false },
+  { plate: '16 NLF 532', driverName: 'Serkan Aydın', depot: 2, capacity: 4500.0, refrigerated: true },
+  { plate: '06 ANK 641', driverName: 'Mustafa Çelik', depot: 3, capacity: 5000.0, refrigerated: true },
+  { plate: '35 KSK 756', driverName: 'Okan Arslan', depot: 4, capacity: 4500.0, refrigerated: false },
+  { plate: '26 ESK 863', driverName: 'Tolga Doğan', depot: 5, capacity: 5000.0, refrigerated: true },
+  { plate: '26 ESK 972', driverName: 'Volkan Kılıç', depot: 5, capacity: 4000.0, refrigerated: false },
+  { plate: '07 ANT 185', driverName: 'Cem Yıldız', depot: 6, capacity: 4500.0, refrigerated: true },
+  { plate: '07 ANT 296', driverName: 'Onur Koç', depot: 6, capacity: 4000.0, refrigerated: false }
+];
+
 async function main() {
   console.log('Veritabanı eski kayıtları temizleniyor...');
   await prisma.customerOrder.deleteMany();
@@ -461,6 +475,12 @@ async function main() {
       capacity: 4500.0
     }
   });
+
+  // Ek kamyon filosu: her depoda 2 kamyon ve en az bir frigorifik araç olacak şekilde
+  for (const truck of EXTRA_TRUCKS) {
+    const home = [warehouse1, warehouse2, warehouse3, warehouse4, warehouse5, warehouse6, warehouse7][truck.depot];
+    await prisma.vehicle.create({ data: { plate: truck.plate, driverName: truck.driverName, refrigerated: truck.refrigerated, capacity: truck.capacity, latitude: home.latitude, longitude: home.longitude, status: 'Boşta' } });
+  }
 
   // 5. Müşteri Noktaları ve Mağazalar (Tüm Bölgeler)
   console.log('Müşteri mağazaları ve şubeler ekleniyor...');
