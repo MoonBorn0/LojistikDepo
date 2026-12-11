@@ -848,7 +848,7 @@ app.get('/api/drones/overview', async (req, res) => {
 
 // 8. YENİ ÜRÜN EKLEME (Yetkilendirilmiş, Depo Bazlı IDOR Korumalı & Stok Hareket Defterli)
 app.post('/api/products', authenticateToken, async (req, res) => {
-  const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold } = req.body;
+  const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold, category } = req.body;
   try {
     const whId = toPositiveInt(warehouseId, 'depo kimliği (warehouseId)');
     const access = await checkWarehouseAccess(prisma, req.user, whId);
@@ -880,7 +880,8 @@ app.post('/api/products', authenticateToken, async (req, res) => {
         unitPrice: price,
         lotNumber: lot,
         expiryDate: expDate,
-        requiresCold: Boolean(requiresCold)
+        requiresCold: Boolean(requiresCold),
+        category: category && String(category).trim() ? String(category).trim() : 'Genel'
       }
     });
 
@@ -2689,7 +2690,10 @@ async function runAutomaticProcurement() {
         if (aiRes.ok) forecast = Number((await aiRes.json()).tahmin_edilen_ihtiyac);
       } catch {}
       const quantity = Math.max(p.minQuantity, forecast > 0 ? Math.ceil(forecast - p.quantity) : p.minQuantity * 2 - p.quantity);
-      const supplier = suppliers.slice().sort((a, b) => Number(b.reliability || 0) - Number(a.reliability || 0) || Number(a.leadTimeDays || 0) - Number(b.leadTimeDays || 0))[0];
+      // Önce ürünün kategorisini sağlayan tedarikçiler; hiçbiri yoksa tümü arasından seç.
+      const category = (p.category || '').toLocaleLowerCase('tr-TR');
+      const matching = suppliers.filter(sp => (sp.categories || '').split(',').some(c => c.trim().toLocaleLowerCase('tr-TR') === category));
+      const supplier = (matching.length ? matching : suppliers).slice().sort((a, b) => Number(b.reliability || 0) - Number(a.reliability || 0) || Number(a.leadTimeDays || 0) - Number(b.leadTimeDays || 0))[0];
       const day = now.toISOString().slice(0, 10).replace(/-/g, '');
       const existingAutoCount = await prisma.purchaseOrder.count({ where: { poNumber: { startsWith: `PO-AUTO-${day}-` } } });
       autoPoSequence = Math.max(autoPoSequence + 1, existingAutoCount + 1) % 10000;
@@ -2909,6 +2913,7 @@ setInterval(async () => {
                   data: {
                     name: productToTransfer.name,
                     sku: productToTransfer.sku,
+                    category: productToTransfer.category,
                     quantity: delivery.quantity,
                     minQuantity: productToTransfer.minQuantity,
                     unitPrice: productToTransfer.unitPrice || 150,

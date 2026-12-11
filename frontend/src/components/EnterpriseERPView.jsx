@@ -28,11 +28,12 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   const [adjustForm, setAdjustForm] = useState({ productId: '', type: 'IN', quantity: 50, notes: '', reference: '' });
 
   // 3. Tedarikçi & Satın Alma (PO) State
+  const PRODUCT_CATEGORIES = ['Elektronik', 'Soğutma', 'Endüstriyel', 'Otomotiv', 'Medikal', 'Ambalaj', 'Genel'];
   const [suppliers, setSuppliers] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [autoProcurement, setAutoProcurement] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
-  const [newSupplier, setNewSupplier] = useState({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2 });
+  const [newSupplier, setNewSupplier] = useState({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2, categories: [] });
   const [newPo, setNewPo] = useState({ supplierId: '', warehouseId: '', productId: '', quantity: 250, unitCost: 110, lotNumber: '', expiryDate: '' });
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
@@ -264,7 +265,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       const data = await res.json();
       if (!res.ok) return toast.error(data.error || 'Tedarikçi eklenemedi');
       toast.success('Yeni tedarikçi eklendi!');
-      setNewSupplier({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2 });
+      setNewSupplier({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2, categories: [] });
       loadSupplyChain();
     } catch {
       toast.error('Sunucu hatası');
@@ -724,7 +725,17 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <form onSubmit={handleCreatePo} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <select required value={newPo.supplierId} onChange={e => setNewPo({ ...newPo, supplierId: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }}>
                   <option value="">Tedarikçi Seçin...</option>
-                  {suppliers.map(s => <option key={s.id} value={s.id}>{s.name} (Teslim: {s.leadTimeDays} Gün)</option>)}
+                  {suppliers.map(s => {
+                    const catList = Array.isArray(s.categories)
+                      ? s.categories.map(c => String(c).trim()).filter(Boolean)
+                      : String(s.categories || '').split(',').map(c => c.trim()).filter(Boolean);
+                    const catText = catList.join(', ');
+                    return (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({catText ? `${catText} · ` : ''}Teslim: {s.leadTimeDays} gün)
+                      </option>
+                    );
+                  })}
                 </select>
                 <select required value={newPo.warehouseId} onChange={e => setNewPo({ ...newPo, warehouseId: e.target.value, productId: '' })} style={{ padding: '8px', borderRadius: '6px' }}>
                   <option value="">Hedef Depo Seçin...</option>
@@ -759,6 +770,30 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                     <input type="text" placeholder="İlgili Kişi" value={newSupplier.contactName} onChange={e => setNewSupplier({ ...newSupplier, contactName: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                     <input type="text" placeholder="Telefon" value={newSupplier.phone} onChange={e => setNewSupplier({ ...newSupplier, phone: e.target.value })} style={{ flex: 1, padding: '8px', borderRadius: '6px' }} />
                   </div>
+                  <div className="field">
+                    <label>Sağladığı kategoriler</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {PRODUCT_CATEGORIES.map(cat => {
+                        const active = newSupplier.categories.includes(cat);
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            aria-pressed={active}
+                            className={`btn btn-sm${active ? ' is-active' : ''}`}
+                            onClick={() => setNewSupplier(prev => ({
+                              ...prev,
+                              categories: prev.categories.includes(cat)
+                                ? prev.categories.filter(c => c !== cat)
+                                : [...prev.categories, cat]
+                            }))}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <button type="submit" className="btn btn-primary">
                     Tedarikçiyi Kaydet
                   </button>
@@ -780,7 +815,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                       )}
                     </div>
                     <div style={{ fontSize: '0.85rem', marginTop: '4px' }}>
-                      Hedef: <b>{po.warehouse?.name}</b> • Ürün: <b>{po.product?.name}</b> ({po.quantity} Adet)
+                      Hedef: <b>{po.warehouse?.name}</b> • Ürün: <b>{po.product?.name}</b>
+                      {po.product?.category ? <span className="muted" style={{ fontSize: '0.75rem' }}> · {po.product.category}</span> : null} ({po.quantity} Adet)
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                       Tutar: ₺{Number(po.totalCost).toLocaleString('tr-TR')} • Lot: {po.lotNumber || 'STD'} • SKT: {po.expiryDate ? new Date(po.expiryDate).toLocaleDateString('tr-TR') : '-'}

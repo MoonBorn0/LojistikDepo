@@ -677,7 +677,8 @@ function Inventory({ role }) {
   const addStop = () => setTransfer(prev => ({ ...prev, stops: [...prev.stops, emptyStop] }));
   const removeStop = (idx) => setTransfer(prev => ({ ...prev, stops: prev.stops.filter((_, i) => i !== idx) }));
   const sourceProducts = warehouses.find(w => w.id == transfer.fromWarehouseId)?.products || [];
-  const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', quantity: 0, minQuantity: 0 });
+  const categories = ['Elektronik', 'Soğutma', 'Endüstriyel', 'Otomotiv', 'Medikal', 'Ambalaj', 'Genel'];
+  const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', category: 'Genel', quantity: 0, minQuantity: 0 });
   const [filter, setFilter] = useState({ warehouseId: '', criticalOnly: false, query: '' });
 
   useEffect(() => {
@@ -740,7 +741,7 @@ function Inventory({ role }) {
         return;
       }
       toast.success('Ürün depoya eklendi.');
-      setNewProduct({ warehouseId: '', name: '', sku: '', quantity: 0, minQuantity: 0 });
+      setNewProduct({ warehouseId: '', name: '', sku: '', category: 'Genel', quantity: 0, minQuantity: 0 });
     } catch {
       toast.error('Sunucuya bağlanılamadı.');
     }
@@ -831,7 +832,10 @@ function Inventory({ role }) {
               <h2><Package size={17} /> Depoya ürün ekle</h2>
             </div>
             <form onSubmit={handleAddProduct} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="field"><label htmlFor="np-wh">Depo</label><select id="np-wh" value={newProduct.warehouseId} onChange={e => setNewProduct({...newProduct, warehouseId: e.target.value})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <div className="field" style={{ flex: 1 }}><label htmlFor="np-wh">Depo</label><select id="np-wh" value={newProduct.warehouseId} onChange={e => setNewProduct({...newProduct, warehouseId: e.target.value})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                <div className="field" style={{ flex: 1 }}><label htmlFor="np-cat">Kategori</label><select id="np-cat" value={newProduct.category} onChange={e => setNewProduct({...newProduct, category: e.target.value})}>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
+              </div>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <div className="field" style={{ flex: 2 }}><label htmlFor="np-name">Ürün adı</label><input id="np-name" type="text" value={newProduct.name} onChange={e => setNewProduct({...newProduct, name: e.target.value})} /></div>
                 <div className="field" style={{ flex: 1 }}><label htmlFor="np-sku">SKU</label><input id="np-sku" type="text" value={newProduct.sku} onChange={e => setNewProduct({...newProduct, sku: e.target.value})} /></div>
@@ -875,7 +879,7 @@ function Inventory({ role }) {
                 }} style={{ cursor: role === 'ADMIN' ? 'grab' : undefined }}>
                   <td>{wh.name}</td>
                   <td className="mono">{p.sku}</td>
-                  <td>{p.name}</td>
+                  <td>{p.name}{p.category ? <span className="muted" style={{ fontSize: '0.75rem' }}> · {p.category}</span> : null}</td>
                   <td className="num">{p.quantity.toLocaleString('tr-TR')}</td>
                   <td className="num muted">{p.minQuantity.toLocaleString('tr-TR')}</td>
                   <td>{p.quantity <= p.minQuantity ? <span className="badge badge-crit">Kritik</span> : <span className="badge badge-ok">Yeterli</span>}</td>

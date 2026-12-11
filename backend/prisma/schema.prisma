@@ -59,6 +59,7 @@ model Product {
   weight         Float           @default(2.0)
   volume         Float           @default(0.05)  // Metreküp (m3)
   requiresCold   Boolean         @default(false)
+  category       String          @default("Genel") // Tedarikçi eşleştirmesi için ürün kategorisi
   abcClass       String          @default("B")   // A: Hızlı, B: Orta, C: Yavaş
   lotNumber      String?         // Parti / Lot numarası (FEFO takibi için)
   expiryDate     DateTime?       // Son Kullanma Tarihi - SKT (FEFO takibi için)
@@ -191,6 +192,7 @@ model Supplier {
   email          String?
   leadTimeDays   Int             @default(2)
   reliability    Float           @default(98.5)
+  categories     String          @default("") // Sağladığı ürün kategorileri, virgülle ayrılmış
   createdAt      DateTime        @default(now())
   purchaseOrders PurchaseOrder[]
 }

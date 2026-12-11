@@ -160,6 +160,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        category: 'Elektronik',
         quantity: 4500,
         minQuantity: 2000,
         weight: 2.5,
@@ -172,6 +173,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        category: 'Elektronik',
         quantity: 3800,
         minQuantity: 1500,
         weight: 1.8,
@@ -184,6 +186,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        category: 'Elektronik',
         quantity: 2200,
         minQuantity: 1200,
         weight: 6.5,
@@ -196,6 +199,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        category: 'Elektronik',
         quantity: 5100,
         minQuantity: 2000,
         weight: 1.1,
@@ -208,6 +212,7 @@ async function main() {
       {
         name: 'Termal Macun & Soğutma Kiti',
         sku: 'CLD-004',
+        category: 'Soğutma',
         quantity: 1800,
         minQuantity: 800,
         weight: 0.3,
@@ -221,6 +226,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        category: 'Elektronik',
         quantity: 3200,
         minQuantity: 1500,
         weight: 2.5,
@@ -233,6 +239,7 @@ async function main() {
       {
         name: 'Endüstriyel Güç Kaynağı',
         sku: 'PWR-008',
+        category: 'Endüstriyel',
         quantity: 2100,
         minQuantity: 1000,
         weight: 3.2,
@@ -246,6 +253,7 @@ async function main() {
       {
         name: 'Otomotiv Sensör Modülü',
         sku: 'AUT-005',
+        category: 'Otomotiv',
         quantity: 2900,
         minQuantity: 1200,
         weight: 0.8,
@@ -258,6 +266,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        category: 'Elektronik',
         quantity: 1600,
         minQuantity: 800,
         weight: 6.5,
@@ -271,6 +280,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        category: 'Elektronik',
         quantity: 2800,
         minQuantity: 2000,
         weight: 2.5,
@@ -283,6 +293,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        category: 'Elektronik',
         quantity: 4200,
         minQuantity: 2000,
         weight: 1.1,
@@ -296,6 +307,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        category: 'Elektronik',
         quantity: 2400,
         minQuantity: 1500,
         weight: 1.8,
@@ -308,6 +320,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        category: 'Elektronik',
         quantity: 1900,
         minQuantity: 1000,
         weight: 6.5,
@@ -321,6 +334,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        category: 'Elektronik',
         quantity: 2600,
         minQuantity: 1000,
         weight: 1.1,
@@ -333,6 +347,7 @@ async function main() {
       {
         name: 'Termal Macun & Soğutma Kiti',
         sku: 'CLD-004',
+        category: 'Soğutma',
         quantity: 1400,
         minQuantity: 600,
         weight: 0.3,
@@ -346,6 +361,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        category: 'Elektronik',
         quantity: 1900,
         minQuantity: 800,
         weight: 2.5,
@@ -358,6 +374,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        category: 'Elektronik',
         quantity: 1300,
         minQuantity: 700,
         weight: 1.8,

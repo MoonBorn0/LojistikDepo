@@ -123,10 +123,10 @@ async function ensureEnterpriseSeed(prisma) {
     if (supplierCount === 0) {
       await prisma.supplier.createMany({
         data: [
-          { name: 'Aselsan Endüstriyel Tedarik A.Ş.', contactName: 'Murat Demir', phone: '+90 312 592 10 00', email: 'tedarik@aselsan-partner.com.tr', leadTimeDays: 2, reliability: 99.2 },
-          { name: 'Borusan Global Lojistik & Parça', contactName: 'Selin Kaya', phone: '+90 212 357 20 00', email: 'siparis@borusan-tedarik.com', leadTimeDays: 3, reliability: 98.4 },
-          { name: 'Eczacıbaşı Soğuk Zincir Medikal', contactName: 'Dr. Kerem Arslan', phone: '+90 216 441 80 00', email: 'coldchain@eczacibasi-med.com', leadTimeDays: 1, reliability: 99.6 },
-          { name: 'Anadolu Endüstriyel Paketleme', contactName: 'Ahmet Yıldız', phone: '+90 224 280 40 00', email: 'satis@anadolupaket.com.tr', leadTimeDays: 4, reliability: 96.8 }
+          { name: 'Aselsan Endüstriyel Tedarik A.Ş.', contactName: 'Murat Demir', phone: '+90 312 592 10 00', email: 'tedarik@aselsan-partner.com.tr', leadTimeDays: 2, reliability: 99.2, categories: 'Elektronik,Endüstriyel' },
+          { name: 'Borusan Global Lojistik & Parça', contactName: 'Selin Kaya', phone: '+90 212 357 20 00', email: 'siparis@borusan-tedarik.com', leadTimeDays: 3, reliability: 98.4, categories: 'Otomotiv,Endüstriyel' },
+          { name: 'Eczacıbaşı Soğuk Zincir Medikal', contactName: 'Dr. Kerem Arslan', phone: '+90 216 441 80 00', email: 'coldchain@eczacibasi-med.com', leadTimeDays: 1, reliability: 99.6, categories: 'Soğutma,Medikal' },
+          { name: 'Anadolu Endüstriyel Paketleme', contactName: 'Ahmet Yıldız', phone: '+90 224 280 40 00', email: 'satis@anadolupaket.com.tr', leadTimeDays: 4, reliability: 96.8, categories: 'Endüstriyel,Ambalaj' }
         ]
       });
     }
@@ -498,7 +498,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
 
   app.post('/api/suppliers', authenticateToken, authorizeAdmin, async (req, res) => {
     try {
-      const { name, contactName, phone, email, leadTimeDays, reliability } = req.body;
+      const { name, contactName, phone, email, leadTimeDays, reliability, categories } = req.body;
       if (!name || !name.trim()) {
         return sendProblem(res, 400, 'Eksik Bilgi', 'Tedarikçi firma adı zorunludur.', req);
       }
@@ -509,7 +509,8 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           phone: phone || '+90 212 000 00 00',
           email: email || 'iletisim@tedarikci.com.tr',
           leadTimeDays: Math.max(1, parseInt(leadTimeDays) || 2),
-          reliability: Math.min(100, Math.max(50, parseFloat(reliability) || 98.0))
+          reliability: Math.min(100, Math.max(50, parseFloat(reliability) || 98.0)),
+          categories: (Array.isArray(categories) ? categories : String(categories || '').split(',')).map(c => String(c).trim()).filter(Boolean).join(',')
         }
       });
       res.json(supplier);
