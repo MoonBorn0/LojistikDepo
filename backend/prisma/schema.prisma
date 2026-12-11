@@ -116,6 +116,7 @@ model Delivery {
   pointsPerStep Int       @default(1)
   isFlight      Boolean   @default(false)
   orderId       Int?      // Aktarma merkezi seferinde taşınan müşteri siparişi
+  customerId    Int?      // Kamyonla müşteri dağıtımı: bu durakta teslim edilen müşteri (warehouseId çıkış deposudur)
 
   createdAt     DateTime  @default(now())
   departedAt    DateTime  @default(now())

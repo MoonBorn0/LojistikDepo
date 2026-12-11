@@ -199,6 +199,9 @@ function exportCsv(report, fallbackDate) {
     ['Satış', 'Drone ile satış', fmtInt(sales.droneCount)],
     ['Teslimat', 'Tamamlanan sefer', fmtInt(deliveries.completedTrips)],
     ['Teslimat', 'Kamyon seferi', fmtInt(byMode.truck)],
+    ...(isFiniteNum(deliveries.truckCustomerDrops)
+      ? [['Teslimat', 'Kamyonla müşteriye', fmtInt(deliveries.truckCustomerDrops)]]
+      : []),
     ['Teslimat', 'Uçak seferi', fmtInt(byMode.plane)],
     ['Teslimat', 'Drone seferi', fmtInt(byMode.drone)],
     ['Teslimat', 'Toplam mesafe (km)', fmtDec(deliveries.totalKm, 1)],
@@ -355,6 +358,13 @@ function exportPdf(report, fallbackDate) {
         toPdfAscii(isFiniteNum(deliveries.completedTrips) ? `${fmtInt(deliveries.completedTrips)} sefer` : '-'),
         toPdfAscii(`Toplam mesafe: ${isFiniteNum(deliveries.totalKm) ? `${fmtDec(deliveries.totalKm, 1)} km` : '-'}`)
       ],
+      ...(isFiniteNum(deliveries.truckCustomerDrops)
+        ? [[
+            toPdfAscii('Kamyonla müşteriye'),
+            toPdfAscii(fmtInt(deliveries.truckCustomerDrops)),
+            toPdfAscii('Çok duraklı kamyon dağıtımı')
+          ]]
+        : []),
       [
         toPdfAscii('OTIF'),
         toPdfAscii(fmtPct(deliveries.otifPct)),
@@ -735,6 +745,11 @@ export default function DailyReportView() {
               <div className="kpi-note">
                 {fmtInt(byMode.truck)} kamyon · {fmtInt(byMode.plane)} uçak · {fmtInt(byMode.drone)} drone
               </div>
+              {isFiniteNum(deliveries.truckCustomerDrops) && Number(deliveries.truckCustomerDrops) > 0 && (
+                <div className="kpi-note">
+                  kamyonla müşteriye: {fmtInt(deliveries.truckCustomerDrops)}
+                </div>
+              )}
             </div>
 
             <div className="kpi">

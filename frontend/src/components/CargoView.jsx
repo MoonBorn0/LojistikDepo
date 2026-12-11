@@ -296,10 +296,17 @@ function StopTimeline({ completedStops, stops, stopCounts, selectedStop, onSelec
                 opacity: 0.62
               }}
             >
-              <div style={{ minWidth: 0, fontSize: 13 }}>
-                <span style={{ color, fontWeight: 600 }}>{stopNum}.</span>{' '}
-                <span>durak · {s.warehouseName}</span>
-                {boxes > 0 && <span className="muted"> · {boxes} koli</span>}
+              <div style={{ minWidth: 0, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>
+                  <span style={{ color, fontWeight: 600 }}>{stopNum}.</span> durak
+                </span>
+                {s.customerName && (
+                  <span className="badge badge-info" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
+                    Müşteri
+                  </span>
+                )}
+                <span>· {s.customerName || s.warehouseName}</span>
+                {boxes > 0 && <span className="muted">· {boxes} koli</span>}
               </div>
               <span className="badge badge-ok">{clock ? `Boşaltıldı · ${clock}` : 'Boşaltıldı'}</span>
             </div>
@@ -356,9 +363,16 @@ function StopTimeline({ completedStops, stops, stopCounts, selectedStop, onSelec
                 opacity: isUnloading ? 0.55 : 1
               }}
             >
-              <span style={{ fontSize: 13 }}>
-                <span style={{ color, fontWeight: 600 }}>{stopNum}.</span>{' '}
-                durak · {s.warehouseName} · {boxes} koli
+              <span style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>
+                  <span style={{ color, fontWeight: 600 }}>{stopNum}.</span> durak
+                </span>
+                {s.customerName && (
+                  <span className="badge badge-info" style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
+                    Müşteri
+                  </span>
+                )}
+                <span>· {s.customerName || s.warehouseName} · {boxes} koli</span>
               </span>
               {isUnloading ? (
                 <span className="badge badge-warn">Boşaltılıyor…</span>
@@ -500,7 +514,7 @@ export default function CargoView() {
       const boxCount = placedCount > 0 ? placedCount : (completedInfo?.boxCount ?? lastMoved.boxCount ?? 0);
       showUnloadNotice({
         plate: nextPlan.vehicle?.plate || prevPlan.vehicle?.plate || '',
-        warehouse: completedInfo?.warehouseName || lastMoved.warehouseName || 'Depo',
+        warehouse: completedInfo?.customerName || completedInfo?.warehouseName || lastMoved.customerName || lastMoved.warehouseName || 'Depo',
         boxCount,
         deliveryId: lastMoved.deliveryId ?? completedInfo?.deliveryId
       });
@@ -626,7 +640,7 @@ export default function CargoView() {
           : (matchedStop?.boxCount ?? matchedCompleted?.boxCount ?? payload.boxCount);
 
         const plate = payload.vehiclePlate || currentPlan?.vehicle?.plate || vehiclesRef.current.find(v => Number(v.id) === Number(payload.vehicleId))?.plate || '';
-        const warehouse = payload.warehouseName || matchedStop?.warehouseName || matchedCompleted?.warehouseName || 'Depo';
+        const warehouse = payload.customerName || payload.warehouseName || matchedStop?.customerName || matchedStop?.warehouseName || matchedCompleted?.customerName || matchedCompleted?.warehouseName || 'Depo';
 
         if (boxCount !== undefined && boxCount !== null) {
           showUnloadNotice({ plate, warehouse, boxCount, deliveryId: payload.deliveryId });
@@ -791,13 +805,26 @@ export default function CargoView() {
               {vehicles.map(v => {
                 const isSelected = Number(v.id) === Number(selectedId);
                 const planMatches = isSelected && plan && (!plan.vehicle?.id || Number(plan.vehicle.id) === Number(v.id));
-                const current = (v.deliveries || []).find(d => d.status === 'Yolda');
+                const activeDeliveries = (v.deliveries || []).filter(d => d.status === 'Yolda' || d.status === 'Sırada');
+                const tripDeliveries = activeDeliveries.length > 0 ? activeDeliveries : (v.deliveries || []);
+                const current = activeDeliveries.find(d => d.status === 'Yolda');
                 const remaining = planMatches
                   ? stops.length
-                  : (v.deliveries || []).filter(d => d.status === 'Yolda' || d.status === 'Sırada').length;
+                  : activeDeliveries.length;
                 const completedCount = planMatches
                   ? completedStops.length
                   : (Array.isArray(v.completedStops) ? v.completedStops.length : 0);
+                const isCustomerTrip =
+                  tripDeliveries.some(d => d.customerId != null || Boolean(d.customerName)) ||
+                  (planMatches && [...stops, ...completedStops].some(s => Boolean(s.customerName || s.customerId)));
+                const currentPlanStop = planMatches
+                  ? (stops.find(s => s.status === 'Yolda') || stops[0])
+                  : null;
+                const nextTargetLabel = currentPlanStop?.customerName
+                  || current?.customerName
+                  || (current
+                    ? (current.customerId != null ? 'Müşteri durağı' : warehouseName(current.warehouseId))
+                    : 'Etap bilgisi yok');
 
                 return (
                   <button
@@ -811,10 +838,18 @@ export default function CargoView() {
                       <Plate value={v.plate} />
                       {v.refrigerated && <span className="muted" style={{ fontSize: 11 }}>frigorifik</span>}
                     </div>
-                    <div style={{ marginTop: 8, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span
+                        className={`badge ${isCustomerTrip ? 'badge-info' : ''}`}
+                        style={{ height: 18, padding: '0 6px', fontSize: 11 }}
+                      >
+                        {isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
+                      </span>
+                    </div>
+                    <div style={{ marginTop: 6, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {remaining === 0 && completedCount > 0
                         ? 'Sefer tamamlandı'
-                        : `Sıradaki hedef: ${current ? warehouseName(current.warehouseId) : 'Etap bilgisi yok'}`}
+                        : `Sıradaki hedef: ${nextTargetLabel}`}
                     </div>
                     <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
                       {remaining} durak kaldı{completedCount > 0 ? ` · ${completedCount} boşaltıldı` : ''}

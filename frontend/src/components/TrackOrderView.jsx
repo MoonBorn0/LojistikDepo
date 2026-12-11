@@ -314,6 +314,8 @@ export default function TrackOrderView() {
     socket.on('location_updated', onLocation);
     socket.on('data_changed', scheduleLoad);
     socket.on('drone_dropped', scheduleLoad);
+    socket.on('truck_dispatch', scheduleLoad);
+    socket.on('truck_delivered', scheduleLoad);
 
     return () => {
       cancelled = true;
@@ -321,6 +323,8 @@ export default function TrackOrderView() {
       socket.off('location_updated', onLocation);
       socket.off('data_changed', scheduleLoad);
       socket.off('drone_dropped', scheduleLoad);
+      socket.off('truck_dispatch', scheduleLoad);
+      socket.off('truck_delivered', scheduleLoad);
     };
   }, [activeOrderNo, reloadSeq]);
 
@@ -511,7 +515,16 @@ export default function TrackOrderView() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <ChannelBadge channel={order.channel} />
-              {order.vehicle?.plate && <Plate value={order.vehicle.plate} />}
+              {order.truckRoute && (
+                <span className="badge badge-info">
+                  {Number.isFinite(Number(order.truckRoute.stopIndex)) && Number(order.truckRoute.totalStops) > 0
+                    ? `Kamyon rotası · ${order.truckRoute.stopIndex}/${order.truckRoute.totalStops}. durak`
+                    : 'Kamyon rotası'}
+                </span>
+              )}
+              {(order.vehicle?.plate || order.truckRoute?.plate) && (
+                <Plate value={order.vehicle?.plate || order.truckRoute?.plate} />
+              )}
             </div>
           </div>
 

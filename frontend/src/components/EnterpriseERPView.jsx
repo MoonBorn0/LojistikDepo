@@ -33,6 +33,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [autoProcurement, setAutoProcurement] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
+  const [autoTruckDispatch, setAutoTruckDispatch] = useState(false);
+  const [autoTruckBusy, setAutoTruckBusy] = useState(false);
   const [newSupplier, setNewSupplier] = useState({ name: '', contactName: '', phone: '', email: '', leadTimeDays: 2, categories: [] });
   const [newPo, setNewPo] = useState({ supplierId: '', warehouseId: '', productId: '', quantity: 250, unitCost: 110, lotNumber: '', expiryDate: '' });
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
@@ -119,6 +121,9 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
         if (data && typeof data.autoProcurement === 'boolean') {
           setAutoProcurement(data.autoProcurement);
         }
+        if (data && typeof data.autoTruckDispatch === 'boolean') {
+          setAutoTruckDispatch(data.autoTruckDispatch);
+        }
       }
     } catch {}
   }, [authHeaders]);
@@ -174,11 +179,27 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     const handleAutoPurchase = () => {
       loadSupplyChain();
     };
+    const handleTruckDispatch = (payload) => {
+      loadPipelineData();
+      if (payload) {
+        const plate = payload.plate || 'Kamyon';
+        const warehousePart = payload.warehouseName ? `${payload.warehouseName}'dan ` : '';
+        const countPart = Number.isFinite(Number(payload.orderCount)) ? `${payload.orderCount} siparişle ` : '';
+        toast.success(`${plate} · ${warehousePart}${countPart}dağıtıma çıktı`);
+      }
+    };
+    const handleTruckDelivered = () => {
+      loadPipelineData();
+    };
     socket.on('auto_purchase', handleAutoPurchase);
+    socket.on('truck_dispatch', handleTruckDispatch);
+    socket.on('truck_delivered', handleTruckDelivered);
     return () => {
       socket.off('auto_purchase', handleAutoPurchase);
+      socket.off('truck_dispatch', handleTruckDispatch);
+      socket.off('truck_delivered', handleTruckDelivered);
     };
-  }, [loadSupplyChain]);
+  }, [loadSupplyChain, loadPipelineData]);
 
   // Excel (UTF-8 BOM CSV) Dışa Aktarma Yardımcısı
   const exportToExcelCsv = (filename, headers, rows) => {
@@ -330,6 +351,30 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     }
   };
 
+  const toggleAutoTruckDispatch = async () => {
+    if (!isAdmin || autoTruckBusy) return;
+    setAutoTruckBusy(true);
+    try {
+      const nextVal = !autoTruckDispatch;
+      const res = await fetch(`${API_URL}/api/automation`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ autoTruckDispatch: nextVal })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Otomatik kamyon dağıtımı güncellenemedi.');
+      } else {
+        setAutoTruckDispatch(typeof data.autoTruckDispatch === 'boolean' ? data.autoTruckDispatch : nextVal);
+        toast.success(nextVal ? 'Otomatik kamyon dağıtımı açıldı.' : 'Otomatik kamyon dağıtımı kapatıldı.');
+      }
+    } catch {
+      toast.error('Sunucu hatası.');
+    } finally {
+      setAutoTruckBusy(false);
+    }
+  };
+
   // 5. CRUD İşlemleri (Ürün PUT, Araç, Depo, Kullanıcı)
   const handleUpdateProduct = async (e) => {
     e.preventDefault();
@@ -461,6 +506,35 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
       {/* ========================================================= */}
       {activeTab === 'pipeline' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div
+            className="panel"
+            style={{
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap'
+            }}
+          >
+            <span className="muted" style={{ fontSize: '0.8125rem' }}>
+              Ağır, menzil dışı ya da soğuk siparişler depoya göre toplanıp kamyonla çok duraklı dağıtıma çıkar.
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span className={`badge ${autoTruckDispatch ? 'badge-ok' : ''}`}>
+                Otomatik kamyon dağıtımı: {autoTruckDispatch ? 'Açık' : 'Kapalı'}
+              </span>
+              <button
+                type="button"
+                className={`btn btn-sm ${autoTruckDispatch ? 'is-active' : ''}`}
+                disabled={!isAdmin || autoTruckBusy}
+                onClick={toggleAutoTruckDispatch}
+              >
+                {autoTruckDispatch ? 'Kapat' : 'Aç'}
+              </button>
+            </div>
+          </div>
+
           <div className="panel">
             <div className="panel-header"><h2>Yeni müşteri siparişi</h2></div>
             <form onSubmit={handleCreateOrder} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', alignItems: 'end' }}>
