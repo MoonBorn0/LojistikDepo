@@ -5,7 +5,7 @@
    Kenar çubuğu: Türk otoyol tabelası yeşili, beyaz yazı (Overpass)
    Renkler: liman konteynerleri (konteyner mavisi, pas, liman yeşili)
    Uyarı: yol çizgisi sarısı · Risk: güvenlik turuncusu
-   Günlük sevkiyat ve uyarılar: her iki temada da kâğıt yük etiketi
+   Günlük sevkiyat ve uyarılar: yük etiketi (tema rengine uyar)
    ========================================================= */
 
 :root,
@@ -51,11 +51,12 @@
   --sign-line: rgba(255, 255, 255, 0.16);
   --sign-hover: rgba(255, 255, 255, 0.08);
 
-  /* Yük etiketi (iki temada da kâğıt) */
-  --label-paper: #f7f7f5;
-  --label-ink: #121212;
-  --label-ink-2: #4a4a48;
-  --label-risk: #e8470e;
+  /* Yük etiketi: koyu temada gece baskısı, açık temada kâğıt */
+  --label-paper: #232c33;
+  --label-ink: #e7ecef;
+  --label-ink-2: #a3afb7;
+  --label-hover: rgba(231, 236, 239, 0.06);
+  --label-risk: #ff6a2b;
   --label-warn: #f2b600;
   --label-info: #1f4e79;
 
@@ -97,6 +98,12 @@
   --mode-drone: var(--container-rust);
 
   --sign: #0b5d3f;
+
+  --label-paper: #f7f7f5;
+  --label-ink: #121212;
+  --label-ink-2: #4a4a48;
+  --label-hover: rgba(18, 18, 18, 0.05);
+  --label-risk: #e8470e;
 
   --shadow-pop: 0 12px 32px rgba(23, 32, 27, 0.14);
   --map-filter: none;
@@ -428,7 +435,7 @@ label { color: var(--text-2); font-size: 0.8125rem; font-weight: 500; }
 .tabs button.is-active { color: var(--text-1); border-bottom-color: var(--accent); }
 
 /* ---------- Yük etiketi (günlük sevkiyat, uyarılar) ----------
-   İki temada da kâğıt: beyaz zemin, siyah mürekkep, kalın çerçeve.
+   Açık temada kâğıt ve siyah mürekkep, koyu temada koyu zemin ve açık mürekkep; kalın çerçeve.
    Sayılar dar ve iri; tek renk vurgu riskler için. */
 .ship-label {
   background: var(--label-paper); color: var(--label-ink);
@@ -455,7 +462,7 @@ label { color: var(--text-2); font-size: 0.8125rem; font-weight: 500; }
   padding: 10px 18px; border-top: 1px solid var(--label-ink);
   color: var(--label-ink); text-decoration: none; font-size: 0.8125rem;
 }
-.label-row:hover { background: rgba(18, 18, 18, 0.05); }
+.label-row:hover { background: var(--label-hover); }
 .label-tag {
   flex-shrink: 0; display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
   font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em;
