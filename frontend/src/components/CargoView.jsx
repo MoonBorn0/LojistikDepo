@@ -27,6 +27,137 @@ const formatClock = (value) => {
   return d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 };
 
+const formatTemp = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+};
+
+const formatLimit = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+};
+
+function ColdChainCard({ coldChain, isAdmin, faultBusy, faultError, onToggleFault }) {
+  const minC = Number.isFinite(Number(coldChain.minC)) ? Number(coldChain.minC) : 2;
+  const maxC = Number.isFinite(Number(coldChain.maxC)) ? Number(coldChain.maxC) : 8;
+  const setpointC = Number.isFinite(Number(coldChain.setpointC)) ? Number(coldChain.setpointC) : 4;
+  const tempC = Number(coldChain.tempC);
+  const isAlarm = coldChain.alarm != null
+    ? Boolean(coldChain.alarm)
+    : (Number.isFinite(tempC) && (tempC < minC || tempC > maxC));
+
+  const series = (Array.isArray(coldChain.history) ? coldChain.history : [])
+    .slice(-60)
+    .map(pt => ({ t: pt?.t, tempC: Number(pt?.tempC) }))
+    .filter(pt => Number.isFinite(pt.tempC));
+  if (series.length === 0 && Number.isFinite(tempC)) {
+    series.push({ t: Date.now(), tempC });
+  }
+
+  const W = 420;
+  const H = 96;
+  const padL = 34;
+  const padR = 10;
+  const padT = 10;
+  const padB = 12;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const temps = series.map(p => p.tempC);
+  const dataMin = temps.length > 0 ? Math.min(...temps) : minC;
+  const dataMax = temps.length > 0 ? Math.max(...temps) : maxC;
+  const yMin = Math.floor(Math.min(minC - 2, dataMin - 0.5));
+  const yMax = Math.ceil(Math.max(maxC + 2, dataMax + 0.5));
+  const span = Math.max(4, yMax - yMin);
+  const yFor = (val) => padT + ((yMax - val) / span) * plotH;
+  const xFor = (idx) => (series.length <= 1 ? padL + plotW / 2 : padL + (idx / (series.length - 1)) * plotW);
+  const yMaxLine = yFor(maxC);
+  const yMinLine = yFor(minC);
+  const linePoints = series.map((p, i) => `${xFor(i).toFixed(1)},${yFor(p.tempC).toFixed(1)}`).join(' ');
+  const lastPt = series[series.length - 1];
+  const lineColor = isAlarm ? 'var(--crit)' : 'var(--accent)';
+
+  return (
+    <section
+      className="panel"
+      style={{
+        marginTop: 16,
+        borderColor: isAlarm ? 'var(--crit)' : undefined
+      }}
+    >
+      <div className="panel-header" style={{ flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <h2>Soğuk zincir</h2>
+          <span className={`badge ${isAlarm ? 'badge-crit' : 'badge-ok'}`}>
+            {isAlarm ? 'Sınır aşıldı' : 'Sınırda'}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={`btn btn-sm ${coldChain.fault ? '' : 'btn-danger'}`}
+          disabled={!isAdmin || faultBusy}
+          onClick={onToggleFault}
+          title={!isAdmin ? 'Yalnızca yönetici kullanabilir' : undefined}
+        >
+          {coldChain.fault ? 'Arızayı gider' : 'Soğutma arızası simüle et'}
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+        <div style={{ flex: '0 0 auto', minWidth: 180 }}>
+          <div
+            style={{
+              fontSize: 30,
+              fontWeight: 600,
+              lineHeight: 1.15,
+              letterSpacing: '-0.02em',
+              color: isAlarm ? 'var(--crit)' : 'var(--text-1)',
+              fontVariantNumeric: 'tabular-nums'
+            }}
+          >
+            {formatTemp(coldChain.tempC)} °C
+          </div>
+          <div className="panel-sub" style={{ marginTop: 6 }}>
+            Hedef {formatLimit(setpointC)} °C · sınır {formatLimit(minC)}–{formatLimit(maxC)} °C
+          </div>
+          {coldChain.fault && (
+            <div style={{ fontSize: 12, color: 'var(--crit)', marginTop: 4 }}>
+              Soğutma ünitesi arızalı
+            </div>
+          )}
+          {faultError && (
+            <div style={{ fontSize: 12, color: 'var(--crit)', marginTop: 4 }}>
+              {faultError}
+            </div>
+          )}
+        </div>
+
+        <div style={{ flex: '1 1 260px', minWidth: 0, background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 6, padding: '6px 8px' }}>
+          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Son sıcaklık ölçümleri grafiği" style={{ display: 'block', width: '100%', height: 96 }}>
+            <rect x={padL} y={padT} width={plotW} height={Math.max(0, yMaxLine - padT)} style={{ fill: 'var(--crit)', opacity: 0.1 }} />
+            <rect x={padL} y={yMinLine} width={plotW} height={Math.max(0, padT + plotH - yMinLine)} style={{ fill: 'var(--crit)', opacity: 0.1 }} />
+            <rect x={padL} y={padT} width={plotW} height={plotH} fill="none" style={{ stroke: 'var(--line)' }} strokeWidth="1" />
+            <line x1={padL} y1={yMaxLine} x2={padL + plotW} y2={yMaxLine} style={{ stroke: 'var(--crit)', opacity: 0.65 }} strokeWidth="1" strokeDasharray="4 3" />
+            <line x1={padL} y1={yMinLine} x2={padL + plotW} y2={yMinLine} style={{ stroke: 'var(--crit)', opacity: 0.65 }} strokeWidth="1" strokeDasharray="4 3" />
+            <text x={padL - 5} y={yMaxLine + 3} textAnchor="end" fontSize="10" style={{ fill: 'var(--text-3)' }}>{formatLimit(maxC)}°</text>
+            <text x={padL - 5} y={yMinLine + 3} textAnchor="end" fontSize="10" style={{ fill: 'var(--text-3)' }}>{formatLimit(minC)}°</text>
+            {series.length > 1 && (
+              <polyline fill="none" points={linePoints} style={{ stroke: lineColor }} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            )}
+            {lastPt && (
+              <circle cx={xFor(series.length - 1)} cy={yFor(lastPt.tempC)} r="3.2" style={{ fill: lineColor }} />
+            )}
+          </svg>
+          <div className="muted" style={{ fontSize: 11, textAlign: 'right', marginTop: 2 }}>
+            Son {series.length} ölçüm
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
   const placed = packing?.placedItems || [];
   const L = Number(packing?.trailerLength || packing?.length || 1360);
@@ -52,6 +183,7 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
   const exitDist = L * 0.26;
   const exitDx = exitDist * cos30 * scale;
   const exitDy = exitDist * sin30 * scale;
+  const hasColdItems = placed.some(item => item.requiresCold);
 
   return (
     <div style={{ overflowX: 'auto', background: 'var(--surface-2)', borderRadius: 8, padding: '8px 4px' }}>
@@ -75,8 +207,11 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
           const color = stopColor(stop);
           const faded = selectedStop && stop !== Number(selectedStop);
           const isUnloading = unloadingSet.has(stop);
-          const stroke = item.isFragile ? 'var(--warn)' : 'rgba(0,0,0,.35)';
+          const isCold = Boolean(item.requiresCold);
+          const stroke = item.isFragile ? 'var(--warn)' : isCold ? 'var(--mode-plane)' : 'rgba(0,0,0,.35)';
           const boxOpacity = isUnloading ? 0 : (faded ? 0.12 : 1);
+          const topCx = (p001.sx + p101.sx + p111.sx + p011.sx) / 4;
+          const topCy = (p001.sy + p101.sy + p111.sy + p011.sy) / 4;
           return (
             <g
               key={item.boxId || `${item.id || 'koli'}-${stop}-${index}`}
@@ -86,18 +221,30 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
                 transform: isUnloading ? `translate(${exitDx}px, ${exitDy}px)` : 'translate(0px, 0px)',
                 transition: reducedMotion ? 'none' : 'transform 1.15s cubic-bezier(0.4, 0, 0.2, 1), opacity 1.15s ease-out'
               }}
-              strokeWidth={item.isFragile ? 1.8 : 1}
+              strokeWidth={item.isFragile ? 1.8 : isCold ? 1.4 : 1}
               strokeDasharray={item.isFragile ? '4 3' : undefined}
             >
-              <title>{`Koli ${index + 1} · ${item.name || 'Koli'} · Durak ${stop} · ${Number(item.weightKg || 0).toFixed(1)} kg · ${item.isFragile ? 'Kırılgan' : 'Kırılgan değil'}`}</title>
+              <title>{`Koli ${index + 1} · ${item.name || 'Koli'} · Durak ${stop} · ${Number(item.weightKg || 0).toFixed(1)} kg · ${item.isFragile ? 'Kırılgan' : 'Kırılgan değil'}${isCold ? ' · Soğuk zincir' : ''}`}</title>
               <polygon points={poly([p001, p101, p111, p011])} style={{ fill: shade(color, 1) }} />
               <polygon points={poly([p000, p100, p101, p001])} style={{ fill: shade(color, 0.8) }} />
               <polygon points={poly([p100, p110, p111, p101])} style={{ fill: shade(color, 0.62) }} />
+              {isCold && (
+                <circle
+                  cx={topCx}
+                  cy={topCy}
+                  r={Math.max(2.5, viewWidth / 220)}
+                  style={{ fill: 'var(--mode-plane)', stroke: 'var(--surface)' }}
+                  strokeWidth="1"
+                  strokeDasharray="none"
+                />
+              )}
             </g>
           );
         })}
       </svg>
-      <div className="muted" style={{ textAlign: 'center', fontSize: 12 }}>İzometrik görünüm · kabinden kapıya doğru yükleme ekseni</div>
+      <div className="muted" style={{ textAlign: 'center', fontSize: 12 }}>
+        İzometrik görünüm · kabinden kapıya doğru yükleme ekseni{hasColdItems ? ' · turkuaz nokta: soğuk ürün' : ''}
+      </div>
     </div>
   );
 }
@@ -238,10 +385,15 @@ export default function CargoView() {
   const [error, setError] = useState('');
   const [unloadingStops, setUnloadingStops] = useState([]);
   const [unloadNotice, setUnloadNotice] = useState(null);
+  const [coldChain, setColdChain] = useState(null);
+  const [faultBusy, setFaultBusy] = useState(false);
+  const [faultError, setFaultError] = useState('');
 
+  const isAdmin = localStorage.getItem('role') === 'ADMIN';
   const selectedIdRef = useRef(null);
   const planRef = useRef(null);
   const vehiclesRef = useRef([]);
+  const coldChainMapRef = useRef({});
   const unloadingStopsRef = useRef([]);
   const pendingPlanRef = useRef(null);
   const animatingRef = useRef(false);
@@ -265,6 +417,12 @@ export default function CargoView() {
     clearAnimation();
     planRef.current = nextPlan;
     setPlan(nextPlan);
+    if (nextPlan && Object.prototype.hasOwnProperty.call(nextPlan, 'coldChain')) {
+      setColdChain(nextPlan.coldChain || null);
+    } else {
+      const vid = Number(nextPlan?.vehicle?.id ?? selectedIdRef.current);
+      setColdChain(Number.isFinite(vid) ? (coldChainMapRef.current[vid] || null) : null);
+    }
     setSelectedStop(prev => {
       if (!prev) return null;
       return (nextPlan?.stops || []).some(s => Number(s.stop) === Number(prev)) ? prev : null;
@@ -414,6 +572,7 @@ export default function CargoView() {
       clearAnimation();
       planRef.current = null;
       setPlan(null);
+      setColdChain(null);
       setLoading(false);
       return;
     }
@@ -488,8 +647,24 @@ export default function CargoView() {
       }
     };
 
+    const onColdChain = (list) => {
+      if (!Array.isArray(list)) return;
+      const nextMap = {};
+      for (const item of list) {
+        if (item && item.vehicleId != null) {
+          nextMap[Number(item.vehicleId)] = item;
+        }
+      }
+      coldChainMapRef.current = nextMap;
+      const curId = selectedIdRef.current;
+      if (curId != null) {
+        setColdChain(nextMap[Number(curId)] || null);
+      }
+    };
+
     socket.on('data_changed', onDataChanged);
     socket.on('stop_unloaded', onStopUnloaded);
+    socket.on('cold_chain', onColdChain);
 
     return () => {
       fetchSeqRef.current += 1;
@@ -497,6 +672,7 @@ export default function CargoView() {
       clearTimeout(animTimerRef.current);
       socket.off('data_changed', onDataChanged);
       socket.off('stop_unloaded', onStopUnloaded);
+      socket.off('cold_chain', onColdChain);
     };
   }, []);
 
@@ -508,8 +684,38 @@ export default function CargoView() {
     setSelectedId(id);
     setSelectedStop(null);
     setPlan(null);
+    setColdChain(coldChainMapRef.current[Number(id)] || null);
+    setFaultError('');
     setError('');
     fetchPlanFor(id, { showSpinner: true });
+  };
+
+  const toggleCoolingFault = async () => {
+    if (!selectedId || !coldChain || !isAdmin || faultBusy) return;
+    const nextFault = !coldChain.fault;
+    setFaultBusy(true);
+    setFaultError('');
+    try {
+      const res = await fetch(`${API_URL}/api/vehicles/${selectedId}/cooling-fault`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...auth() },
+        body: JSON.stringify({ fault: nextFault })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setFaultError(data?.detail || data?.error || 'Soğutma durumu güncellenemedi.');
+      } else if (data?.coldChain) {
+        setColdChain(data.coldChain);
+      } else if (data && data.vehicleId != null && data.tempC != null) {
+        setColdChain(data);
+      } else {
+        setColdChain(prev => (prev ? { ...prev, fault: nextFault } : prev));
+      }
+    } catch {
+      setFaultError('Sunucuya bağlanılamadı.');
+    } finally {
+      setFaultBusy(false);
+    }
   };
 
   const stops = useMemo(() => (Array.isArray(plan?.stops) ? plan.stops : []), [plan]);
@@ -526,6 +732,7 @@ export default function CargoView() {
     [placed]
   );
   const selectedVehicle = vehicles.find(v => Number(v.id) === Number(selectedId));
+  const isRefrigerated = Boolean(selectedVehicle?.refrigerated || plan?.vehicle?.refrigerated);
   const warehouseName = (id) => warehouses.find(w => w.id === id)?.name || `Depo #${id}`;
   const allUnloaded = Boolean(plan) && stops.length === 0 && completedStops.length > 0;
   const noStopsAtAll = Boolean(plan) && stops.length === 0 && completedStops.length === 0;
@@ -600,7 +807,10 @@ export default function CargoView() {
                     onClick={() => chooseVehicle(v.id)}
                     style={{ width: '100%', display: 'block', textAlign: 'left', height: 'auto', padding: '12px 10px', marginBottom: 6 }}
                   >
-                    <Plate value={v.plate} />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                      <Plate value={v.plate} />
+                      {v.refrigerated && <span className="muted" style={{ fontSize: 11 }}>frigorifik</span>}
+                    </div>
                     <div style={{ marginTop: 8, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {remaining === 0 && completedCount > 0
                         ? 'Sefer tamamlandı'
@@ -625,8 +835,9 @@ export default function CargoView() {
             <>
               <section className="panel">
                 <div className="empty-state" style={{ padding: '24px 16px' }}>
-                  <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-1)' }}>
-                    Bu seferin tüm durakları boşaltıldı.
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 600, color: 'var(--text-1)' }}>
+                    <span>Bu seferin tüm durakları boşaltıldı.</span>
+                    {isRefrigerated && <span className="badge badge-info">Frigorifik</span>}
                   </div>
                   <div className="panel-sub" style={{ marginTop: 6 }}>
                     {selectedVehicle.plate} için {completedStops.length} durak tamamlandı, dorsede kalan yük yok.
@@ -679,10 +890,23 @@ export default function CargoView() {
                 </div>
               </div>
 
+              {coldChain && (
+                <ColdChainCard
+                  coldChain={coldChain}
+                  isAdmin={isAdmin}
+                  faultBusy={faultBusy}
+                  faultError={faultError}
+                  onToggleFault={toggleCoolingFault}
+                />
+              )}
+
               <section className="panel" style={{ marginTop: 16 }}>
                 <div className="panel-header">
                   <div>
-                    <h2>{selectedVehicle.plate} dorse yerleşimi</h2>
+                    <h2>
+                      {selectedVehicle.plate} dorse yerleşimi
+                      {isRefrigerated && <span className="badge badge-info">Frigorifik</span>}
+                    </h2>
                     <div className="panel-sub">İlk durak kapıya, son durak kabine yakın yerleştirilir.</div>
                   </div>
                 </div>

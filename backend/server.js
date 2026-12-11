@@ -120,6 +120,82 @@ const droneLaunchReasons = new Map();
 const lastPersistedDroneBattery = new Map();
 let lastDroneBatteryEventAt = 0;
 
+// Soğuk zincir yalnızca simülasyon belleğinde tutulur.
+const coldChainState = new Map();
+const coldChainActiveVehicles = new Set();
+let lastColdChainEventAt = 0;
+function coldProductError(productName) {
+  const error = new Error(`${productName} soğuk zincir ürünü; yalnızca frigorifik araçla taşınabilir.`);
+  error.title = 'Frigorifik araç gerekli';
+  return error;
+}
+function orderRequiresCold(order) {
+  let items = [];
+  try { items = JSON.parse(order?.itemsJson || '[]'); } catch {}
+  return items.some(item => item.requiresCold === true);
+}
+function coldChainPayload() {
+  return [...coldChainState.entries()].filter(([vehicleId]) => coldChainActiveVehicles.has(vehicleId)).map(([vehicleId, state]) => ({
+    vehicleId, plate: state.plate, tempC: Number(state.tempC.toFixed(1)), setpoint: state.setpointC,
+    min: state.minC, max: state.maxC, fault: state.fault, alarm: state.alarm,
+    history: state.history.map(point => ({ ...point, tempC: Number(point.tempC.toFixed(1)) }))
+  }));
+}
+function emitColdChain(force = false) {
+  if (!force && Date.now() - lastColdChainEventAt < 1000) return;
+  lastColdChainEventAt = Date.now();
+  io.emit('cold_chain', coldChainPayload());
+}
+async function updateColdChain(activeDeliveries) {
+  const loaded = new Map();
+  for (const delivery of activeDeliveries) {
+    if (delivery.vehicle?.refrigerated && delivery.product?.requiresCold) {
+      if (!loaded.has(delivery.vehicleId)) loaded.set(delivery.vehicleId, []);
+      loaded.get(delivery.vehicleId).push(delivery);
+    }
+  }
+  for (const [vehicleId, deliveries] of loaded) {
+    if (!deliveries.some(d => d.status === 'Yolda')) continue;
+    const vehicle = deliveries[0].vehicle;
+    const state = coldChainState.get(vehicleId) || {
+      plate: vehicle.plate, tempC: 4, setpointC: 4, minC: 2, maxC: 8, fault: false, alarm: false, history: []
+    };
+    const wasAlarm = state.alarm;
+    coldChainActiveVehicles.add(vehicleId);
+    state.tempC = state.fault
+      ? Math.min(25, state.tempC + 0.4)
+      : state.tempC > state.setpointC
+        ? Math.max(state.setpointC, state.tempC - 0.5)
+        : Math.max(state.minC, Math.min(state.maxC, state.tempC + (Math.random() * 0.6 - 0.3)));
+    state.history.push({ t: new Date().toISOString(), tempC: state.tempC });
+    if (state.history.length > 60) state.history.shift();
+    state.alarm = state.tempC > state.maxC || state.tempC < state.minC;
+    const alarmStarted = state.alarm && !wasAlarm;
+    coldChainState.set(vehicleId, state);
+
+    if (state.alarm && !wasAlarm) {
+      await prisma.auditLog.create({ data: { action: 'SOGUK_ZINCIR_ALARM', details: `${vehicle.plate} dorse sıcaklığı ${state.tempC.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} °C — sınır ${state.minC}–${state.maxC} °C.` } });
+      io.emit('cold_chain_alarm', { vehicleId, plate: vehicle.plate, tempC: state.tempC });
+    } else if (!state.alarm && wasAlarm) {
+      await prisma.auditLog.create({ data: { action: 'SOGUK_ZINCIR_NORMAL', details: `${vehicle.plate} dorse sıcaklığı normal aralığa döndü.` } });
+    }
+
+    for (const delivery of deliveries) {
+      const oldMax = Number(delivery.maxTempC ?? -Infinity);
+      if (alarmStarted || state.tempC >= oldMax + 0.5) {
+        await prisma.delivery.update({ where: { id: delivery.id }, data: { maxTempC: Math.max(oldMax, state.tempC) } });
+      }
+    }
+  }
+  for (const vehicleId of coldChainState.keys()) {
+    if (!loaded.has(vehicleId) || !loaded.get(vehicleId).some(d => d.status === 'Yolda')) {
+      coldChainState.delete(vehicleId);
+      coldChainActiveVehicles.delete(vehicleId);
+    }
+  }
+  emitColdChain();
+}
+
 function getDroneBattery(droneId) {
   if (!droneBatteryState.has(droneId)) {
     droneBatteryState.set(droneId, { batteryPct: 100, charging: false });
@@ -668,6 +744,30 @@ app.get('/api/vehicles', async (req, res) => {
   }
 });
 
+app.get('/api/cold-chain', (req, res) => {
+  res.json(coldChainPayload());
+});
+
+app.post('/api/vehicles/:id/cooling-fault', authenticateToken, authorizeAdmin, async (req, res) => {
+  const vehicleId = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(vehicleId) || typeof req.body?.fault !== 'boolean') {
+    return sendProblem(res, 400, 'Geçersiz soğutma arızası', 'Araç kimliği ve fault (true/false) zorunludur.', req);
+  }
+  try {
+    const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!vehicle) return sendProblem(res, 404, 'Araç bulunamadı', 'Araç bulunamadı.', req);
+    const state = coldChainState.get(vehicleId) || {
+      plate: vehicle.plate, tempC: 4, setpointC: 4, minC: 2, maxC: 8, fault: false, alarm: false, history: []
+    };
+    state.fault = req.body.fault;
+    coldChainState.set(vehicleId, state);
+    emitColdChain(true);
+    res.json({ vehicleId, fault: state.fault });
+  } catch (error) {
+    return sendProblem(res, 500, 'Soğutma arızası güncellenemedi', error.message, req);
+  }
+});
+
 // DORSE YÜK PLANI: Aktif durakları 3D yükleme motoruna gönderir.
 app.get('/api/vehicles/:id/load-plan', async (req, res) => {
   try {
@@ -708,7 +808,7 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
     const base = {
       vehicle: { id: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status },
       trailer: { lengthCm: 1360, widthCm: 245, heightCm: 270 },
-      stops: [], completedStops
+      stops: [], completedStops, coldChain: coldChainActiveVehicles.has(vehicleId) ? coldChainState.get(vehicleId) : null
     };
     if (activeDeliveries.length === 0) return res.json({ ...base, packing: null });
 
@@ -728,6 +828,7 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
         quantity: boxCount,
         lengthCm, widthCm, heightCm,
         weightKg: Math.max(0.1, x.unitWeight * x.unitsPerBox),
+         requiresCold: Boolean(x.delivery.product.requiresCold),
         isFragile: false,
         destinationStop: stopIndex + 1
       };
@@ -748,6 +849,9 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
       return res.status(503).json({ error: `Yükleme motoruna ulaşılamadı: ${detail}` });
     }
     const packing = await packingResponse.json();
+    // Yükleme motoru requiresCold alanını geri döndürmüyor; SKU üzerinden yeniden ekle.
+    const coldSkus = new Set(initialBoxes.filter(x => x.delivery.product.requiresCold).map(x => x.delivery.product.sku));
+    for (const item of [...(packing.placedItems || []), ...(packing.unplacedItems || [])]) item.requiresCold = coldSkus.has(item.sku);
     res.json({
       ...base,
       completedStops,
@@ -796,7 +900,7 @@ app.get('/api/drones/overview', async (req, res) => {
     const queue = waitingOrders.filter(order => {
       let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
       const source = warehouses.find(w => w.id === Number(items[0]?.warehouseId));
-      return source && order.totalWeight <= DRONE_MAX_PAYLOAD_KG && calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM;
+      return source && !orderRequiresCold(order) && order.totalWeight <= DRONE_MAX_PAYLOAD_KG && calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM;
     }).map(order => {
       let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
       const source = warehouses.find(w => w.id === Number(items[0]?.warehouseId));
@@ -984,6 +1088,7 @@ async function executeTransfer({ fromWarehouseId, toWarehouseId, productId, quan
   if (vehicle.type === 'DRONE') {
     throw new Error('Drone\'lar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
   }
+  if (productToTransfer.requiresCold && !vehicle.refrigerated) throw coldProductError(productToTransfer.name);
   if (vehicle.status !== 'Boşta') {
     throw new Error(`${vehicle.plate} plakalı araç şu an müsait değil (Durum: ${vehicle.status}).`);
   }
@@ -1113,6 +1218,7 @@ async function computeLegRoute(vehicle, from, to, cargoWeight) {
 // ŞEHİR İÇİ DRONE TESLİMATI: Sipariş drone sınırlarına uyuyorsa depodaki boşta bir drone'u
 // depo → müşteri → depo görevine çıkarır. Uymuyorsa null döner (sipariş kamyona kalır).
 async function tryLaunchDroneDelivery(order, warehouse) {
+  if (orderRequiresCold(order)) return null;
   const customer = order.customer;
   if (!warehouse || !customer) return null;
   if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
@@ -1185,6 +1291,7 @@ async function tryLaunchDroneDelivery(order, warehouse) {
 // AKTARMA MERKEZİ: Hafif sipariş müşterinin şehrinden uzaktaki depodan çıkıyorsa, yük kamyon/uçakla
 // müşteriye en yakın depoya (aktarma merkezi) taşınır; varışta drone'a aktarılır. Uygun değilse null döner.
 async function tryLaunchHubDelivery(order, source) {
+  if (orderRequiresCold(order)) return null;
   const customer = order.customer;
   if (!source || !customer) return null;
   if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
@@ -1315,6 +1422,7 @@ async function executeMultiStopTransfer({ fromWarehouseId, vehicleId, stops }) {
     if (!product) throw new Error(`${i + 1}. durağın ürünü bulunamadı.`);
     if (s.warehouseId === prevId) throw new Error(`${i + 1}. durak bir önceki noktayla aynı depo olamaz.`);
     if (product.warehouseId !== fromId) throw new Error(`${product.name} kaynak depoya ait değil.`);
+    if (product.requiresCold && !vehicle.refrigerated) throw coldProductError(product.name);
     qtyByProduct.set(s.productId, (qtyByProduct.get(s.productId) || 0) + s.quantity);
     prevId = s.warehouseId;
   });
@@ -1436,7 +1544,7 @@ app.post('/api/transfer', authenticateToken, async (req, res) => {
     const result = await executeTransfer(req.body);
     res.json(result);
   } catch (error) {
-    return sendProblem(res, 400, 'Transfer Başlatılamadı', error.message, req);
+    return sendProblem(res, 400, error.title || 'Transfer Başlatılamadı', error.message, req);
   }
 });
 
@@ -1450,7 +1558,7 @@ app.post('/api/transfer/multi-stop', authenticateToken, async (req, res) => {
     const result = await executeMultiStopTransfer(req.body);
     res.json(result);
   } catch (error) {
-    return sendProblem(res, 400, 'Transfer Başlatılamadı', error.message, req);
+    return sendProblem(res, 400, error.title || 'Transfer Başlatılamadı', error.message, req);
   }
 });
 
@@ -2448,9 +2556,9 @@ async function createAutomatedCustomerOrder({ customer, warehouse, product, quan
   const totalWeight = Number(((product.weight || 2) * quantity).toFixed(1));
   // Drone'a (doğrudan ya da aktarma merkezi üzerinden) uygun olmayan ağır siparişler, elle girilenler gibi
   // 'BEKLIYOR' olarak açılır ve Sipariş akışından kamyonla ilerler; aksi halde hiçbir araç onları almaz.
-  const droneEligible = totalWeight <= DRONE_MAX_PAYLOAD_KG;
+  const droneEligible = totalWeight <= DRONE_MAX_PAYLOAD_KG && !product.requiresCold;
   const orderNumber = `ORD-2026-${Date.now().toString().slice(-6)}`;
-  const items = [{ productId: product.id, sku: product.sku, name: product.name, quantity, weight: product.weight || 2, lotNumber: product.lotNumber || 'LOT-FEFO-01', warehouseId: warehouse.id, warehouseName: warehouse.name }];
+  const items = [{ productId: product.id, sku: product.sku, name: product.name, quantity, weight: product.weight || 2, requiresCold: Boolean(product.requiresCold), lotNumber: product.lotNumber || 'LOT-FEFO-01', warehouseId: warehouse.id, warehouseName: warehouse.name }];
   return prisma.$transaction(async tx => {
     const stock = await tx.product.updateMany({ where: { id: product.id, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } });
     if (!stock.count) return null;
@@ -2472,7 +2580,7 @@ async function runAutomaticSale() {
     const [customers, products] = await Promise.all([prisma.customer.findMany(), prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } })]);
     const candidates = products.flatMap(product => customers.map(customer => ({ customer, product, km: calculateHaversineDistance(product.warehouse.latitude, product.warehouse.longitude, customer.latitude, customer.longitude) })));
     // Otomatik satış yalnızca drone'a uygun sipariş üretir: tek birim ağırlığı limit içinde ve müşteri depoya menzil içinde
-    const pool = candidates.filter(x => (x.product.weight || 2) <= DRONE_MAX_PAYLOAD_KG && x.km <= DRONE_MAX_RANGE_KM);
+    const pool = candidates.filter(x => !x.product.requiresCold && (x.product.weight || 2) <= DRONE_MAX_PAYLOAD_KG && x.km <= DRONE_MAX_RANGE_KM);
     if (!pool.length) return;
     const selected = pool[Math.floor(Math.random() * pool.length)];
     const maxByWeight = Math.max(1, Math.floor(DRONE_MAX_PAYLOAD_KG / (selected.product.weight || 2)));
@@ -2607,7 +2715,9 @@ async function runAutonomousBalancing() {
         const sourceProduct = bestCandidate.product;
 
         // 4. Boşta olan aracı bul ve kapasite limitini uygula
-        const idleVehicle = vehicles.find(v => v.status === 'Boşta');
+        // Soğuk zincir kaynak ürüne göre belirlenir (hedef depodaki kayıt eski olabilir)
+        const needsCold = sourceProduct.requiresCold || p.requiresCold;
+        const idleVehicle = vehicles.find(v => v.status === 'Boşta' && (!needsCold || v.refrigerated));
         if (!idleVehicle) break; // Boş araç bitti
 
         const unitWeight = sourceProduct.weight || 2.0;
@@ -2618,7 +2728,15 @@ async function runAutonomousBalancing() {
 
         if (transferAmount <= 0) continue;
 
-        // 5. Transferi Başlat
+        // 5. Transferi başlat; kayıt ve bildirim yalnızca başarılı olursa
+        await executeTransfer({
+          fromWarehouseId: sourceWh.id,
+          toWarehouseId: targetWh.id,
+          productId: sourceProduct.id,
+          quantity: transferAmount,
+          vehicleId: idleVehicle.id
+        });
+
         await prisma.auditLog.create({
           data: {
             action: 'YZ_OTONOM_EMIR',
@@ -2630,13 +2748,6 @@ async function runAutonomousBalancing() {
           message: `🤖 YZ Otonom Karar: ${targetWh.name} deposundaki kritik ${p.name} eksiği için ${sourceWh.name} deposundan ${transferAmount} adet transfer yola çıktı!`
         });
 
-        await executeTransfer({
-          fromWarehouseId: sourceWh.id,
-          toWarehouseId: targetWh.id,
-          productId: sourceProduct.id,
-          quantity: transferAmount,
-          vehicleId: idleVehicle.id
-        });
 
         idleVehicle.status = 'Transferde';
         actions.push({
@@ -2747,11 +2858,12 @@ setInterval(async () => {
     if (batteryChanged) emitDroneBattery();
 
     const activeDeliveries = await prisma.delivery.findMany({ 
-      where: { status: 'Yolda' },
-      include: { vehicle: true, warehouse: true }
+      where: { status: { in: ['Yolda', 'Sırada'] } },
+      include: { vehicle: true, warehouse: true, product: true }
     });
+    await updateColdChain(activeDeliveries);
 
-    for (const delivery of activeDeliveries) {
+    for (const delivery of activeDeliveries.filter(d => d.status === 'Yolda')) {
       if (!delivery.routeJson) continue;
       const coordinates = JSON.parse(delivery.routeJson);
       let currentPointIndex = delivery.currentStep + delivery.pointsPerStep * simulationSpeed;
@@ -2914,6 +3026,7 @@ setInterval(async () => {
                     name: productToTransfer.name,
                     sku: productToTransfer.sku,
                     category: productToTransfer.category,
+                    requiresCold: productToTransfer.requiresCold,
                     quantity: delivery.quantity,
                     minQuantity: productToTransfer.minQuantity,
                     unitPrice: productToTransfer.unitPrice || 150,

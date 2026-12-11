@@ -407,6 +407,7 @@ async function main() {
   await prisma.vehicle.create({
     data: {
       plate: '34 ABC 123',
+      refrigerated: true,
       driverName: 'Ahmet Yılmaz',
       latitude: initialLat,
       longitude: initialLng,
@@ -441,6 +442,7 @@ async function main() {
   await prisma.vehicle.create({
     data: {
       plate: '35 EGE 999',
+      refrigerated: true,
       driverName: 'Ali Veli',
       latitude: 38.4237,
       longitude: 27.1428,

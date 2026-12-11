@@ -677,6 +677,9 @@ function Inventory({ role }) {
   const addStop = () => setTransfer(prev => ({ ...prev, stops: [...prev.stops, emptyStop] }));
   const removeStop = (idx) => setTransfer(prev => ({ ...prev, stops: prev.stops.filter((_, i) => i !== idx) }));
   const sourceProducts = warehouses.find(w => w.id == transfer.fromWarehouseId)?.products || [];
+  const selectedVehicle = vehicles.find(v => String(v.id) === String(transfer.vehicleId));
+  const hasColdStop = transfer.stops.some(s => s.productId && sourceProducts.find(p => String(p.id) === String(s.productId))?.requiresCold);
+  const coldVehicleMismatch = Boolean(hasColdStop && selectedVehicle && !selectedVehicle.refrigerated);
   const categories = ['Elektronik', 'Soğutma', 'Endüstriyel', 'Otomotiv', 'Medikal', 'Ambalaj', 'Genel'];
   const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', category: 'Genel', quantity: 0, minQuantity: 0 });
   const [filter, setFilter] = useState({ warehouseId: '', criticalOnly: false, query: '' });
@@ -693,6 +696,10 @@ function Inventory({ role }) {
 
   const handleTransfer = async (e) => {
     e.preventDefault();
+    if (coldVehicleMismatch) {
+      toast.error('Soğuk zincir ürünü var; frigorifik araç seçin.');
+      return;
+    }
     if(!transfer.fromWarehouseId || !transfer.vehicleId || transfer.stops.some(s => !s.warehouseId || !s.productId || !(s.quantity > 0))) {
       toast.error('Kaynak depo, araç ve her durak için depo, ürün ve miktar seçin.');
       return;
@@ -708,7 +715,7 @@ function Inventory({ role }) {
         },
         body: JSON.stringify(transfer)
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         toast.error(data.detail || data.error || 'Transfer başlatılamadı.', { id: loadingToast });
@@ -806,7 +813,7 @@ function Inventory({ role }) {
             <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <div className="field" style={{ flex: 1 }}><label htmlFor="tr-src">Kaynak depo</label><select id="tr-src" value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="tr-veh">Araç</label><select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçin</option>{vehicles.filter(v => v.status === 'Boşta' && v.type !== 'DRONE').map(v => <option key={v.id} value={v.id}>{v.plate} · {v.driverName}</option>)}</select></div>
+                <div className="field" style={{ flex: 1 }}><label htmlFor="tr-veh">Araç</label><select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}><option value="">Seçin</option>{vehicles.filter(v => v.status === 'Boşta' && v.type !== 'DRONE').map(v => <option key={v.id} value={v.id}>{v.plate} · {v.driverName}{v.refrigerated ? ' · frigorifik' : ''}</option>)}</select></div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label>Duraklar (sırayla uğranır)</label>
@@ -823,7 +830,12 @@ function Inventory({ role }) {
                 ))}
                 <button type="button" className="btn btn-ghost" onClick={addStop} disabled={transfer.stops.length >= 10} style={{ alignSelf: 'flex-start' }}><Plus size={15} /> Durak ekle</button>
               </div>
-              <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Aracı yola çıkar</button>
+              {coldVehicleMismatch && (
+                <div role="alert" style={{ padding: '8px 10px', borderRadius: '6px', background: 'var(--crit-soft)', border: '1px solid var(--crit)', color: 'var(--crit)', fontSize: '0.8125rem' }}>
+                  Soğuk zincir ürünü var; frigorifik araç seçin.
+                </div>
+              )}
+              <button type="submit" className="btn btn-primary" disabled={coldVehicleMismatch} style={{ alignSelf: 'flex-start' }}>Aracı yola çıkar</button>
             </form>
           </div>
 
@@ -879,7 +891,11 @@ function Inventory({ role }) {
                 }} style={{ cursor: role === 'ADMIN' ? 'grab' : undefined }}>
                   <td>{wh.name}</td>
                   <td className="mono">{p.sku}</td>
-                  <td>{p.name}{p.category ? <span className="muted" style={{ fontSize: '0.75rem' }}> · {p.category}</span> : null}</td>
+                  <td>
+                    {p.name}
+                    {p.category ? <span className="muted" style={{ fontSize: '0.75rem' }}> · {p.category}</span> : null}
+                    {p.requiresCold ? <span style={{ fontSize: '0.75rem', color: 'var(--accent)', background: 'var(--accent-soft)', padding: '1px 6px', borderRadius: '4px', marginLeft: '6px' }}>soğuk</span> : null}
+                  </td>
                   <td className="num">{p.quantity.toLocaleString('tr-TR')}</td>
                   <td className="num muted">{p.minQuantity.toLocaleString('tr-TR')}</td>
                   <td>{p.quantity <= p.minQuantity ? <span className="badge badge-crit">Kritik</span> : <span className="badge badge-ok">Yeterli</span>}</td>
@@ -902,19 +918,76 @@ function Inventory({ role }) {
 
 function Alerts() {
   const [alerts, setAlerts] = useState([]);
+  const [coldAlarms, setColdAlarms] = useState([]);
 
   useEffect(() => {
     const loadAlerts = () => {
       fetch(`${API_URL}/api/alerts`).then(res => res.json()).then(data => setAlerts(data));
     };
+    const applyColdChain = (list) => {
+      if (!Array.isArray(list)) return;
+      setColdAlarms(list.filter(item => item && item.alarm));
+    };
+    const loadColdChain = () => {
+      fetch(`${API_URL}/api/cold-chain`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      })
+        .then(res => (res.ok ? res.json() : null))
+        .then(applyColdChain)
+        .catch(() => {});
+    };
     loadAlerts();
+    loadColdChain();
     socket.on('data_changed', loadAlerts);
-    return () => socket.off('data_changed', loadAlerts);
+    socket.on('cold_chain', applyColdChain);
+    return () => {
+      socket.off('data_changed', loadAlerts);
+      socket.off('cold_chain', applyColdChain);
+    };
   }, []);
+
+  const formatTemp = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
+  };
+  const formatBound = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—';
+  };
 
   return (
     <div>
       <PageHeader title="Uyarılar" description="Stoğu kritik sınırın altına düşen ürünler. Transfer veya satın alma ile tamamlanınca listeden kalkar." />
+      {coldAlarms.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+          {coldAlarms.map(c => (
+            <div
+              key={c.vehicleId ?? c.plate}
+              role="alert"
+              className="panel"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+                padding: '12px 16px',
+                borderColor: 'var(--crit)',
+                borderLeft: '3px solid var(--crit)',
+                background: 'var(--crit-soft)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
+                <Plate value={c.plate} />
+                <span>
+                  dorse sıcaklığı <strong style={{ color: 'var(--crit)' }}>{formatTemp(c.tempC)} °C</strong> · sınır {formatBound(c.minC ?? 2)}–{formatBound(c.maxC ?? 8)} °C
+                </span>
+              </div>
+              <Link to="/cargo" className="btn btn-sm">Dorse yüklerinde aç</Link>
+            </div>
+          ))}
+        </div>
+      )}
       {alerts.length === 0 ? (
         <div className="panel empty-state">Kritik stokta ürün yok.</div>
       ) : (

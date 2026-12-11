@@ -88,6 +88,7 @@ model Vehicle {
   drivingHours Float      @default(0.0)    // Geriye dönük şema uyumluluğu için korunur
   status       String     @default("Boşta") // Boşta, Transferde, Yolda, Bakımda
   batteryPct   Float      @default(100) // Drone batarya yüzdesi (diğer araçlarda kullanılmaz)
+  refrigerated Boolean    @default(false) // Frigorifik (soğutmalı) araç
   deliveries   Delivery[]
 
   @@index([status])
@@ -103,6 +104,7 @@ model Delivery {
   deliveredQty  Int?      // Teslim edilen gerçek miktar (In-Full hesabı için)
   fuelCost      Float     @default(0.0) // Seferin gerçek yakıt maliyeti (₺)
   distanceKm    Float     @default(0.0) // Sefer mesafesi (km)
+  maxTempC      Float?    // Soğuk zincir: seferde ölçülen en yüksek sıcaklık (°C)
   status        String    @default("Hazırlanıyor") // Hazırlanıyor, Yolda, Tamamlandı
 
   routeJson     String?   @db.Text  // OSRM rotasını (koordinatlar dizisi) JSON olarak tutar
