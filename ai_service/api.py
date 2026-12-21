@@ -958,3 +958,47 @@ def simulate_digital_twin(scenario: WhatIfScenario):
         "warnings": warnings_list,
         "recommendation": "Sistem genel parametreleri kabul edilebilir sınırlarda." if health_score > 70 else "Öneri: Yedek araç filosu tahsis edin veya sipariş yükünü komşu depolara yönlendirin."
     }
+
+
+class DemandSeries(BaseModel):
+    key: str
+    daily: List[float]
+
+    model_config = {'allow_inf_nan': False}
+
+
+class DemandRequest(BaseModel):
+    series: List[DemandSeries]
+    horizon: int = Field(ge=1, le=365)
+
+
+def forecast_daily(values: List[float], horizon: int) -> List[float]:
+    count = len(values)
+    if count < 7:
+        return [max(0.0, sum(values) / max(1, count))] * horizon
+
+    seasonal = [0.0] * 7
+    if count >= 14:
+        weeks = count // 7
+        history = values[count % 7:]
+        mean = sum(history) / len(history)
+        for offset in range(7):
+            seasonal[(count + offset) % 7] = sum(history[offset::7]) / weeks - mean
+
+    level = values[0] - seasonal[0]
+    trend = 0.0
+    for index, value in enumerate(values[1:], 1):
+        previous = level
+        level = 0.4 * (value - seasonal[index % 7]) + 0.6 * (level + trend)
+        trend = 0.1 * (level - previous) + 0.9 * trend
+    return [max(0.0, level + (step + 1) * trend + seasonal[(count + step) % 7])
+            for step in range(horizon)]
+
+
+@app.post('/api/forecast/demand')
+def forecast_demand(request: DemandRequest):
+    forecasts = []
+    for series in request.series:
+        daily = forecast_daily(series.daily, request.horizon)
+        forecasts.append({'key': series.key, 'daily': daily, 'total': sum(daily)})
+    return {'method': 'holt-weekly', 'forecasts': forecasts}

@@ -607,6 +607,9 @@ export default function TrackOrderView() {
                 {order.customer?.name && <span>· {order.customer.name}</span>}
                 {order.origin?.warehouseName && <span>· Çıkış: {order.origin.warehouseName}</span>}
               </div>
+              {order.promisedLabel && (
+                <div style={{ marginTop: '8px' }}>Söz verilen teslim: <strong>{order.promisedLabel}</strong></div>
+              )}
               {hasWindow && (
                 <div style={{ fontSize: '0.8125rem', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span>

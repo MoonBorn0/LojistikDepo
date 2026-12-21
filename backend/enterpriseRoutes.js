@@ -341,7 +341,7 @@ async function receivePurchaseOrder(prisma, poId, performedBy = 'sistem') {
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
  */
-function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery, simNow }) {
+function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery, simNow, promiseFor, customerNotification }) {
 
   // =========================================================
   // 1. STOK HAREKET DEFTERİ (StockMovement: IN / OUT / TRANSFER / SALE / ADJUST)
@@ -726,6 +726,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           sku: product.sku,
           name: product.name,
           quantity: qty,
+          requiresCold: Boolean(product.requiresCold),
           weight: product.weight || 2.0,
           lotNumber: product.lotNumber || 'LOT-FEFO-01',
           rackCode: product.rack?.code || 'R-01-A',
@@ -734,6 +735,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         }
       ];
 
+      const simAt = simNow();
       const order = await prisma.customerOrder.create({
         data: {
           orderNumber,
@@ -744,7 +746,8 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           itemsJson: JSON.stringify(items),
           barcodeCode: `SKU-${orderNumber}`,
           promisedAt: new Date(Date.now() + 6 * 3600 * 1000),
-          simAt: simNow()
+          simAt,
+          promisedSimAt: promiseFor({ customer, totalWeight, source: warehouse, itemsJson: JSON.stringify(items) }, null, simAt)
         },
         include: { customer: true }
       });
@@ -756,6 +759,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         }
       });
 
+      await customerNotification(order, 'SIPARIS_ALINDI', `${order.orderNumber} siparişiniz alındı.`);
       io.emit('data_changed');
       res.json(order);
     } catch (error) {
@@ -789,6 +793,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       const nextStatus = statusByStage[nextStage];
 
       let assignedVehicleId = order.assignedVehicleId;
+      let promisedSimAt = order.promisedSimAt;
       let stepSummary = '';
 
       if (nextStage === 'TSP_TOPLAMA') {
@@ -811,6 +816,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
             ? hubMission.vehicle
             : (await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: { notIn: ['DRONE', 'PLANE'] } } }) || await prisma.vehicle.findFirst({ where: { type: { notIn: ['DRONE', 'PLANE'] } } }));
         if (vehicle) assignedVehicleId = vehicle.id;
+        if (!droneMission && !hubMission && order.simAt) promisedSimAt = promiseFor(order, 'TRUCK', order.simAt);
 
         // Sipariş kalemlerini stoktan düş ve StockMovement (OUT) oluştur
         for (const item of items) {
@@ -854,6 +860,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           workflowStage: nextStage,
           status: nextStatus,
           assignedVehicleId,
+          promisedSimAt,
           recipientName: nextStage === 'POD_TESLIM_EDILDI' ? (req.body.recipientName || order.customer.name + ' Yetkilisi') : order.recipientName,
           deliveredAt: nextStage === 'POD_TESLIM_EDILDI' ? new Date() : order.deliveredAt
         },
@@ -867,6 +874,9 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         }
       });
 
+      if (nextStage === 'VRP_DAGITIM' && +promisedSimAt !== +order.promisedSimAt) {
+        await customerNotification(updatedOrder, 'YOLA_CIKTI', `${order.orderNumber} siparişiniz kamyona aktarıldı.`);
+      }
       io.emit('data_changed');
       res.json({ success: true, order: updatedOrder, stepSummary });
     } catch (error) {

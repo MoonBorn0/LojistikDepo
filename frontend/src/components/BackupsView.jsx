@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, Download, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, Download, RefreshCcw, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
@@ -151,6 +151,13 @@ export default function BackupsView() {
   const [runningBackup, setRunningBackup] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
+  const [restorePanelOpen, setRestorePanelOpen] = useState(false);
+  const [restorePreview, setRestorePreview] = useState(null);
+  const [restorePreviewLoading, setRestorePreviewLoading] = useState(false);
+  const [restorePreviewError, setRestorePreviewError] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const restoreAbortRef = useRef(null);
+
   const refreshList = useCallback(() => {
     setListSeq(s => s + 1);
   }, []);
@@ -199,11 +206,19 @@ export default function BackupsView() {
   useEffect(() => {
     if (!isAdmin) return undefined;
     const onBackupCompleted = () => refreshList();
+    const onBackupRestored = (payload) => {
+      refreshList();
+      if (!payload?.id || payload.id === selectedId) {
+        setDetailSeq(s => s + 1);
+      }
+    };
     socket.on('backup_completed', onBackupCompleted);
+    socket.on('backup_restored', onBackupRestored);
     return () => {
       socket.off('backup_completed', onBackupCompleted);
+      socket.off('backup_restored', onBackupRestored);
     };
-  }, [isAdmin, refreshList]);
+  }, [isAdmin, refreshList, selectedId]);
 
   useEffect(() => {
     if (!isAdmin || !selectedId) {
@@ -264,12 +279,27 @@ export default function BackupsView() {
   }, [meta?.counts]);
 
   useEffect(() => {
+    if (restoreAbortRef.current) {
+      restoreAbortRef.current.abort();
+      restoreAbortRef.current = null;
+    }
     setSearchInput('');
     setDebouncedQuery('');
     setPage(1);
     setActiveTable('');
     setTableData(null);
+    setRestorePanelOpen(false);
+    setRestorePreview(null);
+    setRestorePreviewError('');
+    setRestorePreviewLoading(false);
   }, [selectedId]);
+
+  useEffect(() => () => {
+    if (restoreAbortRef.current) {
+      restoreAbortRef.current.abort();
+      restoreAbortRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (selectedId && tableKeys.length > 0 && (!activeTable || !tableKeys.includes(activeTable))) {
@@ -394,6 +424,119 @@ export default function BackupsView() {
       setDownloading(false);
     }
   };
+
+  const handleOpenRestorePreview = async () => {
+    if (!selectedId || restorePreviewLoading || restoring) return;
+    if (restoreAbortRef.current) {
+      restoreAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    restoreAbortRef.current = controller;
+    const targetId = selectedId;
+
+    setRestorePanelOpen(true);
+    setRestorePreviewLoading(true);
+    setRestorePreviewError('');
+    setRestorePreview(null);
+
+    try {
+      const res = await fetch(`${API_URL}/api/backups/${encodeURIComponent(targetId)}/restore-preview`, {
+        headers: authHeaders(),
+        signal: controller.signal
+      });
+      if (controller.signal.aborted) return;
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setRestorePreviewError(errorMessage(body, 'Geri yükleme önizlemesi alınamadı.'));
+        return;
+      }
+      setRestorePreview(body && typeof body === 'object' ? body : null);
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setRestorePreviewError('Sunucuya bağlanılamadı.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setRestorePreviewLoading(false);
+        if (restoreAbortRef.current === controller) {
+          restoreAbortRef.current = null;
+        }
+      }
+    }
+  };
+
+  const handleCancelRestore = () => {
+    if (restoring) return;
+    if (restoreAbortRef.current) {
+      restoreAbortRef.current.abort();
+      restoreAbortRef.current = null;
+    }
+    setRestorePanelOpen(false);
+    setRestorePreview(null);
+    setRestorePreviewError('');
+    setRestorePreviewLoading(false);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!selectedId || restoring) return;
+    const targetId = selectedId;
+    setRestoring(true);
+    try {
+      const res = await fetch(`${API_URL}/api/backups/${encodeURIComponent(targetId)}/restore`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        toast.error(errorMessage(body, 'Başka bir yedekleme veya geri yükleme çalışıyor.'));
+        return;
+      }
+      if (!res.ok) {
+        toast.error(errorMessage(body, 'Yedek geri yüklenemedi.'));
+        return;
+      }
+      const restoredCount = Number(body?.totalRestored) || 0;
+      toast.success(
+        restoredCount > 0
+          ? `${fmtInt(restoredCount)} kayıt geri yüklendi.`
+          : 'Geri yüklenecek yeni kayıt bulunamadı.'
+      );
+      setRestorePanelOpen(false);
+      setRestorePreview(null);
+      setRestorePreviewError('');
+      refreshList();
+      setDetailSeq(s => s + 1);
+    } catch {
+      toast.error('Sunucuya bağlanılamadı.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const restoredAt = meta?.restoredAt || selectedSummary?.restoredAt || null;
+
+  const restoreTableEntries = useMemo(() => {
+    const tables = restorePreview?.tables;
+    if (!tables || typeof tables !== 'object') return [];
+    return Object.entries(tables);
+  }, [restorePreview]);
+
+  const restoreTotals = useMemo(() => {
+    if (restorePreview?.totals && typeof restorePreview.totals === 'object') {
+      return {
+        total: Number(restorePreview.totals.total) || 0,
+        existing: Number(restorePreview.totals.existing) || 0,
+        toRestore: Number(restorePreview.totals.toRestore) || 0
+      };
+    }
+    return restoreTableEntries.reduce(
+      (acc, [, info]) => ({
+        total: acc.total + (Number(info?.total) || 0),
+        existing: acc.existing + (Number(info?.existing) || 0),
+        toRestore: acc.toRestore + (Number(info?.toRestore) || 0)
+      }),
+      { total: 0, existing: 0, toRestore: 0 }
+    );
+  }, [restorePreview, restoreTableEntries]);
 
   const reportEntries = useMemo(() => {
     const reports = detail?.reports;
@@ -566,6 +709,11 @@ export default function BackupsView() {
                         <span className={`badge ${meta.kind === 'MANUAL' ? 'badge-info' : 'badge-ok'}`}>
                           {meta.kind === 'MANUAL' ? 'Elle' : 'Otomatik'}
                         </span>
+                        {restoredAt && (
+                          <span className="badge badge-info">
+                            Geri yüklendi: {fmtDateTime(restoredAt)}
+                          </span>
+                        )}
                       </div>
                       <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                         <span>Alınma: {fmtDateTime(meta.createdAt)}</span>
@@ -573,15 +721,136 @@ export default function BackupsView() {
                         {meta.simTimeAtBackup && <span>Sim saati: {fmtDateTime(meta.simTimeAtBackup)}</span>}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={downloading}
-                      onClick={handleDownload}
-                    >
-                      <Download size={14} /> {downloading ? 'İndiriliyor…' : 'İndir'}
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={downloading}
+                        onClick={handleDownload}
+                      >
+                        <Download size={14} /> {downloading ? 'İndiriliyor…' : 'İndir'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={restorePreviewLoading || restoring}
+                        onClick={handleOpenRestorePreview}
+                      >
+                        <RefreshCcw size={14} /> {restorePreviewLoading ? 'Kontrol ediliyor…' : 'Geri yükle'}
+                      </button>
+                    </div>
                   </div>
+
+                  {restorePanelOpen && (
+                    <div
+                      style={{
+                        marginBottom: '14px',
+                        padding: '14px',
+                        borderRadius: '6px',
+                        background: 'var(--surface-2)',
+                        border: '1px solid var(--line)',
+                        borderLeft: '3px solid var(--warn)'
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-1)', marginBottom: '6px' }}>
+                        Geri yükleme onayı
+                      </div>
+
+                      {restorePreviewLoading && (
+                        <div className="muted" style={{ fontSize: '0.8125rem' }}>
+                          Geri yükleme önizlemesi hazırlanıyor…
+                        </div>
+                      )}
+
+                      {!restorePreviewLoading && restorePreviewError && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                          <span style={{ color: 'var(--crit)', fontSize: '0.8125rem' }}>{restorePreviewError}</span>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button type="button" className="btn btn-sm" onClick={handleCancelRestore}>
+                              Vazgeç
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={handleOpenRestorePreview}>
+                              <RefreshCw size={14} /> Tekrar dene
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {!restorePreviewLoading && !restorePreviewError && restorePreview && (
+                        <>
+                          <div style={{ fontSize: '0.8125rem', color: 'var(--text-1)', marginBottom: '10px' }}>
+                            <strong>{fmtInt(restoreTotals.toRestore)}</strong> kayıt geri yüklenecek,{' '}
+                            <strong>{fmtInt(restoreTotals.existing)}</strong> kayıt zaten var
+                          </div>
+
+                          {restoreTableEntries.length > 0 && (
+                            <div style={{ overflowX: 'auto', marginBottom: '10px', border: '1px solid var(--line)', borderRadius: '6px', background: 'var(--surface)' }}>
+                              <table className="data-table">
+                                <thead>
+                                  <tr>
+                                    <th>Tablo</th>
+                                    <th className="num">Yedekte</th>
+                                    <th className="num">Zaten var</th>
+                                    <th className="num">Geri yüklenecek</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {restoreTableEntries.map(([key, info]) => {
+                                    const totalCount = Number(info?.total) || 0;
+                                    const existingCount = Number(info?.existing) || 0;
+                                    const toRestoreCount = Number(info?.toRestore) || 0;
+                                    return (
+                                      <tr key={key}>
+                                        <td>{tableLabel(key)}</td>
+                                        <td className={`num${totalCount === 0 ? ' muted' : ''}`}>{fmtInt(totalCount)}</td>
+                                        <td className={`num${existingCount === 0 ? ' muted' : ''}`}>{fmtInt(existingCount)}</td>
+                                        <td className={`num${toRestoreCount === 0 ? ' muted' : ''}`} style={{ fontWeight: toRestoreCount > 0 ? 600 : 400 }}>
+                                          {fmtInt(toRestoreCount)}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+
+                          <div
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: '6px',
+                              background: 'var(--warn-soft)',
+                              border: '1px solid var(--warn)',
+                              color: 'var(--text-1)',
+                              fontSize: '0.8125rem',
+                              marginBottom: '12px'
+                            }}
+                          >
+                            Geri yüklenen kayıtlar canlı verilere eklenir ve sonraki gece yedeklerinde tekrar arşivlenmez.
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={restoring}
+                              onClick={handleCancelRestore}
+                            >
+                              Vazgeç
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={restoring || restoreTotals.toRestore === 0}
+                              onClick={handleConfirmRestore}
+                            >
+                              <RefreshCcw size={14} /> {restoring ? 'Geri yükleniyor…' : 'Geri yükle'}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-2)', marginBottom: '8px' }}>
                     Özet · toplam {fmtInt(totalRecords(meta.counts))} kayıt

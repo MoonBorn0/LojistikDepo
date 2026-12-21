@@ -20,6 +20,7 @@ const DroneOpsView = React.lazy(() => import('./components/DroneOpsView'));
 const TrackOrderView = React.lazy(() => import('./components/TrackOrderView'));
 const DailyReportView = React.lazy(() => import('./components/DailyReportView'));
 const BackupsView = React.lazy(() => import('./components/BackupsView'));
+const TransferSuggestions = React.lazy(() => import('./components/TransferSuggestions'));
 
 const MAX_VISIBLE_TOASTS = 3;
 
@@ -391,6 +392,50 @@ const SIM_SPEED_OPTIONS = [
 ];
 
 function LiveMap({ activeRoutes }) {
+  const [incidents, setIncidents] = useState([]);
+  useEffect(() => {
+    let controller;
+    const load = () => {
+      controller?.abort();
+      controller = new AbortController();
+      fetch(API_URL + '/api/incidents?active=1', {
+        headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }, signal: controller.signal
+      }).then(response => response.ok ? response.json() : null).then(rows => {
+        if (Array.isArray(rows)) setIncidents(rows);
+      }).catch(() => {});
+    };
+    const started = incident => {
+      toast(incident.details, { id: 'incident-' + incident.id });
+      load();
+    };
+    const clock = ({ simTime, shifted }) => shifted ? load() : setIncidents(rows => rows.length ? rows.map(row => ({
+      ...row, remainingH: Math.max(0, row.durationH - (Date.parse(simTime) - Date.parse(row.simAt)) / 3600000)
+    })) : rows);
+    load();
+    socket.on('connect', load);
+    socket.on('vehicle_incident', started);
+    socket.on('vehicle_incident_resolved', load);
+    socket.on('sim_clock', clock);
+    return () => {
+      controller?.abort();
+      socket.off('connect', load);
+      socket.off('vehicle_incident', started);
+      socket.off('vehicle_incident_resolved', load);
+      socket.off('sim_clock', clock);
+    };
+  }, []);
+  const incidentMarkers = React.useRef(new Map());
+  const TriangleAlert = React.useMemo(() => React.lazy(() => import('lucide-react/dist/esm/icons/triangle-alert.mjs')), []);
+  const triggerIncident = async () => {
+    setToolsOpen(false);
+    try {
+      const response = await fetch(API_URL + '/api/incidents/trigger', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('token'), 'Content-Type': 'application/json' }, body: '{}'
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || data.title || 'Olay başlatılamadı.');
+    } catch (error) { toast.error(error.message); }
+  };
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [fetchedRoutes, setFetchedRoutes] = useState({});
@@ -528,7 +573,8 @@ function LiveMap({ activeRoutes }) {
   const routeType = (route) => (route.isDrone ? 'DRONE' : route.isFlight ? 'PLANE' : 'TRUCK');
 
   const displayedRoutes = { ...fetchedRoutes, ...(activeRoutes || {}) };
-  const onMap = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Bakımda');
+  const incidentByVehicle = new Map(incidents.map(row => [row.vehicleId, row]));
+  const onMap = vehicles.filter(v => incidentByVehicle.has(v.id) || v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Bakımda');
   const idleDrones = vehicles.filter(v => v.type === 'DRONE' && v.status === 'Boşta' && v.latitude != null && v.longitude != null);
   const countBy = (type) => onMap.filter(v => vehicleType(v) === type && v.status !== 'Bakımda').length;
   const activeDroneCount = countBy('DRONE');
@@ -642,6 +688,11 @@ function LiveMap({ activeRoutes }) {
                     zIndex: 1000
                   }}
                 >
+                  {isAdmin && (
+                    <button type="button" role="menuitem" className="btn btn-sm btn-ghost" style={{ justifyContent: 'flex-start' }} onClick={triggerIncident}>
+                      <React.Suspense fallback={null}><TriangleAlert size={14} /></React.Suspense> Olay çıkar
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -842,11 +893,26 @@ function LiveMap({ activeRoutes }) {
               </Popup>
             </Marker>
           ))}
-          {visibleOnMap.map(v => (
-            <Marker key={v.id} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)} zIndexOffset={200}>
+          {visibleOnMap.map(v => {
+            const incident = incidentByVehicle.get(v.id);
+            const critical = incident?.type === 'ARIZA';
+            return <Marker key={v.id} ref={marker => {
+              if (marker && incident) incidentMarkers.current.set(v.id, marker);
+              else incidentMarkers.current.delete(v.id);
+            }} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)} zIndexOffset={incident ? 500 : 200}>
+              {incident && (
+                <Tooltip permanent direction="top" offset={[0, -14]} interactive eventHandlers={{ click: () => incidentMarkers.current.get(v.id)?.openPopup() }}>
+                  <React.Suspense fallback="!"><TriangleAlert aria-label={incident.type} size={20} color={critical ? 'var(--crit)' : 'var(--warn)'} /></React.Suspense>
+                </Tooltip>
+              )}
               <Popup>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}><Plate value={v.plate} /> <Mode type={v.type} /></div>
                 <div>Durum: {v.status}</div>
+                {incident && <div role="alert">
+                  <span className={critical ? 'badge badge-crit' : 'badge badge-warn'}>{incident.type}</span>
+                  <div>{incident.details}</div>
+                  <strong>Kalan: {Math.ceil(incident.remainingH * 60)} dk</strong>
+                </div>}
                 <div>{v.type === 'PLANE' ? 'Pilot' : 'Sürücü'}: {v.driverName}</div>
                 {v.weather && <div>Hava: {v.weather}</div>}
                 {v.status === 'Transferde' && v.type !== 'PLANE' && v.type !== 'DRONE' && (
@@ -856,8 +922,8 @@ function LiveMap({ activeRoutes }) {
                   <button type="button" className="btn btn-sm" style={{ marginTop: '8px' }} onClick={() => repairVehicle(v.id)}>Onarıldı olarak işaretle</button>
                 )}
               </Popup>
-            </Marker>
-          ))}
+            </Marker>;
+          })}
         </MapContainer>
 
         {!dronePanelOpen ? (
@@ -1101,6 +1167,10 @@ function Inventory({ role }) {
         description="Depolardaki stok durumu. Bir satırı transfer formuna sürükleyerek kaynak depo ve ürünü hızlıca seçebilirsiniz."
       />
 
+      <React.Suspense fallback={null}>
+        <TransferSuggestions />
+      </React.Suspense>
+
       {role === 'ADMIN' ? (
         <div className="grid-2" style={{ marginBottom: '16px', alignItems: 'start' }}>
           <div className="panel"
@@ -1243,6 +1313,35 @@ function Inventory({ role }) {
 }
 
 function Alerts() {
+  const [incidents, setIncidents] = useState([]);
+  useEffect(() => {
+    let controller;
+    const load = () => {
+      controller?.abort();
+      controller = new AbortController();
+      fetch(API_URL + '/api/incidents?active=1', {
+        headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }, signal: controller.signal
+      }).then(response => response.ok ? response.json() : null).then(rows => {
+        if (Array.isArray(rows)) setIncidents(rows);
+      }).catch(() => {});
+    };
+    const started = load;
+    const clock = ({ simTime, shifted }) => shifted ? load() : setIncidents(rows => rows.length ? rows.map(row => ({
+      ...row, remainingH: Math.max(0, row.durationH - (Date.parse(simTime) - Date.parse(row.simAt)) / 3600000)
+    })) : rows);
+    load();
+    socket.on('connect', load);
+    socket.on('vehicle_incident', started);
+    socket.on('vehicle_incident_resolved', load);
+    socket.on('sim_clock', clock);
+    return () => {
+      controller?.abort();
+      socket.off('connect', load);
+      socket.off('vehicle_incident', started);
+      socket.off('vehicle_incident_resolved', load);
+      socket.off('sim_clock', clock);
+    };
+  }, []);
   const [alerts, setAlerts] = useState([]);
   const [coldAlarms, setColdAlarms] = useState([]);
   const [driverWarnings, setDriverWarnings] = useState([]);
@@ -1364,6 +1463,18 @@ function Alerts() {
   return (
     <div>
       <PageHeader title="Uyarılar" description="Stoğu kritik sınırın altına düşen ürünler. Transfer veya satın alma ile tamamlanınca listeden kalkar." />
+      {incidents.length > 0 && (
+        <section className="panel" style={{ marginBottom: '16px' }}>
+          <div className="panel-header">Aktif araç olayları ({incidents.length})</div>
+          {incidents.map(row => (
+            <div key={row.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', padding: '12px', flexWrap: 'wrap' }}>
+              <span className={row.type === 'ARIZA' ? 'badge badge-crit' : 'badge badge-warn'}>{row.type}</span>
+              <span style={{ flex: 1 }}>{row.details}</span>
+              <strong>Kalan: {formatHours(row.remainingH)}</strong>
+            </div>
+          ))}
+        </section>
+      )}
       {coldAlarms.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
           {coldAlarms.map(c => (

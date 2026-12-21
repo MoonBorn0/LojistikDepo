@@ -77,6 +77,7 @@ model Product {
 }
 
 model Vehicle {
+  maintenanceAfterTrip Boolean @default(false)
   id           Int        @id @default(autoincrement())
   plate        String     @unique
   driverName   String
@@ -104,6 +105,7 @@ model Vehicle {
 }
 
 model Delivery {
+  promisedSimAt DateTime?
   id            Int       @id @default(autoincrement())
   vehicleId     Int
   warehouseId   Int       // Hedef depo
@@ -161,6 +163,7 @@ model Customer {
 
 // Müşteri Siparişleri ve Uçtan Uca Sipariş Akışı (TSP -> 3D Yükleme -> VRP -> PoD)
 model CustomerOrder {
+  promisedSimAt DateTime?
   id                Int       @id @default(autoincrement())
   orderNumber       String?
   customerId        Int
@@ -325,9 +328,40 @@ model RefuelLog {
   @@index([createdAt])
 }
 
+model Incident {
+  id              Int      @id @default(autoincrement())
+  vehicleId       Int
+  plate           String
+  type            String
+  latitude        Float
+  longitude       Float
+  simAt           DateTime
+  durationH       Float?
+  resolvedSimAt   DateTime?
+  rescueVehicleId Int?
+  details         String
+  createdAt       DateTime @default(now())
+
+  @@index([resolvedSimAt, simAt])
+}
+
 // Kalıcı uygulama ayarları (ör. simülasyon saati yeniden başlatmada kaldığı yerden devam eder)
 model AppSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+// Talep tahmini için günlük talep özeti (gece yedeği siparişleri taşısa da geçmiş talep burada kalır)
+model DemandDaily {
+  id          Int      @id @default(autoincrement())
+  day         String   // Türkiye günü, simülasyon saatine göre (YYYY-AA-GG)
+  warehouseId Int
+  productId   Int
+  sku         String
+  quantity    Int      @default(0)
+  orders      Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([day, warehouseId, productId])
 }
