@@ -235,6 +235,8 @@ model PurchaseOrder {
   lotNumber    String?
   expiryDate   DateTime?
   expectedDate DateTime?
+  createdSimAt DateTime?
+  receivedSimAt DateTime?
   expectedSimAt DateTime? // Simülasyon saatine göre beklenen teslim (talebe göre yenileme)
   receivedAt   DateTime?
   createdAt    DateTime  @default(now())
@@ -263,6 +265,7 @@ model NotificationLog {
 }
 
 model AuditLog {
+  simAt     DateTime?
   id        Int      @id @default(autoincrement())
   action    String
   details   String

@@ -666,8 +666,24 @@ function MetricRow({ label, sub, value, valueColor, isLast = false }) {
 }
 
 export default function DailyReportView() {
-  const today = useMemo(() => getLocalToday(), []);
+  // Rapor simülasyon gününe göre: "bugün" simülasyon saatinin Türkiye günüdür
+  const [today, setToday] = useState(getLocalToday);
   const [date, setDate] = useState(today);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_URL}/api/simulation`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        const simTime = data?.clock?.simTime;
+        if (cancelled || !simTime) return;
+        const simDay = new Date(new Date(simTime).getTime() + 3 * 3600000).toISOString().slice(0, 10);
+        setToday(simDay);
+        setDate(simDay);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
