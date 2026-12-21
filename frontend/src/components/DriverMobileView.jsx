@@ -302,7 +302,7 @@ export default function DriverMobileView() {
           : { tone: 'badge-ok', label: 'Hazır' };
 
   return (
-    <div style={{ maxWidth: '1000px' }}>
+    <div>
       {/* Üst Başlık */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
         <div>
