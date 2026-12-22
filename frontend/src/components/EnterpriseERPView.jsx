@@ -682,8 +682,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               </div>
               <div className="field">
                 <label>Çıkış deposu</label>
-                <select required value={newOrder.warehouseId} onChange={e => setNewOrder({ ...newOrder, warehouseId: e.target.value, productId: '' })}>
-                  <option value="">Seçin</option>
+                <select value={newOrder.warehouseId} onChange={e => setNewOrder({ ...newOrder, warehouseId: e.target.value, productId: '' })}>
+                  <option value="">En yakın stoklu depo (önerilen)</option>
                   {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
               </div>
@@ -691,8 +691,10 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 <label>Ürün</label>
                 <select required value={newOrder.productId} onChange={e => setNewOrder({ ...newOrder, productId: e.target.value })}>
                   <option value="">Seçin</option>
-                  {(warehouses.find(w => w.id == newOrder.warehouseId)?.products || allProducts).map(p => (
-                    <option key={p.id} value={p.id}>{p.name} (Stok: {p.quantity}, Lot: {p.lotNumber || 'STD'})</option>
+                  {(newOrder.warehouseId
+                    ? warehouses.find(w => w.id == newOrder.warehouseId)?.products || allProducts
+                    : [...new Map(allProducts.map(p => [p.sku, p])).values()]).map(p => (
+                    <option key={p.id} value={p.id}>{p.name} {newOrder.warehouseId ? `(Stok: ${p.quantity}, Lot: ${p.lotNumber || 'STD'})` : `(${p.sku})`}</option>
                   ))}
                 </select>
               </div>

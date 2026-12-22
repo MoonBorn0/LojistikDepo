@@ -161,7 +161,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   }).sort((a, b) => a.v.plate.localeCompare(b.v.plate, 'tr'));
 
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
-  const otifNum = otif ? parseFloat(String(otif.otifScore).replace('%', '')) : null;
+  const otifNum = otif?.otifScore != null ? parseFloat(String(otif.otifScore).replace('%', '')) : null;
   const slaNum = otif ? parseFloat(String(otif.slaTarget).replace('%', '')) : null;
   const hasSalesToday = salesToday !== null && Number.isFinite(Number(salesToday.count));
   const salesCountText = hasSalesToday ? Number(salesToday.count).toLocaleString('tr-TR') : '—';
@@ -309,7 +309,7 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="ship-label-cell"><div className="ship-label-num">{moving.length}</div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
           <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{alerts.length}</div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
           <div className="ship-label-cell"><div className="ship-label-num">{openOrderCount}</div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{otif?.otifScore ?? '—'}</div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{otif?.otifScore ?? '—'}</div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
           <div className="ship-label-cell"><div className="ship-label-num">{salesCountText}</div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
         </div>
         <div className="ship-label-attention">

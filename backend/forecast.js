@@ -89,15 +89,17 @@ function trackDemand({ prisma, simNow }) {
 
   prisma.$use(async (params, next) => {
     const result = await next(params);
-    if (params.model !== 'CustomerOrder' || params.action !== 'create') return result;
+    if (params.action !== 'create' || !['CustomerOrder', 'StockMovement'].includes(params.model)) return result;
     try {
       const order = { ...params.args.data, ...result };
-      const timestamp = order.simAt ?? simNow();
+      const sale = params.model === 'StockMovement';
+      if (sale && order.type !== 'SALE') return result;
+      const timestamp = sale ? simNow() : order.simAt ?? simNow();
       const seen = initializing;
       pending = pending.then(async () => {
-        if (seen?.has(orderKey(order))) return;
+        if (!sale && seen?.has(orderKey(order))) return;
         if (params.runInTransaction && order.id) {
-          const lookup = () => prisma.customerOrder.findUnique({ where: { id: order.id }, select: { id: true } });
+          const lookup = () => (sale ? prisma.stockMovement : prisma.customerOrder).findUnique({ where: { id: order.id }, select: { id: true } });
           let committed = await lookup();
           for (const delay of [50, 200, 1000, 4000]) {
             if (committed) break;
@@ -107,7 +109,12 @@ function trackDemand({ prisma, simNow }) {
           if (!committed) return;
         }
         const rows = new Map();
-        accumulate(rows, order, timestamp);
+        if (sale) {
+          const { warehouseId, productId, quantity } = order;
+          const product = await prisma.product.findUnique({ where: { id: productId }, select: { sku: true } });
+          if (!product) return;
+          rows.set(seriesKey(warehouseId, productId), { day: trDay.format(timestamp), warehouseId, productId, sku: product.sku, quantity, orders: 0 });
+        } else accumulate(rows, order, timestamp);
         for (const row of rows.values()) {
           const { day, warehouseId, productId, quantity, orders } = row;
           await prisma.demandDaily.upsert({

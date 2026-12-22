@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const { pickNearestSource, nextWorkflowStage } = require('./orderRules');
 
 /**
  * RFC 7807 ProblemDetails standart hata yanıtı yardımcısı.
@@ -341,7 +342,7 @@ async function receivePurchaseOrder(prisma, poId, performedBy = 'sistem') {
  * Kurumsal ERP, Stok Hareket Defteri, Tedarik Zinciri (Supplier/PO), FEFO,
  * Uçtan Uca Sipariş Akışı, Raporlama ve CRUD Uç Noktalarını kaydeder.
  */
-function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery, simNow, promiseFor, customerNotification }) {
+function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authorizeAdmin, toPositiveInt, tryLaunchDroneDelivery, tryLaunchHubDelivery, simNow, promiseFor, customerNotification, distance, orderSourceId }) {
 
   // =========================================================
   // 1. STOK HAREKET DEFTERİ (StockMovement: IN / OUT / TRANSFER / SALE / ADJUST)
@@ -704,21 +705,29 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
     try {
       const { customerId, warehouseId, productId, quantity } = req.body;
       const custId = toPositiveInt(customerId, 'müşteri');
-      const whId = toPositiveInt(warehouseId, 'depo');
+      const whId = warehouseId == null || warehouseId === '' ? null : toPositiveInt(warehouseId, 'depo');
       const prodId = toPositiveInt(productId, 'ürün');
       const qty = toPositiveInt(quantity, 'miktar');
 
-      const [customer, warehouse, product] = await Promise.all([
+      const [customer, requested] = await Promise.all([
         prisma.customer.findUnique({ where: { id: custId } }),
-        prisma.warehouse.findUnique({ where: { id: whId } }),
-        prisma.product.findUnique({ where: { id: prodId }, include: { rack: true } })
+        prisma.product.findUnique({ where: { id: prodId }, include: { rack: true, warehouse: true } })
       ]);
+      if (!customer || !requested) return sendProblem(res, 404, 'Kayıt Bulunamadı', 'Müşteri veya ürün bulunamadı.', req);
+      if (whId && requested.warehouseId !== whId) return sendProblem(res, 400, 'Depo uyuşmuyor', 'Ürün seçilen depoya ait değil.', req);
 
-      if (!customer || !warehouse || !product) {
-        return sendProblem(res, 404, 'Kayıt Bulunamadı', 'Müşteri, depo veya ürün bulunamadı.', req);
+      const insufficient = available => sendProblem(res, 400, 'Yetersiz stok', 'Yetersiz stok. Mevcut miktar: ' + available, req);
+      let product = requested;
+      if (!whId) {
+        const rows = await prisma.product.findMany({ where: { sku: requested.sku }, include: { rack: true, warehouse: true } });
+        product = pickNearestSource(rows, customer, qty, distance);
+        if (!product) return insufficient(Math.max(0, ...rows.map(row => row.quantity)));
       }
+      const warehouse = product.warehouse;
+      const access = await checkWarehouseAccess(prisma, req.user, warehouse.id);
+      if (!access.allowed) return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
 
-      const orderNumber = `ORD-2026-${Date.now().toString().slice(-4)}`;
+      const orderNumber = `ORD-2026-${Date.now().toString().slice(-9)}`;
       const totalWeight = Number(((product.weight || 2.0) * qty).toFixed(1));
       const items = [
         {
@@ -735,29 +744,47 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         }
       ];
 
-      const simAt = simNow();
-      const order = await prisma.customerOrder.create({
-        data: {
-          orderNumber,
-          customerId: customer.id,
-          status: 'BEKLIYOR',
-          workflowStage: 'SIPARIS_ALINDI',
-          totalWeight,
-          itemsJson: JSON.stringify(items),
-          barcodeCode: `SKU-${orderNumber}`,
-          promisedAt: new Date(Date.now() + 6 * 3600 * 1000),
-          simAt,
-          promisedSimAt: promiseFor({ customer, totalWeight, source: warehouse, itemsJson: JSON.stringify(items) }, null, simAt)
-        },
-        include: { customer: true }
-      });
-
-      await prisma.auditLog.create({
-        data: {
-          action: 'YENI_MUSTERI_SIPARISI',
-          details: `📦 ${customer.name} için ${orderNumber} nolu uçtan uca sipariş oluşturuldu (${qty} adet ${product.name}, ${totalWeight} kg).`
+      const result = await prisma.$transaction(async tx => {
+        const stock = await tx.product.updateMany({
+          where: { id: product.id, warehouseId: warehouse.id, quantity: { gte: qty } },
+          data: { quantity: { decrement: qty } }
+        });
+        if (!stock.count) {
+          const current = await tx.product.findUnique({ where: { id: product.id }, select: { quantity: true } });
+          return { available: current?.quantity ?? 0 };
         }
+        const simAt = simNow();
+        const order = await tx.customerOrder.create({
+          data: {
+            orderNumber,
+            customerId: customer.id,
+            status: 'BEKLIYOR',
+            workflowStage: 'SIPARIS_ALINDI',
+            totalWeight,
+            itemsJson: JSON.stringify(items),
+            barcodeCode: `SKU-${orderNumber}`,
+            promisedAt: new Date(Date.now() + 6 * 3600 * 1000),
+            simAt,
+            promisedSimAt: promiseFor({ customer, totalWeight, source: warehouse, itemsJson: JSON.stringify(items) }, null, simAt)
+          },
+          include: { customer: true }
+        });
+        const unitPrice = product.unitPrice || 150;
+        await tx.stockMovement.create({ data: {
+          productId: product.id, warehouseId: warehouse.id, type: 'OUT', quantity: qty,
+          unitPrice, totalAmount: qty * unitPrice, lotNumber: product.lotNumber, expiryDate: product.expiryDate,
+          reference: orderNumber, notes: customer.name + ' siparişi', performedBy: req.user.username
+        } });
+        await tx.auditLog.create({
+          data: {
+            action: 'YENI_MUSTERI_SIPARISI',
+            details: `📦 ${customer.name} için ${orderNumber} nolu uçtan uca sipariş oluşturuldu (${qty} adet ${product.name}, ${totalWeight} kg).`
+          }
+        });
+        return { order };
       });
+      if (!result.order) return insufficient(result.available);
+      const { order } = result;
 
       await customerNotification(order, 'SIPARIS_ALINDI', `${order.orderNumber} siparişiniz alındı.`);
       io.emit('data_changed');
@@ -777,7 +804,11 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
 
       if (!order) return sendProblem(res, 404, 'Sipariş Bulunamadı', 'Sipariş kaydı mevcut değil.', req);
 
-      const stages = ['SIPARIS_ALINDI', 'TSP_TOPLAMA', 'BIN_PACKING_3D', 'VRP_DAGITIM', 'POD_TESLIM_EDILDI'];
+      const sourceWarehouseId = orderSourceId(order);
+      if (sourceWarehouseId) {
+        const access = await checkWarehouseAccess(prisma, req.user, sourceWarehouseId);
+        if (!access.allowed) return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
+      }
       const statusByStage = {
         'SIPARIS_ALINDI': 'BEKLIYOR',
         'TSP_TOPLAMA': 'TOPLANIYOR',
@@ -786,10 +817,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         'POD_TESLIM_EDILDI': 'TESLIM_EDILDI'
       };
 
-      const currentIdx = Math.max(0, stages.indexOf(order.workflowStage || 'SIPARIS_ALINDI'));
-      const nextStage = req.body.targetStage && stages.includes(req.body.targetStage)
-        ? req.body.targetStage
-        : stages[Math.min(currentIdx + 1, stages.length - 1)];
+      const nextStage = nextWorkflowStage(order.workflowStage, req.body.targetStage);
       const nextStatus = statusByStage[nextStage];
 
       let assignedVehicleId = order.assignedVehicleId;
@@ -801,55 +829,19 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       } else if (nextStage === 'BIN_PACKING_3D') {
         stepSummary = `Toplanan koliler (${order.totalWeight} kg) 3D Bin Packing algoritmasıyla dorse yerleşim planına eklendi.`;
       } else if (nextStage === 'VRP_DAGITIM') {
-        let items = [];
-        try { if (order.itemsJson) items = JSON.parse(order.itemsJson); } catch {}
-
-        // Önce şehir içi drone dene (hafif yük + yakın müşteri + depoda boşta drone); olmazsa kamyon ata
-        const sourceWarehouseId = Number(items[0]?.warehouseId);
         const sourceWarehouse = sourceWarehouseId ? await prisma.warehouse.findUnique({ where: { id: sourceWarehouseId } }) : null;
         const droneMission = await tryLaunchDroneDelivery(order, sourceWarehouse);
         // Müşteri başka şehirdeyse: kamyon/uçakla aktarma merkezine, oradan drone ile
         const hubMission = droneMission ? null : await tryLaunchHubDelivery(order, sourceWarehouse);
-        const vehicle = droneMission
-          ? droneMission.drone
-          : hubMission
-            ? hubMission.vehicle
-            : (await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: { notIn: ['DRONE', 'PLANE'] } } }) || await prisma.vehicle.findFirst({ where: { type: { notIn: ['DRONE', 'PLANE'] } } }));
-        if (vehicle) assignedVehicleId = vehicle.id;
+        const vehicle = droneMission?.drone ?? hubMission?.vehicle;
+        assignedVehicleId = vehicle?.id ?? null;
         if (!droneMission && !hubMission && order.simAt) promisedSimAt = promiseFor(order, 'TRUCK', order.simAt);
 
-        // Sipariş kalemlerini stoktan düş ve StockMovement (OUT) oluştur
-        for (const item of items) {
-          if (item.productId && item.quantity) {
-            const p = await prisma.product.findUnique({ where: { id: Number(item.productId) } });
-            if (p && p.quantity >= Number(item.quantity)) {
-              await prisma.product.update({
-                where: { id: p.id },
-                data: { quantity: { decrement: Number(item.quantity) } }
-              });
-              await prisma.stockMovement.create({
-                data: {
-                  productId: p.id,
-                  warehouseId: p.warehouseId,
-                  type: 'OUT',
-                  quantity: Number(item.quantity),
-                  unitPrice: p.unitPrice || 150,
-                  totalAmount: Number(item.quantity) * (p.unitPrice || 150),
-                  lotNumber: p.lotNumber,
-                  expiryDate: p.expiryDate,
-                  reference: order.orderNumber || `ORD-${order.id}`,
-                  notes: `${order.customer.name} VRP dağıtım sevkiyatı`,
-                  performedBy: req.user.username
-                }
-              });
-            }
-          }
-        }
         stepSummary = droneMission
           ? `🚁 Sipariş hafif ve yakın olduğu için ${vehicle.plate} drone'una atandı (${droneMission.distanceKm} km). Drone teslimat için havalandı.`
           : hubMission
             ? `🔁 Müşteri başka şehirde: sipariş ${hubMission.mode} (${vehicle.plate}) ile ${hubMission.hub.name} aktarma merkezine taşınıyor (${hubMission.distanceKm} km). Varışta drone ile teslim edilecek.`
-            : `VRP rota optimizasyonu tamamlandı, sipariş ${vehicle ? vehicle.plate : 'filo'} aracına yüklendi ve dağıtıma çıkarıldı.`;
+            : 'Sipariş kamyon dağıtım kuyruğuna alındı.';
       } else if (nextStage === 'POD_TESLIM_EDILDI') {
         stepSummary = `Sürücü mobil panelinde barkod okutuldu ve dijital teslimat imzası (PoD) alınarak sipariş eksiksiz tamamlandı.`;
       }
@@ -875,7 +867,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       });
 
       if (nextStage === 'VRP_DAGITIM' && +promisedSimAt !== +order.promisedSimAt) {
-        await customerNotification(updatedOrder, 'YOLA_CIKTI', `${order.orderNumber} siparişiniz kamyona aktarıldı.`);
+        await customerNotification(updatedOrder, 'YOLA_CIKTI', `${order.orderNumber} siparişiniz kamyon dağıtım kuyruğuna alındı.`);
       }
       io.emit('data_changed');
       res.json({ success: true, order: updatedOrder, stepSummary });

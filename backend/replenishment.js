@@ -2,24 +2,7 @@ const OPEN_STATUSES = ['BEKLIYOR', 'ONAYLANDI'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function n(value, fallback = 0) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : fallback; }
-function demandForProduct(product, orders, now) {
-  const cutoff = new Date(now.getTime() - 72 * 60 * 60 * 1000);
-  let total = 0; let oldest = null;
-  for (const order of orders) {
-    const simAt = order.simAt ? new Date(order.simAt) : null;
-    if (!simAt || simAt < cutoff || simAt > now) continue;
-    let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch { continue; }
-    for (const item of Array.isArray(items) ? items : []) {
-      const sameProduct = Number(item.productId) === Number(product.id) || (item.sku && item.sku === product.sku);
-      if (!sameProduct || Number(item.warehouseId) !== Number(product.warehouseId)) continue;
-      total += Math.max(0, n(item.quantity));
-      if (!oldest || simAt < oldest) oldest = simAt;
-    }
-  }
-  if (!total || !oldest) return { dailyDemand: 0, observedDays: 0 };
-  const observedDays = Math.max(0.25, Math.min(3, (now - oldest) / DAY_MS));
-  return { dailyDemand: total / observedDays, observedDays };
-}
+const { demandForProduct, demandWindow } = require('./orderRules');
 function chooseSupplier(product, suppliers) {
   const category = String(product.category || '').toLocaleLowerCase('tr-TR');
   const matching = suppliers.filter(supplier => String(supplier.categories || '').split(',').some(item => item.trim().toLocaleLowerCase('tr-TR') === category));
@@ -42,14 +25,14 @@ function register(ctx) {
   let running = false; let autoPoSequence = 0;
   async function readForecast() {
     const now = ctx.simNow();
-    const [products, suppliers, orders, openPos] = await Promise.all([
+    const [products, suppliers, demandRows, openPos] = await Promise.all([
       prisma.product.findMany({ include: { warehouse: true } }), prisma.supplier.findMany(),
-      prisma.customerOrder.findMany({ where: { simAt: { not: null, gte: new Date(now.getTime() - 72 * 60 * 60 * 1000) }, }, select: { simAt: true, itemsJson: true } }),
+      prisma.demandDaily.findMany({ where: { day: demandWindow(now) } }),
       prisma.purchaseOrder.findMany({ where: { status: { in: OPEN_STATUSES } }, orderBy: { id: 'asc' } })
     ]);
     const forecasts = products.map(product => {
       const open = openPos.filter(po => po.productId === product.id && po.warehouseId === product.warehouseId);
-      return makeForecast(product, demandForProduct(product, orders, now), chooseSupplier(product, suppliers), open[0] || null);
+      return makeForecast(product, demandForProduct(product, demandRows, now), chooseSupplier(product, suppliers), open[0] || null);
     });
     return { now, products, suppliers, forecasts, openPos };
   }
