@@ -152,6 +152,7 @@ const TRUCK_FUEL_L_PER_KM = 0.38;
 const TRUCK_REFUEL_THRESHOLD = 0.15; // depo %15'in altına inince istasyonda durur
 const TRUCK_REFUEL_AT_REST_BELOW = 0.4; // mola başlarken depo %40'ın altındaysa molada doldurulur
 const TRUCK_REFUEL_H = 20 / 60;
+const BREAKDOWN_REPAIR_H = 8; // arızalanan araç bu kadar simülasyon saati sonra servise döner
 // İstasyon konumunu adlandırmak için ana güzergâhlardaki iller
 const ROUTE_CITIES = [
   ['İstanbul', 41.01, 28.98], ['Kocaeli', 40.77, 29.92], ['Sakarya', 40.69, 30.44], ['Düzce', 40.84, 31.16], ['Bolu', 40.73, 31.61],
@@ -1582,7 +1583,7 @@ async function startTruckReturn(vehicle, from) {
     return { warehouse: target, coordinates: leg.coordinates };
   } catch (error) {
     console.error('Kamyon dönüş etabı açılamadı:', error.message);
-    await prisma.vehicle.updateMany({ where: { id: vehicle.id, status: 'Transferde' }, data: { status: vehicle.maintenanceAfterTrip ? 'Bakımda' : 'Boşta', maintenanceAfterTrip: false } });
+    await prisma.vehicle.updateMany({ where: { id: vehicle.id, status: 'Transferde' }, data: { status: vehicle.maintenanceAfterTrip ? 'Bakımda' : 'Boşta', maintenanceRemainingH: vehicle.maintenanceAfterTrip ? BREAKDOWN_REPAIR_H : 0, maintenanceAfterTrip: false } });
     return null;
   }
 }
@@ -2556,7 +2557,7 @@ async function transferBreakdown(vehicleId, reason, recordIncident) {
     const ok = await prisma.$transaction(async (tx) => {
       const claim = await tx.vehicle.updateMany({ where: { id: rescue.id, status: 'Boşta', restType: null }, data: { status: 'Transferde' } });
       if (claim.count === 0) return false;
-      await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'Bakımda', maintenanceAfterTrip: false, latitude: point.latitude, longitude: point.longitude } });
+      await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'Bakımda', maintenanceRemainingH: BREAKDOWN_REPAIR_H, maintenanceAfterTrip: false, latitude: point.latitude, longitude: point.longitude } });
       await tx.delivery.update({
         where: { id: delivery.id },
         data: {
@@ -3958,21 +3959,6 @@ setInterval(async () => {
           await persistDroneBatteries([delivery.vehicle.id]);
           emitDroneBattery(true);
         }
-        if (delivery.vehicle.plate === '34 ABC 123' && !delivery.vehicle.maintenanceAfterTrip) {
-          // Bolu hattı ana transfer aracı: Kesintisiz canlı simülasyon için rotayı tersine çevirip sürekli hareket halinde tut
-          const reversedCoords = [...coordinates].reverse();
-          await prisma.delivery.update({
-            where: { id: delivery.id },
-            data: { 
-              currentStep: 0,
-              routeJson: JSON.stringify(reversedCoords)
-            }
-          });
-          const routeLatLons = reversedCoords.map(c => [c[1], c[0]]);
-          io.emit('route_started', { vehicleId: delivery.vehicle.id, route: routeLatLons, isFlight: false });
-          continue;
-        }
-
         // Teslimat bitti: Atomik Transaction ile teslimatı kapat, aracı boşa çıkar (ya da duraklı seferde sonraki etaba geçir), hedef stoğu artır ve StockMovement kaydet
         let nextLeg = null;
         let truckCustomerDrop = null;
@@ -4030,7 +4016,7 @@ setInterval(async () => {
             data: {
               latitude: (truckCustomerDrop || pickupPoint)?.latitude ?? delivery.warehouse.latitude,
               longitude: (truckCustomerDrop || pickupPoint)?.longitude ?? delivery.warehouse.longitude,
-              ...(needsService ? { maintenanceAfterTrip: false, restType: null, restRemainingH: 0 } : {}),
+              ...(needsService ? { maintenanceRemainingH: BREAKDOWN_REPAIR_H, maintenanceAfterTrip: false, restType: null, restRemainingH: 0 } : {}),
               status: needsService ? 'Bakımda' : delivery.vehicle.restType === 'GUNLUK' ? 'Dinleniyor' : ((nextLeg || truckCustomerDrop || pickupPoint) ? 'Transferde' : 'Boşta')
             }
           });
