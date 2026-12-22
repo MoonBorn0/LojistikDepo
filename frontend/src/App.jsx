@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, NavLink, useParams } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
 import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
 import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
+import { SESSION_EXPIRED } from './session';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
 import { API_URL } from './config';
 
@@ -69,6 +70,9 @@ const NAV = [
   ] }
 ];
 
+// Sürücü hesabının menüde gördüğü sayfalar (yazma yetkisini sunucu denetler)
+const DRIVER_PAGES = ['/map', '/track', '/driver'];
+
 function App() {
   const [role, setRole] = useState(localStorage.getItem('role') || null);
   const [token, setToken] = useState(localStorage.getItem('token') || null);
@@ -86,6 +90,22 @@ function App() {
   useEffect(() => {
     localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0');
   }, [collapsed]);
+
+  useEffect(() => {
+    if (!token) return;
+    socket.connect();
+    return () => { socket.disconnect(); };
+  }, [token]);
+
+  useEffect(() => {
+    const onExpired = () => {
+      if (!localStorage.getItem('token')) return;
+      handleLogout();
+      toast.error('Oturumunuz sona erdi. Yeniden giriş yapın.');
+    };
+    window.addEventListener(SESSION_EXPIRED, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED, onExpired);
+  }, []);
 
   useEffect(() => {
     if (!token) return;
@@ -300,7 +320,7 @@ function App() {
           )}
 
           {NAV.map(group => {
-            const visibleItems = group.items.filter(item => !item.adminOnly || role === 'ADMIN');
+            const visibleItems = group.items.filter(item => (!item.adminOnly || role === 'ADMIN') && (role !== 'DRIVER' || DRIVER_PAGES.includes(item.to)));
             if (visibleItems.length === 0) return null;
             return (
               <div className="nav-group" key={group.title}>
@@ -342,7 +362,7 @@ function App() {
           <div className="page-container">
             <React.Suspense fallback={<div style={{ padding: '24px 0', fontSize: '0.8125rem', color: 'var(--text-3)' }}>Yükleniyor…</div>}>
               <Routes>
-                <Route path="/" element={<OverviewDashboard activeRoutes={activeRoutes} />} />
+                <Route path="/" element={role === 'DRIVER' ? <Navigate to="/driver" replace /> : <OverviewDashboard activeRoutes={activeRoutes} />} />
                 <Route path="/erp" element={<EnterpriseERPView role={role} />} />
                 <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
                 <Route path="/cargo" element={<CargoView />} />

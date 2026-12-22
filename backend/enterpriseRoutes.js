@@ -295,6 +295,8 @@ async function ensureEnterpriseSeed(prisma) {
     }
 
     // 7. Sürücü (DRIVER) ve Depo Personeli (STAFF) örnek kullanıcılarını kontrol et
+    // Şifreleri herkese açık olduğu için canlı ortamda oluşturulmaz
+    if (process.env.NODE_ENV === 'production') return;
     const vehicles = await prisma.vehicle.findMany();
     const driverExists = await prisma.user.findUnique({ where: { username: 'sofor1' } });
     if (!driverExists && vehicles.length > 0) {
@@ -813,11 +815,13 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         'SIPARIS_ALINDI': 'BEKLIYOR',
         'TSP_TOPLAMA': 'TOPLANIYOR',
         'BIN_PACKING_3D': 'YUKLENDI',
-        'VRP_DAGITIM': 'DAGITIMDA',
-        'POD_TESLIM_EDILDI': 'TESLIM_EDILDI'
+        'VRP_DAGITIM': 'DAGITIMDA'
       };
 
       const nextStage = nextWorkflowStage(order.workflowStage, req.body.targetStage);
+      if (nextStage === 'POD_TESLIM_EDILDI') {
+        return sendProblem(res, 400, 'Teslimat Onayı Gerekli', 'Teslimat bu ekrandan kapatılamaz; araç varınca kapanır, imza sürücü ekranından alınır.', req);
+      }
       const nextStatus = statusByStage[nextStage];
 
       let assignedVehicleId = order.assignedVehicleId;
@@ -842,8 +846,6 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           : hubMission
             ? `🔁 Müşteri başka şehirde: sipariş ${hubMission.mode} (${vehicle.plate}) ile ${hubMission.hub.name} aktarma merkezine taşınıyor (${hubMission.distanceKm} km). Varışta drone ile teslim edilecek.`
             : 'Sipariş kamyon dağıtım kuyruğuna alındı.';
-      } else if (nextStage === 'POD_TESLIM_EDILDI') {
-        stepSummary = `Sürücü mobil panelinde barkod okutuldu ve dijital teslimat imzası (PoD) alınarak sipariş eksiksiz tamamlandı.`;
       }
 
       const updatedOrder = await prisma.customerOrder.update({
@@ -852,9 +854,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
           workflowStage: nextStage,
           status: nextStatus,
           assignedVehicleId,
-          promisedSimAt,
-          recipientName: nextStage === 'POD_TESLIM_EDILDI' ? (req.body.recipientName || order.customer.name + ' Yetkilisi') : order.recipientName,
-          deliveredAt: nextStage === 'POD_TESLIM_EDILDI' ? new Date() : order.deliveredAt
+          promisedSimAt
         },
         include: { customer: true }
       });
@@ -1074,8 +1074,8 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
   app.post('/api/users', authenticateToken, authorizeAdmin, async (req, res) => {
     try {
       const { username, password, role, warehouseId, vehicleId, email } = req.body;
-      if (!username || !password || password.length < 4) {
-        return sendProblem(res, 400, 'Geçersiz Kullanıcı Bilgisi', 'Kullanıcı adı ve en az 4 karakterli şifre zorunludur.', req);
+      if (!username || typeof password !== 'string' || password.length < 8) {
+        return sendProblem(res, 400, 'Geçersiz Kullanıcı Bilgisi', 'Kullanıcı adı ve en az 8 karakterli şifre zorunludur.', req);
       }
       const hashedPassword = await bcrypt.hash(password, 10);
       const user = await prisma.user.create({
@@ -1091,6 +1091,21 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       res.json({ id: user.id, username: user.username, role: user.role, warehouseId: user.warehouseId, vehicleId: user.vehicleId });
     } catch (error) {
       return sendProblem(res, 400, 'Kullanıcı Oluşturulamadı', error.message, req);
+    }
+  });
+
+  app.post('/api/users/:id/password', authenticateToken, authorizeAdmin, async (req, res) => {
+    try {
+      const id = toPositiveInt(req.params.id, 'kullanıcı kimliği');
+      const password = req.body?.password;
+      if (typeof password !== 'string' || password.length < 8) {
+        return sendProblem(res, 400, 'Geçersiz Şifre', 'Şifre en az 8 karakter olmalıdır.', req);
+      }
+      const user = await prisma.user.update({ where: { id }, data: { password: await bcrypt.hash(password, 10) } });
+      await prisma.auditLog.create({ data: { action: 'SIFRE_DEGISTI', details: `${user.username} kullanıcısının şifresi değiştirildi.` } });
+      res.json({ success: true });
+    } catch (error) {
+      return sendProblem(res, 400, 'Şifre Değiştirilemedi', error.message, req);
     }
   });
 

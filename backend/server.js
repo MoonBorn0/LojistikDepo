@@ -1,4 +1,6 @@
 require('dotenv').config();
+const { AsyncLocalStorage } = require('async_hooks');
+const { roleAllows, orderBarcode, canSign, proofProblem } = require('./accessRules');
 const { pickNearestSource, clusterByRegion, selectTruckOrders, evaluateOtif } = require('./orderRules');
 const fs = require('fs');
 const path = require('path');
@@ -35,14 +37,39 @@ if (!SECRET_KEY) {
   process.exit(1);
 }
 
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return res.status(401).json({ error: "Erişim reddedildi: Token eksik!" });
+// Kullanıcı her istekte veritabanından okunur: silinen hesap ya da değişen rol hemen geçerli olur.
+async function userFromToken(token) {
+  let payload;
+  try { payload = jwt.verify(token, SECRET_KEY); } catch { return null; }
+  const user = await prisma.user.findUnique({ where: { id: Number(payload.id) || 0 }, select: { id: true, username: true, role: true, warehouseId: true, vehicleId: true } });
+  return user && { ...user, exp: payload.exp };
+}
 
-  jwt.verify(token, SECRET_KEY, (err, user) => {
-    if (err) return res.status(403).json({ error: "Oturum süresi dolmuş veya geçersiz token!" });
+// İstek boyunca oturum sahibini taşır; işlem kayıtlarına kullanıcı adı buradan yazılır.
+const requestUser = new AsyncLocalStorage();
+
+const authenticateToken = async (req, res, next) => {
+  if (req.user) return next();
+  const token = req.headers['authorization']?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: "Erişim reddedildi: Token eksik!" });
+  try {
+    const user = await userFromToken(token);
+    if (!user) return res.status(401).json({ error: "Oturum süresi dolmuş veya geçersiz token!" });
     req.user = user;
+  } catch (error) {
+    console.error('Oturum doğrulanamadı:', error.message);
+    return res.status(503).json({ error: 'Oturum şu anda doğrulanamıyor.' });
+  }
+  requestUser.run(req.user, next);
+};
+
+// /api altındaki her uç oturum ister (giriş hariç). Yeni eklenen uçlar da kendiliğinden korunur.
+const requireSession = (req, res, next) => {
+  if (req.method === 'POST' && req.path === '/login') return next();
+  authenticateToken(req, res, () => {
+    if (!roleAllows(req.user.role, req.method, req.path)) {
+      return sendProblem(res, 403, 'Yetkisiz İşlem', 'Sürücü hesabı bu işlemi yapamaz.', req);
+    }
     next();
   });
 };
@@ -551,6 +578,7 @@ prisma.$use(async (params, next) => {
     const field = model === 'PurchaseOrder' ? 'createdSimAt' : 'simAt';
     for (const row of Array.isArray(creating) ? creating : [creating]) {
       if (row) row[field] ??= simNow();
+      if (row && model === 'AuditLog') row.username ??= requestUser.getStore()?.username ?? null;
     }
     // Kabul işlemleri receivedAt'e gerçek zamanı yazar. Geçmiş kayıtların saatini değiştirme.
     if (model === 'PurchaseOrder') {
@@ -580,6 +608,7 @@ prisma.$use(async (params, next) => {
 
 app.use(cors());
 app.use(express.json());
+app.use('/api', requireSession);
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -666,6 +695,19 @@ async function finishDriverRest(vehicle, onTrip) {
   if (oldType === 'YAKIT' || oldType === 'OLAY') { await emitDriverHours(); return; }
   await driverAudit('SURUCU_DEVAM', `${vehicle.driverName || 'Sürücü'} (${vehicle.plate}) ${oldType === 'MOLA' ? 'molasını' : 'günlük dinlenmesini'} tamamladı; sefere devam ediyor.`);
 }
+
+io.use(async (socket, next) => {
+  try {
+    const user = await userFromToken(socket.handshake.auth?.token);
+    if (!user) return next(new Error('unauthorized'));
+    // Oturum bitince canlı yayın da kesilir
+    const timer = setTimeout(() => socket.disconnect(true), Math.max(0, user.exp * 1000 - Date.now()));
+    socket.on('disconnect', () => clearTimeout(timer));
+    next();
+  } catch (error) {
+    next(new Error('unavailable'));
+  }
+});
 
 io.on('connection', async (socket) => {
   // İstemci sayfayı yenilese bile yoldaki araçların rotalarını hemen geri çizdir
@@ -2885,6 +2927,7 @@ app.get('/api/customer-orders', async (req, res) => {
       } catch {}
       return {
         ...o,
+        signatureData: undefined, // görsel yalnızca sipariş takibinde gönderilir
         warehouseId,
         warehouseName,
         itemsCount: items.length
@@ -2966,6 +3009,7 @@ app.get('/api/track/:orderNumber', async (req, res) => {
       createdAt: order.createdAt, deliveredAt: order.deliveredAt,
       promisedSimAt: order.promisedSimAt, promisedLabel: promiseLabel(order.promisedSimAt),
       deliveredSim: deliveredSimAt ? simStampLabel(deliveredSimAt) : null,
+      proof: order.signatureData ? { signatureData: order.signatureData, recipientName: order.recipientName, signedBy: order.signedBy } : null,
       customer: { name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude },
       origin: origin ? { warehouseName: origin.name, latitude: origin.latitude, longitude: origin.longitude } : null,
       channel, vehicle: activeVehicle ? { plate: activeVehicle.plate, type: activeVehicle.type, latitude: activeVehicle.latitude, longitude: activeVehicle.longitude } : null,
@@ -3172,21 +3216,14 @@ app.post('/api/optimization/bin-packing-3d', async (req, res) => {
 
 // SÜRÜCÜ MOBİL PANELİ (Driver Mobile App API - Sürücüye Atanmış Araç İlişkili)
 // 1. Sürücüye Atanmış Aktif Görev ve Dağıtım Listesi
+const distanceToCustomer = (vehicle, customer) => calculateHaversineDistance(vehicle.latitude, vehicle.longitude, customer.latitude, customer.longitude);
+
 app.get('/api/driver/active-shipment', async (req, res) => {
   try {
-    let targetVehicleId = req.query.vehicleId ? parseInt(req.query.vehicleId) : null;
-
-    // Eğer Authorization token varsa giriş yapan sürücünün aracını tespit et
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (!targetVehicleId && token) {
-      try {
-        const decoded = jwt.verify(token, SECRET_KEY);
-        if (decoded.vehicleId) {
-          targetVehicleId = Number(decoded.vehicleId);
-        }
-      } catch {}
-    }
+    const isDriver = req.user.role === 'DRIVER';
+    // Sürücü yalnızca kendi aracını görür
+    const targetVehicleId = isDriver ? req.user.vehicleId : (parseInt(req.query.vehicleId) || req.user.vehicleId);
+    if (isDriver && !targetVehicleId) return sendProblem(res, 409, 'Araç Atanmadı', 'Hesabınıza araç atanmamış. Yöneticinize başvurun.', req);
 
     const deliveryWhere = targetVehicleId
       ? { vehicleId: targetVehicleId, status: { not: 'Sırada' } } // duraklı seferde henüz başlamamış etapları atla
@@ -3198,20 +3235,27 @@ app.get('/api/driver/active-shipment', async (req, res) => {
       include: { vehicle: true, warehouse: true }
     });
 
-    if (!activeDelivery) {
+    if (!activeDelivery && !isDriver) {
       activeDelivery = await prisma.delivery.findFirst({
         where: { status: 'Yolda' },
         include: { vehicle: true, warehouse: true }
       });
     }
 
-    const vehicles = await prisma.vehicle.findMany({ where: { type: { not: 'DRONE' } }, orderBy: { id: 'asc' } }); // sürücüsüz drone'lar listelenmez
+    const vehicles = await prisma.vehicle.findMany({ where: { type: { not: 'DRONE' }, ...(isDriver ? { id: targetVehicleId } : {}) }, orderBy: { id: 'asc' } }); // sürücüsüz drone'lar listelenmez
+    const shownVehicleId = targetVehicleId || activeDelivery?.vehicleId || vehicles[0]?.id || 0;
     const orders = await prisma.customerOrder.findMany({
-      where: targetVehicleId ? { OR: [{ assignedVehicleId: targetVehicleId }, { assignedVehicleId: null }] } : {},
+      where: {
+        assignedVehicleId: shownVehicleId,
+        OR: [{ status: 'DAGITIMDA' }, { status: 'TESLIM_EDILDI', deliveredSimAt: { gte: new Date(simNow().getTime() - 86400000) } }]
+      },
       include: { customer: true },
-      orderBy: { id: 'desc' },
-      take: 10
+      orderBy: [{ status: 'asc' }, { id: 'desc' }],
+      take: 50
     });
+    const shownVehicle = vehicles.find(vehicle => vehicle.id === shownVehicleId);
+    const orderStops = await prisma.delivery.findMany({ where: { orderId: { in: orders.map(order => order.id) }, vehicleId: shownVehicleId, customerId: { not: null } } });
+    const stopByOrder = new Map(orderStops.map(stop => [stop.orderId, stop]));
     const tripDeliveries = activeDelivery ? await prisma.delivery.findMany({ where: { vehicleId: activeDelivery.vehicleId, createdAt: { gte: new Date(new Date(activeDelivery.createdAt).getTime() - 10000), lte: new Date(new Date(activeDelivery.createdAt).getTime() + 10000) }, customerId: { not: null } }, orderBy: { id: 'asc' } }) : [];
     const stopCustomers = tripDeliveries.length ? await prisma.customer.findMany({ where: { id: { in: tripDeliveries.map(delivery => delivery.customerId) } } }) : [];
     const stopCustomerById = new Map(stopCustomers.map(customer => [customer.id, customer]));
@@ -3219,13 +3263,17 @@ app.get('/api/driver/active-shipment', async (req, res) => {
     res.json({
       activeDelivery,
       vehicles,
-      selectedVehicleId: targetVehicleId || activeDelivery?.vehicleId || vehicles[0]?.id || null,
+      selectedVehicleId: shownVehicleId || null,
       stops: tripDeliveries.map((delivery, index) => ({ deliveryId: delivery.id, stopIndex: index, status: delivery.status, customerId: delivery.customerId, customerName: stopCustomerById.get(delivery.customerId)?.name || 'Müşteri', latitude: stopCustomerById.get(delivery.customerId)?.latitude, longitude: stopCustomerById.get(delivery.customerId)?.longitude, orderId: delivery.orderId })),
       orders: orders.map(o => {
         let items = [];
         try { if (o.itemsJson) items = JSON.parse(o.itemsJson); } catch {}
         return {
           ...o,
+          signatureData: undefined,
+          barcode: orderBarcode(o),
+          signed: Boolean(o.signatureData),
+          canSign: Boolean(shownVehicle) && canSign({ order: o, delivery: stopByOrder.get(o.id), distanceKm: distanceToCustomer(shownVehicle, o.customer) }),
           items,
           customerName: o.customer.name,
           customerAddress: o.customer.address || 'Cadde Mah. No:12/A',
@@ -3241,43 +3289,44 @@ app.get('/api/driver/active-shipment', async (req, res) => {
 });
 
 // 2. Sürücü Teslimat ve Dijital İmza Onayı (Proof-of-Delivery - PoD)
-app.post('/api/driver/complete-delivery', authenticateToken, async (req, res) => {
-  const { orderId, recipientName, signatureData, barcodeScanned, isInFull = true } = req.body;
+app.post('/api/driver/complete-delivery', async (req, res) => {
   try {
-    if (orderId) {
-      try {
-        await prisma.customerOrder.update({
-          where: { id: parseInt(orderId) },
-          data: {
-            status: 'TESLIM_EDILDI',
-            workflowStage: 'POD_TESLIM_EDILDI',
-            recipientName: recipientName || 'Mağaza Müdürü',
-            barcodeCode: barcodeScanned || `SKU-${orderId}-CONFIRMED`,
-            isInFull: Boolean(isInFull),
-            deliveredAt: new Date()
-          }
-        });
-      } catch (dbErr) {
-        console.warn(`Sipariş #${orderId} DB kaydı güncellenemedi:`, dbErr.message);
-      }
-    }
+    const { recipientName, signatureData, barcodeScanned, isInFull = true } = req.body ?? {};
+    const orderId = Number(req.body?.orderId);
+    if (!Number.isInteger(orderId) || orderId <= 0) return sendProblem(res, 400, 'Geçersiz Sipariş', 'Sipariş kimliği zorunludur.', req);
+    const order = await prisma.customerOrder.findUnique({ where: { id: orderId }, include: { customer: true } });
+    if (!order) return sendProblem(res, 404, 'Sipariş Bulunamadı', 'Sipariş kaydı mevcut değil.', req);
+
+    const delivery = order.assignedVehicleId ? await prisma.delivery.findFirst({
+      where: { orderId, vehicleId: order.assignedVehicleId, customerId: { not: null }, vehicle: { type: 'TRUCK' } },
+      include: { vehicle: true }, orderBy: { id: 'desc' }
+    }) : null;
+    const problem = proofProblem({
+      user: req.user, order, delivery, recipientName, signatureData, barcodeScanned,
+      distanceKm: delivery ? distanceToCustomer(delivery.vehicle, order.customer) : Infinity
+    });
+    if (problem) return sendProblem(res, problem.status, 'Teslimat Onaylanamadı', problem.detail, req);
+
+    // Durum şartı güncellemenin içinde: aynı anda gelen iki imzadan yalnızca biri yazılır
+    const proof = { recipientName: recipientName.trim(), signatureData, signedBy: req.user.username, barcodeCode: orderBarcode(order) };
+    const alreadyDelivered = order.status === 'TESLIM_EDILDI';
+    const saved = await prisma.customerOrder.updateMany({
+      where: { id: orderId, status: order.status, signatureData: null },
+      data: alreadyDelivered ? proof : { ...proof, status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', isInFull: isInFull !== false, deliveredAt: new Date() }
+    });
+    if (!saved.count) return sendProblem(res, 409, 'Teslimat Onaylanamadı', 'Sipariş bu sırada değişti. Listeyi yenileyip tekrar deneyin.', req);
 
     await prisma.auditLog.create({
       data: {
         action: 'TESLIMAT_TAMAMLANDI_IMZALI',
-        details: `📱 Sürücü (${req.user?.username || 'Saha Kaptanı'}) Teslimatı Tamamlandı! Sipariş #${orderId || 'GENEL'} - Teslim Alan: ${recipientName || 'Mağaza Müdürü'} (Barkod: ${barcodeScanned || 'SKU-OKUNDU'}) | Dijital İmza Kaydedildi.`
+        details: `${orderBarcode(order)} siparişini ${order.customer.name} adına ${proof.recipientName} teslim aldı ve imzaladı.`
       }
     });
+    if (!alreadyDelivered) await customerNotification(order, 'TESLIM_EDILDI', `${orderBarcode(order)} siparişiniz ${formatSimTime(simNow())}'de teslim edildi.`);
 
-    io.emit('delivery_signed', {
-      orderId,
-      recipientName,
-      hasSignature: !!signatureData,
-      message: `Sipariş #${orderId} teslim edildi ve dijital olarak imzalandı!`
-    });
+    io.emit('delivery_signed', { orderId, recipientName: proof.recipientName });
     io.emit('data_changed');
-
-    res.json({ success: true, message: 'Teslimat başarıyla kaydedildi ve dijital imza arşivlendi!' });
+    res.json({ success: true, message: 'Teslimat imzası kaydedildi.' });
   } catch (error) {
     return sendProblem(res, 500, 'Teslimat Kaydedilemedi', error.message, req);
   }
@@ -3951,8 +4000,9 @@ setInterval(async () => {
             const customer = await tx.customer.findUnique({ where: { id: delivery.customerId } });
             const order = await tx.customerOrder.findUnique({ where: { id: delivery.orderId } });
             if (customer && order) {
-              await tx.customerOrder.update({ where: { id: order.id }, data: { status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', deliveredAt: new Date(), isInFull: true, recipientName: customer.name } });
-              truckCustomerDrop = { orderNumber: order.orderNumber, customerName: customer.name, latitude: customer.latitude, longitude: customer.longitude };
+              // Sürücü kapıda imza aldıysa sipariş zaten kapanmıştır; kaydını ezme
+              const closed = await tx.customerOrder.updateMany({ where: { id: order.id, status: { not: 'TESLIM_EDILDI' } }, data: { status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', deliveredAt: new Date(), isInFull: true, recipientName: customer.name } });
+              truckCustomerDrop = { alreadySigned: !closed.count, orderNumber: order.orderNumber, customerName: customer.name, latitude: customer.latitude, longitude: customer.longitude };
               await tx.auditLog.create({ data: { action: 'KAMYON_TESLIMAT', details: `${delivery.vehicle.plate}, ${order.orderNumber || '#' + order.id} siparişini ${customer.name} noktasına teslim etti.` } });
             }
           } else if (delivery.orderId) {
@@ -4051,7 +4101,7 @@ setInterval(async () => {
           io.emit('stop_unloaded', { vehicleId: delivery.vehicle.id, vehiclePlate: delivery.vehicle.plate, deliveryId: delivery.id, warehouseName: delivery.warehouse.name });
         }
         if (truckCustomerDrop) io.emit('truck_delivered', { plate: delivery.vehicle.plate, orderNumber: truckCustomerDrop.orderNumber, customerName: truckCustomerDrop.customerName });
-        if (truckCustomerDrop?.orderNumber) {
+        if (truckCustomerDrop?.orderNumber && !truckCustomerDrop.alreadySigned) {
           const completedOrder = await prisma.customerOrder.findFirst({ where: { orderNumber: truckCustomerDrop.orderNumber }, include: { customer: true } }); // orderNumber benzersiz alan değil
           if (completedOrder) await customerNotification(completedOrder, 'TESLIM_EDILDI', `${completedOrder.orderNumber} siparişiniz ${formatSimTime(simNow())}'de teslim edildi.`);
         }

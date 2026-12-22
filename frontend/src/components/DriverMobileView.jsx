@@ -35,11 +35,14 @@ export default function DriverMobileView() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const scanIntervalRef = useRef(null);
+  const scanSession = useRef(0);
+  const shipmentRequest = useRef(0);
   const canvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasSignature, setHasSignature] = useState(false);
 
   const loadDriverData = async (vehId = selectedVehicleId) => {
+    const request = ++shipmentRequest.current;
     try {
       const query = vehId ? `?vehicleId=${vehId}` : '';
       const res = await fetch(`${API_URL}/api/driver/active-shipment${query}`, {
@@ -48,13 +51,16 @@ export default function DriverMobileView() {
         }
       });
       const data = await res.json();
+      if (request !== shipmentRequest.current) return;
+      if (!res.ok) {
+        toast.error(data.error || 'Sürücü görev verileri yüklenemedi');
+        return;
+      }
       setShipmentData(data);
-      if (!vehId && data.selectedVehicleId) {
-        setSelectedVehicleId(String(data.selectedVehicleId));
-      }
-      if (data.orders && data.orders.length > 0 && !selectedOrder) {
-        setSelectedOrder(data.orders[0]);
-      }
+      setSelectedVehicleId(String(data.selectedVehicleId ?? vehId));
+      const orders = data.orders || [];
+      setSelectedOrder(prev => orders.find(ord => ord.id === prev?.id)
+        ?? orders.find(ord => ord.canSign) ?? orders[0] ?? null);
     } catch {
       toast.error('Sürücü görev verileri yüklenemedi');
     } finally {
@@ -93,8 +99,8 @@ export default function DriverMobileView() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || e.touches[0].clientX) - rect.left;
-    const y = (e.clientY || e.touches[0].clientY) - rect.top;
+    const x = ((e.clientX ?? e.touches[0].clientX) - rect.left) * canvas.width / rect.width;
+    const y = ((e.clientY ?? e.touches[0].clientY) - rect.top) * canvas.height / rect.height;
 
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -110,8 +116,8 @@ export default function DriverMobileView() {
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
-    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+    const x = ((e.clientX ?? e.touches[0].clientX) - rect.left) * canvas.width / rect.width;
+    const y = ((e.clientY ?? e.touches[0].clientY) - rect.top) * canvas.height / rect.height;
 
     ctx.lineTo(x, y);
     ctx.stroke();
@@ -122,11 +128,12 @@ export default function DriverMobileView() {
   };
 
   const clearSignature = () => {
+    setIsDrawing(false);
+    setHasSignature(false);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    setHasSignature(false);
   };
 
   // Barkod Okuma Ses Efekti
@@ -146,6 +153,7 @@ export default function DriverMobileView() {
   };
 
   const stopCameraScanner = () => {
+    scanSession.current++;
     if (scanIntervalRef.current) {
       clearInterval(scanIntervalRef.current);
       scanIntervalRef.current = null;
@@ -157,17 +165,31 @@ export default function DriverMobileView() {
     setIsCameraOpen(false);
   };
 
+  useEffect(() => {
+    stopCameraScanner();
+    setBarcodeScanned(false);
+    setScannedBarcodeValue('');
+    setRecipientName('');
+    clearSignature();
+  }, [selectedOrder?.id, selectedOrder?.barcode, selectedOrder?.signed, selectedOrder?.canSign]);
+
   // Gerçek Kamera ile Barkod / QR Okuma (BarcodeDetector API + Kamera Akışı)
   const startCameraScanner = async () => {
+    const session = ++scanSession.current;
     setIsCameraOpen(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' }
       });
+      if (session !== scanSession.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+        if (session !== scanSession.current) return;
       }
 
       if ('BarcodeDetector' in window) {
@@ -178,8 +200,13 @@ export default function DriverMobileView() {
           if (!videoRef.current) return;
           try {
             const barcodes = await detector.detect(videoRef.current);
+            if (session !== scanSession.current) return;
             if (barcodes.length > 0 && barcodes[0].rawValue) {
               const code = barcodes[0].rawValue;
+              if (code.trim().toUpperCase() !== selectedOrder.barcode.trim().toUpperCase()) {
+                toast.error('Bu koli seçili siparişe ait değil.', { id: 'wrong-barcode' });
+                return;
+              }
               playScanBeep();
               setScannedBarcodeValue(code);
               setBarcodeScanned(true);
@@ -190,14 +217,16 @@ export default function DriverMobileView() {
         }, 350);
       }
     } catch {
+      if (session !== scanSession.current) return;
+      stopCameraScanner();
       toast('Kamera erişimi bulunamadı, hızlı barkod doğrulama modu kullanılıyor.');
     }
   };
 
   // Hızlı / Yedek Barkod Doğrulama
-  const handleSimulateBarcodeScan = (customCode = null) => {
+  const handleSimulateBarcodeScan = () => {
     playScanBeep();
-    const code = customCode || selectedOrder?.barcodeCode || `SKU-${selectedOrder?.id || 101}-VERIFIED`;
+    const code = selectedOrder.barcode;
     setScannedBarcodeValue(code);
     setBarcodeScanned(true);
     stopCameraScanner();
@@ -234,7 +263,7 @@ export default function DriverMobileView() {
           orderId: selectedOrder?.id,
           recipientName,
           signatureData,
-          barcodeScanned: `SKU-${selectedOrder?.id}-CONFIRMED`
+          barcodeScanned: scannedBarcodeValue
         })
       });
 
@@ -248,8 +277,9 @@ export default function DriverMobileView() {
       // Formu sıfırla ve veriyi tazele
       clearSignature();
       setBarcodeScanned(false);
+      setScannedBarcodeValue('');
       setRecipientName('');
-      loadDriverData();
+      await loadDriverData();
     } catch {
       toast.error('Bağlantı hatası!');
     } finally {
@@ -261,15 +291,10 @@ export default function DriverMobileView() {
     return <div style={{ padding: '40px', textAlign: 'center' }}>Sürücü Portali Yükleniyor...</div>;
   }
 
-  const activeVehicle = shipmentData?.activeDelivery?.vehicle || {
-    plate: '34 ABC 123',
-    driverName: 'S. Yılmaz',
-    status: 'Yolda'
-  };
-
   const targetVehicleId = selectedVehicleId || shipmentData?.selectedVehicleId || shipmentData?.activeDelivery?.vehicle?.id;
   const selectedFromList = shipmentData?.vehicles?.find(v => String(v.id) === String(targetVehicleId));
-  const targetPlate = selectedFromList?.plate || shipmentData?.activeDelivery?.vehicle?.plate;
+  const activeVehicle = selectedFromList || shipmentData?.activeDelivery?.vehicle;
+  const targetPlate = activeVehicle?.plate;
   const driverHour =
     driverHours.find(h => targetVehicleId && String(h.vehicleId) === String(targetVehicleId)) ||
     driverHours.find(h => targetPlate && h.plate === targetPlate) ||
@@ -314,18 +339,16 @@ export default function DriverMobileView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--surface-2)', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border)' }}>
           <Truck size={22} color="var(--primary)" />
           <div>
-            <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>{activeVehicle.plate}</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>{activeVehicle?.plate || 'Araç atanmadı'}</div>
+            {activeVehicle?.driverName && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               Kaptan: {activeVehicle.driverName}
-            </div>
+            </div>}
           </div>
-          {shipmentData?.vehicles?.length > 0 && (
+          {shipmentData?.vehicles?.length > 1 && (
             <select
               value={selectedVehicleId}
-              onChange={(e) => {
-                setSelectedVehicleId(e.target.value);
-                loadDriverData(e.target.value);
-              }}
+              disabled={submitting}
+              onChange={(e) => loadDriverData(e.target.value)}
               style={{ marginLeft: '6px', padding: '4px 8px', borderRadius: '6px', fontSize: '0.75rem' }}
               title="Aktif Sürücü Aracını Değiştir"
             >
@@ -334,9 +357,9 @@ export default function DriverMobileView() {
               ))}
             </select>
           )}
-          <span style={{ marginLeft: '4px', padding: '3px 8px', borderRadius: '4px', background: 'var(--ok)', color: '#fff', fontSize: '0.75rem', fontWeight: 'bold' }}>
+          {activeVehicle && <span style={{ marginLeft: '4px', padding: '3px 8px', borderRadius: '4px', background: 'var(--ok)', color: '#fff', fontSize: '0.75rem', fontWeight: 'bold' }}>
             GÖREVDE
-          </span>
+          </span>}
         </div>
       </div>
 
@@ -437,7 +460,8 @@ export default function DriverMobileView() {
             <MapPin size={20} style={{ color: 'var(--accent)' }} /> Dağıtım Durakları Listesi
           </h3>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '560px', overflowY: 'auto' }}>
+            {!shipmentData?.orders?.length && <p className="muted">Bu araçta teslimat yok.</p>}
             {shipmentData?.orders?.map((ord, idx) => {
               const isSelected = selectedOrder?.id === ord.id;
               const isDelivered = ord.status === 'TESLIM_EDILDI';
@@ -445,7 +469,7 @@ export default function DriverMobileView() {
               return (
                 <div
                   key={ord.id}
-                  onClick={() => { setSelectedOrder(ord); setBarcodeScanned(false); clearSignature(); }}
+                  onClick={() => { if (!submitting) setSelectedOrder(ord); }}
                   style={{
                     padding: '14px',
                     borderRadius: '8px',
@@ -484,19 +508,14 @@ export default function DriverMobileView() {
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                         {ord.customerAddress} • {ord.demandKg} kg
                       </div>
+                      <div className="mono">{ord.barcode}</div>
                     </div>
                   </div>
 
                   <div>
-                    {isDelivered ? (
-                      <span style={{ fontSize: '0.75rem', background: 'var(--ok)', color: '#fff', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
-                        TESLİM EDİLDİ
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: '0.75rem', background: 'var(--warn-soft)', color: 'var(--warn)', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
-                        BEKLİYOR
-                      </span>
-                    )}
+                    <span className={ord.signed ? 'badge badge-ok' : isDelivered || ord.canSign ? 'badge badge-warn' : 'badge'}>
+                      {ord.signed ? 'İmzalandı' : isDelivered ? 'İmza bekliyor' : ord.canSign ? 'Kapıda' : 'Yolda'}
+                    </span>
                   </div>
                 </div>
               );
@@ -517,17 +536,20 @@ export default function DriverMobileView() {
                 <div style={{ fontSize: '1.05rem', fontWeight: 'bold', marginTop: '2px' }}>
                   {selectedOrder.customerName}
                 </div>
+                <div className="mono">{selectedOrder.barcode}</div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--ok)', marginTop: '4px' }}>
                   Yük Ağırlığı: {selectedOrder.demandKg} kg • Durum: {selectedOrder.status}
                 </div>
               </div>
 
-              {selectedOrder.status === 'TESLIM_EDILDI' ? (
+              {selectedOrder.signed ? (
                 <div style={{ textAlign: 'center', padding: '30px 10px', color: 'var(--ok)' }}>
                   <CheckCircle2 size={48} style={{ margin: '0 auto 12px auto' }} />
-                  <h3>Bu teslimat tamamlandı ve imzası sisteme işlendi.</h3>
+                  <h3>Bu teslimat tamamlandı ve imza kaydedildi.</h3>
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Sonraki durağı seçebilirsiniz.</p>
                 </div>
+              ) : !selectedOrder.canSign ? (
+                <p className="muted">Kamyon müşteriye varınca imza alınabilir.</p>
               ) : (
                 <div>
                   {/* 1. ADIM: Barkod / QR Okutma */}
@@ -545,7 +567,7 @@ export default function DriverMobileView() {
                     }}>
                       {barcodeScanned ? (
                         <div style={{ color: 'var(--ok)', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                          <CheckCircle2 size={20} /> Koli QR Okundu ({scannedBarcodeValue || `SKU-${selectedOrder.id}-VERIFIED`})
+                          <CheckCircle2 size={20} /> Koli barkodu okundu ({scannedBarcodeValue})
                         </div>
                       ) : (
                         <div>
@@ -561,7 +583,7 @@ export default function DriverMobileView() {
                               <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                                 <button
                                   type="button"
-                                  onClick={() => handleSimulateBarcodeScan(`CAM-SKU-${selectedOrder.id}`)}
+                                  onClick={handleSimulateBarcodeScan}
                                   style={{ padding: '6px 12px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
                                 > Vizördeki Barkodu Yakala </button>
                                 <button

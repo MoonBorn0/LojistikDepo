@@ -43,6 +43,7 @@ export default function LoginView({ loginForm, setLoginForm, handleLogin }) {
           <button type="submit" className="btn btn-primary" style={{ height: '40px', marginTop: '6px' }}>Giriş yap</button>
         </form>
 
+        {import.meta.env.DEV && (
         <div style={{ marginTop: '32px', paddingTop: '20px', borderTop: '1px solid var(--line)', fontSize: '0.8125rem' }}>
           <div className="muted" style={{ marginBottom: '8px' }}>Demo hesapları (şifre: 123456)</div>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -58,6 +59,7 @@ export default function LoginView({ loginForm, setLoginForm, handleLogin }) {
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       <div className="login-visual">

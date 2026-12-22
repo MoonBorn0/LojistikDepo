@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { sendProblem, checkWarehouseAccess } = require('../enterpriseRoutes');
 
-const API_BASE = 'http://localhost:5000';
+const API_BASE = process.env.API_BASE || 'http://localhost:5000';
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const SECRET_KEY = process.env.JWT_SECRET;
 
@@ -19,17 +19,20 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
   let adminToken = '';
   let staffToken = '';
   let driverToken = '';
+  let auth = {};
   let warehouses = [];
   let vehicles = [];
   let customers = [];
   let suppliers = [];
 
   before(async () => {
+    adminToken = jwt.sign({ id: 1, username: 'admin', role: 'ADMIN', warehouseId: null, vehicleId: null }, SECRET_KEY, { expiresIn: '1h' });
+    auth = { headers: { 'Authorization': `Bearer ${adminToken}` } };
     // Depoları, araçları ve müşterileri çek
     const [whRes, vehRes, custRes] = await Promise.all([
-      fetch(`${API_BASE}/api/warehouses`),
-      fetch(`${API_BASE}/api/vehicles`),
-      fetch(`${API_BASE}/api/customers`)
+      fetch(`${API_BASE}/api/warehouses`, auth),
+      fetch(`${API_BASE}/api/vehicles`, auth),
+      fetch(`${API_BASE}/api/customers`, auth)
     ]);
     warehouses = await whRes.json();
     vehicles = await vehRes.json();
@@ -38,8 +41,7 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
     const firstWhId = warehouses[0]?.id || 1;
     const firstVehId = vehicles[0]?.id || 1;
 
-    // Testler için ADMIN, STAFF (Depo #1'e kısıtlı) ve DRIVER (Araç #1'e bağlı) JWT üret
-    adminToken = jwt.sign({ id: 1, username: 'admin', role: 'ADMIN', warehouseId: null, vehicleId: null }, SECRET_KEY, { expiresIn: '1h' });
+    // STAFF (Depo #1'e kısıtlı) ve DRIVER (Araç #1'e bağlı) JWT üret
     staffToken = jwt.sign({ id: 2, username: 'depo_gorevlisi', role: 'STAFF', warehouseId: firstWhId, vehicleId: null }, SECRET_KEY, { expiresIn: '1h' });
     driverToken = jwt.sign({ id: 3, username: 'sofor1', role: 'DRIVER', warehouseId: null, vehicleId: firstVehId }, SECRET_KEY, { expiresIn: '1h' });
   });
@@ -191,8 +193,8 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
   // =========================================================
   it('8. Dashboard ve OTIF istatistikleri gerçek veritabanı aggregate sorgularıyla çalışmalıdır', async () => {
     const [dashRes, otifRes] = await Promise.all([
-      fetch(`${API_BASE}/api/dashboard-stats`),
-      fetch(`${API_BASE}/api/stats/otif`)
+      fetch(`${API_BASE}/api/dashboard-stats`, auth),
+      fetch(`${API_BASE}/api/stats/otif`, auth)
     ]);
     assert.equal(dashRes.status, 200);
     assert.equal(otifRes.status, 200);
@@ -264,7 +266,7 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
     const prod = wh.products[0];
 
     // Güncel ürün stoğunu öğren
-    const whBeforeRes = await fetch(`${API_BASE}/api/warehouses/${wh.id}`);
+    const whBeforeRes = await fetch(`${API_BASE}/api/warehouses/${wh.id}`, auth);
     const whBefore = await whBeforeRes.json();
     const prodBefore = whBefore.products.find(p => p.id === prod.id);
 
@@ -295,7 +297,7 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
     assert.equal(recData.purchaseOrder.status, 'TESLIM_ALINDI');
 
     // Stok +15 artmış olmalı
-    const whAfterRes = await fetch(`${API_BASE}/api/warehouses/${wh.id}`);
+    const whAfterRes = await fetch(`${API_BASE}/api/warehouses/${wh.id}`, auth);
     const whAfter = await whAfterRes.json();
     const prodAfter = whAfter.products.find(p => p.id === prod.id);
     assert.equal(prodAfter.quantity, prodBefore.quantity + 15);
@@ -335,7 +337,7 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
     const order = await createOrdRes.json();
     assert.equal(order.workflowStage, 'SIPARIS_ALINDI');
 
-    const expectedStages = ['TSP_TOPLAMA', 'BIN_PACKING_3D', 'VRP_DAGITIM', 'POD_TESLIM_EDILDI'];
+    const expectedStages = ['TSP_TOPLAMA', 'BIN_PACKING_3D', 'VRP_DAGITIM'];
     for (const expectedStage of expectedStages) {
       const advRes = await fetch(`${API_BASE}/api/customer-orders/${order.id}/advance-workflow`, {
         method: 'POST',
@@ -346,6 +348,14 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
       const advData = await advRes.json();
       assert.equal(advData.order.workflowStage, expectedStage);
     }
+
+    // Teslimat bu uçtan kapatılamaz; araç varınca ya da sürücü imzasıyla kapanır
+    const podRes = await fetch(`${API_BASE}/api/customer-orders/${order.id}/advance-workflow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+      body: JSON.stringify({})
+    });
+    assert.equal(podRes.status, 400);
   });
 
   it('13. Sürücü paneli (/api/driver/active-shipment) giriş yapan sürücünün aracına bağlanmalı ve bildirim/log servisleri çalışmalıdır', async () => {
@@ -354,7 +364,8 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
     });
     assert.equal(drvRes.status, 200);
     const drvData = await drvRes.json();
-    assert.equal(drvData.selectedVehicleId, vehicles[0].id);
+    const users = await (await fetch(`${API_BASE}/api/users`, auth)).json();
+    assert.equal(drvData.selectedVehicleId, users.find(u => u.id === 3).vehicleId, 'Araç anahtardan değil hesaptan okunmalıdır');
 
     const logRes = await fetch(`${API_BASE}/api/logs/paginated?limit=10`, {
       headers: { 'Authorization': `Bearer ${adminToken}` }

@@ -480,7 +480,7 @@ export default function TrackOrderView() {
   const returnReq = order?.returnRequest && typeof order.returnRequest === 'object' ? order.returnRequest : null;
   const returnReqMeta = returnReq ? (RETURN_STATUS_META[returnReq.status] || { label: returnReq.status || '—', badgeClass: 'badge' }) : null;
   const returnOrderId = order?.id ?? order?.orderId ?? null;
-  const canRequestReturn = Boolean(isDelivered && !returnReq && returnOrderId != null);
+  const canRequestReturn = Boolean(isDelivered && !returnReq && returnOrderId != null && localStorage.getItem('role') !== 'DRIVER');
 
   return (
     <div>
@@ -821,6 +821,24 @@ export default function TrackOrderView() {
               )}
             </div>
           </div>
+
+          {isDelivered && (
+            <div className="panel" style={{ marginTop: '16px' }}>
+              <h3 style={{ margin: '0 0 8px' }}>Teslim kanıtı</h3>
+              {order.proof ? (
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                  <img src={order.proof.signatureData} alt="Teslim alan kişinin imzası"
+                    style={{ background: '#fff', width: '100%', maxWidth: '320px' }} />
+                  <div>
+                    <div>Teslim alan: {order.proof.recipientName}</div>
+                    <div>İmzayı alan sürücü: {order.proof.signedBy}</div>
+                  </div>
+                </div>
+              ) : (
+                <span className="muted">Bu teslimat için imza alınmadı.</span>
+              )}
+            </div>
+          )}
 
           {(returnReq || canRequestReturn) && (
             <div className="panel" style={{ marginTop: '16px' }}>

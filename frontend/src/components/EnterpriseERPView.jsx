@@ -92,6 +92,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
 
   // 5. CRUD & RBAC State
   const [users, setUsers] = useState([]);
+  const [passwordUserId, setPasswordUserId] = useState(null);
+  const [savingPassword, setSavingPassword] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [newVehicle, setNewVehicle] = useState({ plate: '', driverName: '', type: 'TRUCK', capacity: 5000 });
   const [newWarehouse, setNewWarehouse] = useState({ name: '', latitude: 40.76, longitude: 29.94, capacity: 12000, fixedCost: 35000 });
@@ -563,6 +565,30 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     }
   };
 
+  const handleChangePassword = async (e, user) => {
+    e.preventDefault();
+    const password = e.currentTarget.elements.password.value;
+    setSavingPassword(true);
+    try {
+      const res = await fetch(`${API_URL}/api/users/${user.id}/password`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ password })
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        toast.error(data.error || 'Şifre değiştirilemedi.');
+        return;
+      }
+      toast.success(`${user.username} kullanıcısının şifresi değişti.`);
+      setPasswordUserId(null);
+    } catch {
+      toast.error('Sunucu hatası');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
     try {
@@ -726,7 +752,9 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                       <span className="muted" style={{ fontSize: '0.8125rem' }}>{order.totalWeight || 50} kg · {order.warehouseName || 'Merkez depo'}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      {currentIdx < WORKFLOW_STEPS.length - 1 ? (
+                      {currentIdx === WORKFLOW_STEPS.length - 2 ? (
+                        <span className="muted">Teslimat bekleniyor</span>
+                      ) : currentIdx < WORKFLOW_STEPS.length - 1 ? (
                         <button type="button" className="btn btn-sm" onClick={() => handleAdvanceOrder(order.id)}>
                           {WORKFLOW_STEPS[currentIdx + 1].label} adımına geç <ArrowRight size={14} />
                         </button>
@@ -1439,7 +1467,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <input type="text" required placeholder="Kullanıcı Adı" value={newUser.username} onChange={e => setNewUser({ ...newUser, username: e.target.value })} style={{ flex: 1, padding: '7px', borderRadius: '6px' }} />
-                    <input type="password" required placeholder="Şifre" value={newUser.password} onChange={e => setNewUser({ ...newUser, password: e.target.value })} style={{ flex: 1, padding: '7px', borderRadius: '6px' }} />
+                    <input type="password" required minLength={8} placeholder="Şifre (en az 8 karakter)" value={newUser.password} onChange={e => setNewUser({ ...newUser, password: e.target.value })} style={{ flex: 1, padding: '7px', borderRadius: '6px' }} />
                   </div>
                   <select value={newUser.role} onChange={e => setNewUser({ ...newUser, role: e.target.value })} style={{ padding: '7px', borderRadius: '6px' }}>
                     <option value="STAFF">STAFF (Depo Personeli - Depo Kısıtlı)</option>
@@ -1461,13 +1489,23 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                   <button type="submit" className="btn">Kullanıcı Oluştur</button>
                 </form>
 
-                <div style={{ fontSize: '0.78rem', maxHeight: '130px', overflowY: 'auto' }}>
+                <div style={{ fontSize: '0.78rem', maxHeight: '240px', overflowY: 'auto' }}>
                   {users.map(u => (
-                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--surface-2)' }}>
+                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', padding: '4px 0', borderBottom: '1px solid var(--surface-2)' }}>
                       <span><b>{u.username}</b> ({u.role})</span>
                       <span style={{ color: 'var(--text-muted)' }}>
                         {u.warehouseId ? `Depo #${u.warehouseId}` : (u.vehicleId ? `Araç #${u.vehicleId}` : 'Tüm Depolar')}
                       </span>
+                      {passwordUserId === u.id ? (
+                        <form onSubmit={e => handleChangePassword(e, u)} style={{ display: 'flex', flexBasis: '100%', flexWrap: 'wrap', gap: '6px' }}>
+                          <input type="password" name="password" required minLength={8} autoComplete="new-password"
+                            placeholder="Şifre (en az 8 karakter)" aria-label="Yeni şifre" disabled={savingPassword} style={{ flex: 1, minWidth: 0 }} />
+                          <button type="submit" className="btn btn-sm btn-primary" disabled={savingPassword}>Kaydet</button>
+                          <button type="button" className="btn btn-sm" disabled={savingPassword} onClick={() => setPasswordUserId(null)}>Vazgeç</button>
+                        </form>
+                      ) : (
+                        <button type="button" className="btn btn-sm" disabled={savingPassword} onClick={() => setPasswordUserId(u.id)}>Şifre değiştir</button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1488,8 +1526,8 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <button
                 onClick={() => exportToExcelCsv(
                   'Denetim_Log_Raporu',
-                  ['ID', 'Tarih', 'İşlem Türü', 'Detaylar'],
-                  pagedLogs.map(l => [l.id, new Date(l.createdAt).toLocaleString('tr-TR'), l.action, l.details])
+                  ['ID', 'Tarih', 'Kullanıcı', 'İşlem Türü', 'Detaylar'],
+                  pagedLogs.map(l => [l.id, new Date(l.createdAt).toLocaleString('tr-TR'), l.username ?? 'Sistem', l.action, l.details])
                 )}
                 style={{ padding: '7px 14px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
               > Excel (CSV) İndir </button>
@@ -1506,6 +1544,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                 <div key={log.id} style={{ padding: '10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: '0.82rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', marginBottom: '4px' }}>
                     <span>#{log.id} • {new Date(log.createdAt).toLocaleString('tr-TR')}</span>
+                    <span>{log.username ?? 'Sistem'}</span>
                     <span style={{ color: 'var(--primary)', fontWeight: 'bold' }}>{log.action}</span>
                   </div>
                   <div>{log.details}</div>
