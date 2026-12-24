@@ -104,10 +104,7 @@ describe('MoonBorn Logistics - Tam Kapsamlı Birim ve Canlı Entegrasyon Test Pa
   // =========================================================
   // BÖLÜM 2: CANLI GÜVENLİK, MESAI KALDIRILMASI VE DOĞRULAMA TESTLERİ
   // =========================================================
-  it('4. Mesai kuralı tamamen kaldırılmış olmalı: hiçbir araç "Dinleniyor" statüsünde olmamalı ve /api/vehicles/reset-shifts 404 dönmeli', async () => {
-    const restingVehicles = vehicles.filter(v => v.status === 'Dinleniyor');
-    assert.equal(restingVehicles.length, 0, 'Hiçbir araç Dinleniyor durumunda olmamalıdır');
-
+  it('4. Eski mesai sıfırlama ucu (/api/vehicles/reset-shifts) kaldırılmış olmalı ve 404 dönmeli', async () => {
     const resetRes = await fetch(`${API_BASE}/api/vehicles/reset-shifts`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${adminToken}` }
