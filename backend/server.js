@@ -31,6 +31,7 @@ try {
   console.warn('[ROUTING] routes_cache.json okunamadı:', err.message);
 }
 
+const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 const SECRET_KEY = process.env.JWT_SECRET;
 if (!SECRET_KEY) {
   console.error('JWT_SECRET tanımlı değil. backend/.env dosyasına ekleyin (bkz. backend/.env.example).');
@@ -879,7 +880,7 @@ app.get('/api/dashboard-stats', async (req, res) => {
       await Promise.allSettled(batch.map(async ({ w, p }) => {
         try {
           const recordedSales = demandHistoryMap.get(p.id) || Math.floor(p.minQuantity * 1.4);
-          const aiRes = await fetch('http://localhost:8000/tahmin', {
+          const aiRes = await fetch(AI_SERVICE_URL + '/tahmin', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1089,7 +1090,7 @@ app.get('/api/vehicles/:id/load-plan', async (req, res) => {
       };
     });
 
-    const packingResponse = await fetch('http://localhost:8000/api/optimize/bin-packing-3d', {
+    const packingResponse = await fetch(AI_SERVICE_URL + '/api/optimize/bin-packing-3d', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1530,7 +1531,7 @@ async function optimizeTruckStopOrder(source, orders, vehicle) {
   // Durak kimliği sipariş kimliğidir: aynı müşteriye birden çok sipariş gidebilir.
   const customers = orders.map(order => ({ id: order.id, name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude, demand: Number(order.totalWeight || 0) || 1, order }));
   try {
-    const response = await fetch('http://localhost:8000/api/optimize/vrp', {
+    const response = await fetch(AI_SERVICE_URL + '/api/optimize/vrp', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
       body: JSON.stringify({
         depot: { id: source.id, name: source.name, latitude: source.latitude, longitude: source.longitude },
@@ -2652,7 +2653,7 @@ app.get('/api/optimization/wlp', async (req, res) => {
       costPerKmPerKg: 0.012
     };
 
-    const aiRes = await fetch('http://localhost:8000/api/optimize/wlp', {
+    const aiRes = await fetch(AI_SERVICE_URL + '/api/optimize/wlp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2714,7 +2715,7 @@ app.get('/api/optimization/picking-tsp/:orderId', async (req, res) => {
       }))
     };
 
-    const aiRes = await fetch('http://localhost:8000/api/optimize/picking-tsp', {
+    const aiRes = await fetch(AI_SERVICE_URL + '/api/optimize/picking-tsp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2812,7 +2813,7 @@ app.get('/api/optimization/vrp', async (req, res) => {
       }))
     };
 
-    const aiRes = await fetch('http://localhost:8000/api/optimize/vrp', {
+    const aiRes = await fetch(AI_SERVICE_URL + '/api/optimize/vrp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2878,7 +2879,7 @@ app.get('/api/customers', async (req, res) => {
 // FAZ 5: Dijital İkiz What-If Simülasyonu (Yetkilendirilmiş)
 app.post('/api/digital-twin/simulate', authenticateToken, async (req, res) => {
   try {
-    const aiRes = await fetch('http://localhost:8000/api/digital-twin/simulate', {
+    const aiRes = await fetch(AI_SERVICE_URL + '/api/digital-twin/simulate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req.body),
@@ -3195,7 +3196,7 @@ app.get('/api/reports/daily', authenticateToken, async (req, res) => {
 
 app.post('/api/optimization/bin-packing-3d', async (req, res) => {
   try {
-    const aiRes = await fetch('http://localhost:8000/api/optimize/bin-packing-3d', {
+    const aiRes = await fetch(AI_SERVICE_URL + '/api/optimize/bin-packing-3d', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req.body),
@@ -3581,7 +3582,7 @@ async function runAutonomousBalancing() {
 
         // Python AI tahmin servisinden talep tahmini al
         try {
-          const aiRes = await fetch('http://localhost:8000/tahmin', {
+          const aiRes = await fetch(AI_SERVICE_URL + '/tahmin', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }),
@@ -3711,7 +3712,7 @@ async function runAutomaticProcurement() {
       if (open) continue;
       let forecast = null;
       try {
-        const aiRes = await fetch('http://localhost:8000/tahmin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }), signal: AbortSignal.timeout(2000) });
+        const aiRes = await fetch(AI_SERVICE_URL + '/tahmin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }), signal: AbortSignal.timeout(2000) });
         if (aiRes.ok) forecast = Number((await aiRes.json()).tahmin_edilen_ihtiyac);
       } catch {}
       const quantity = Math.max(p.minQuantity, forecast > 0 ? Math.ceil(forecast - p.quantity) : p.minQuantity * 2 - p.quantity);

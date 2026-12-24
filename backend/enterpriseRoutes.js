@@ -96,6 +96,16 @@ async function sendCriticalNotification(prisma, io, { channel = 'TELEGRAM', reci
  */
 async function ensureEnterpriseSeed(prisma) {
   try {
+    // Yeni kurulum: hiç yönetici yoksa ADMIN_PASSWORD ile ilk yönetici hesabı açılır
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (adminPassword && !(await prisma.user.count({ where: { role: 'ADMIN' } }))) {
+      if (adminPassword.length < 8) console.warn('ADMIN_PASSWORD en az 8 karakter olmalı; yönetici hesabı oluşturulmadı.');
+      else {
+        await prisma.user.create({ data: { username: 'admin', password: await bcrypt.hash(adminPassword, 10), role: 'ADMIN' } });
+        console.log('İlk yönetici hesabı oluşturuldu: admin');
+      }
+    }
+
     // 1. Ürünlere eksikse Lot numarası, SKT (FEFO) ve birim fiyat ata
     const products = await prisma.product.findMany();
     const now = Date.now();

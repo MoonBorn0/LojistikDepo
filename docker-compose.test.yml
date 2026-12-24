@@ -1,0 +1,16 @@
+# Yalnızca deneme içindir: docker-compose.yml'e boş bir SQL Server ekler (bkz. scripts/docker-smoke.sh)
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=${TEST_DB_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  backend:
+    depends_on:
+      db:
+        condition: service_healthy

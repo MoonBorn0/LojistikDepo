@@ -4,9 +4,11 @@ FROM node:20-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 COPY . .
+# API ve soket nginx üzerinden aynı adresten sunulur
+ENV VITE_API_URL=""
 RUN npm run build
 
 # Production stage with Nginx

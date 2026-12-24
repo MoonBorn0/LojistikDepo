@@ -3,7 +3,7 @@ import { API_URL } from './config';
 import { notifySessionExpired } from './session';
 
 // Uygulama genelinde tek soket bağlantısı; oturum açılınca App bağlar
-export const socket = io(API_URL, {
+export const socket = io(API_URL || undefined, {
   autoConnect: false,
   auth: (callback) => callback({ token: localStorage.getItem('token') })
 });
