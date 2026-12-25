@@ -311,30 +311,6 @@ export default function OverviewDashboard({ activeRoutes }) {
         </>}
       />
 
-      <div className="ship-label" style={{ marginBottom: '16px' }}>
-        <div className="ship-label-head">
-          <div className="ship-label-title">Bugünkü sevkiyat</div>
-          <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
-        </div>
-        <div className="ship-label-cells">
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={otifNum} format={formatOtifPct} /></div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={salesCountVal} /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
-        </div>
-        <div className="ship-label-attention">
-          <div className="ship-label-cap">Dikkat gerektirenler</div>
-          {visibleAttentionItems.length === 0 ? <div className="label-row">Şu an müdahale gerektiren bir şey yok.</div> : visibleAttentionItems.map(item => (
-            <Link key={item.key} to={item.to} className="label-row">
-              <span className={`label-tag ${item.tone === 'warn' ? 'is-warn' : item.tone === 'crit' ? '' : 'is-info'}`}>{item.tone === 'crit' ? 'DİKKAT' : item.tone === 'warn' ? 'UYARI' : 'BİLGİ'}</span>
-              <span>{item.content}</span>
-            </Link>
-          ))}
-          {hiddenAttentionCount > 0 && <Link to="/alerts" className="label-row">+{hiddenAttentionCount} uyarı daha</Link>}
-        </div>
-      </div>
-
       <div className="overview-map-row">
         <div className="panel card-map" style={{ height: '460px', position: 'relative' }}>
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
@@ -409,6 +385,30 @@ export default function OverviewDashboard({ activeRoutes }) {
         <OtifGauge otif={otif} />
         <WaitingOrdersCard waiting={waitingOrders} dispatching={orders.dispatching} loaded={ordersLoaded} />
         <HourlyFlowChart hourly={salesToday?.hourly} currentHour={salesToday?.currentHour} />
+      </div>
+
+      <div className="ship-label" style={{ marginBottom: '16px' }}>
+        <div className="ship-label-head">
+          <div className="ship-label-title">Bugünkü sevkiyat</div>
+          <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
+        </div>
+        <div className="ship-label-cells">
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={otifNum} format={formatOtifPct} /></div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={salesCountVal} /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
+        </div>
+        <div className="ship-label-attention">
+          <div className="ship-label-cap">Dikkat gerektirenler</div>
+          {visibleAttentionItems.length === 0 ? <div className="label-row">Şu an müdahale gerektiren bir şey yok.</div> : visibleAttentionItems.map(item => (
+            <Link key={item.key} to={item.to} className="label-row">
+              <span className={`label-tag ${item.tone === 'warn' ? 'is-warn' : item.tone === 'crit' ? '' : 'is-info'}`}>{item.tone === 'crit' ? 'DİKKAT' : item.tone === 'warn' ? 'UYARI' : 'BİLGİ'}</span>
+              <span>{item.content}</span>
+            </Link>
+          ))}
+          {hiddenAttentionCount > 0 && <Link to="/alerts" className="label-row">+{hiddenAttentionCount} uyarı daha</Link>}
+        </div>
       </div>
 
       <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
