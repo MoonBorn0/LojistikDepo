@@ -335,12 +335,6 @@ export default function OverviewDashboard({ activeRoutes }) {
         </div>
       </div>
 
-      <div className="overview-row">
-        <OtifGauge otif={otif} />
-        <WaitingOrdersCard waiting={waitingOrders} dispatching={orders.dispatching} loaded={ordersLoaded} />
-        <HourlyFlowChart hourly={salesToday?.hourly} currentHour={salesToday?.currentHour} />
-      </div>
-
       <div className="overview-map-row">
         <div className="panel card-map" style={{ height: '460px', position: 'relative' }}>
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
@@ -409,6 +403,12 @@ export default function OverviewDashboard({ activeRoutes }) {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="overview-row">
+        <OtifGauge otif={otif} />
+        <WaitingOrdersCard waiting={waitingOrders} dispatching={orders.dispatching} loaded={ordersLoaded} />
+        <HourlyFlowChart hourly={salesToday?.hourly} currentHour={salesToday?.currentHour} />
       </div>
 
       <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
