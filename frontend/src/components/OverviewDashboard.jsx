@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import { PageHeader, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
+import { CountUp, OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 const getJson = (path, auth) => fetch(`${API_URL}${path}`, auth ? { headers: authHeaders() } : undefined).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -79,6 +80,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const [warehouses, setWarehouses] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [orders, setOrders] = useState({ open: 0, dispatching: 0 }); // yalnızca sayılar
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [otif, setOtif] = useState(null);
   const [salesToday, setSalesToday] = useState(null);
   const [routes, setRoutes] = useState({});
@@ -99,7 +101,12 @@ export default function OverviewDashboard({ activeRoutes }) {
       getJson('/api/vehicles').then(d => d && setVehicles(d));
       getJson('/api/warehouses').then(d => d && setWarehouses(d));
       getJson('/api/alerts').then(d => d && setAlerts(d));
-      getJson('/api/customer-orders/summary', true).then(d => d && typeof d.open === 'number' && setOrders(d));
+      getJson('/api/customer-orders/summary', true).then(d => {
+        if (d && typeof d.open === 'number') {
+          setOrders(d);
+          setOrdersLoaded(true);
+        }
+      });
       getJson('/api/stats/otif', true).then(d => d && setOtif(d));
       getJson('/api/sales/today', true).then(d => {
         if (d && typeof d === 'object' && d.count !== undefined) setSalesToday(d);
@@ -154,6 +161,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const broken = vehicles.filter(v => v.status === 'Bakımda');
   const countType = (list, t) => list.filter(v => v.type === t).length;
   const openOrderCount = orders.open;
+  const waitingOrders = Math.max(0, (Number(orders.open) || 0) - (Number(orders.dispatching) || 0));
   const trips = moving.map(v => {
     const d = (v.deliveries || []).find(x => x.status === 'Yolda');
     const pct = d && d.totalSteps ? Math.min(100, Math.round((d.currentStep / d.totalSteps) * 100)) : null;
@@ -161,13 +169,16 @@ export default function OverviewDashboard({ activeRoutes }) {
   }).sort((a, b) => a.v.plate.localeCompare(b.v.plate, 'tr'));
 
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
-  const otifNum = otif?.otifScore != null ? parseFloat(String(otif.otifScore).replace('%', '')) : null;
-  const slaNum = otif ? parseFloat(String(otif.slaTarget).replace('%', '')) : null;
-  const hasSalesToday = salesToday !== null && Number.isFinite(Number(salesToday.count));
-  const salesCountText = hasSalesToday ? Number(salesToday.count).toLocaleString('tr-TR') : '—';
+  const otifParsed = otif?.otifScore != null ? parseFloat(String(otif.otifScore).replace('%', '').replace(',', '.')) : null;
+  const otifNum = otifParsed !== null && Number.isFinite(otifParsed) ? otifParsed : null;
+  const slaParsed = otif?.slaTarget != null ? parseFloat(String(otif.slaTarget).replace('%', '').replace(',', '.')) : null;
+  const slaNum = slaParsed !== null && Number.isFinite(slaParsed) ? slaParsed : null;
+  const hasSalesToday = salesToday !== null && salesToday.count !== null && salesToday.count !== undefined && Number.isFinite(Number(salesToday.count));
+  const salesCountVal = hasSalesToday ? Number(salesToday.count) : null;
   const salesNoteText = hasSalesToday
     ? `₺${Math.round(Number(salesToday.revenue || 0)).toLocaleString('tr-TR')} · ${Number(salesToday.droneCount || 0).toLocaleString('tr-TR')} drone ile`
     : '—';
+  const formatOtifPct = (n) => '%' + n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const attentionItems = [
     ...broken.map(v => ({ key: `vehicle-${v.id}`, tone: 'warn', content: <><Plate value={v.plate} /> <span className="muted">· Bakımda</span></>, to: '/map' })),
     ...(closures.length ? [{ key: 'closures', tone: 'crit', content: <>{closures.length} kapalı yol</>, to: '/map' }] : []),
@@ -177,7 +188,7 @@ export default function OverviewDashboard({ activeRoutes }) {
       content: <><span>{a.name}</span> <span className="muted">· {a.warehouse?.name?.split(' ')[0] || 'Depo'} · {a.quantity.toLocaleString('tr-TR')} / {a.minQuantity.toLocaleString('tr-TR')}</span></>,
       to: '/alerts'
     })),
-    ...(openOrderCount ? [{ key: 'orders', tone: 'warn', content: <>{openOrderCount} bekleyen sipariş</>, to: '/erp' }] : [])
+    ...(waitingOrders ? [{ key: 'orders', tone: 'warn', content: <>{waitingOrders} bekleyen sipariş</>, to: '/erp' }] : [])
   ];
   const visibleAttentionItems = attentionItems.slice(0, 4);
   const hiddenAttentionCount = Math.max(0, attentionItems.length - visibleAttentionItems.length);
@@ -306,11 +317,11 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
         </div>
         <div className="ship-label-cells">
-          <div className="ship-label-cell"><div className="ship-label-num">{moving.length}</div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{alerts.length}</div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num">{openOrderCount}</div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}>{otif?.otifScore ?? '—'}</div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num">{salesCountText}</div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={otifNum} format={formatOtifPct} /></div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={salesCountVal} /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
         </div>
         <div className="ship-label-attention">
           <div className="ship-label-cap">Dikkat gerektirenler</div>
@@ -324,7 +335,13 @@ export default function OverviewDashboard({ activeRoutes }) {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '16px', marginBottom: '16px' }}>
+      <div className="overview-row">
+        <OtifGauge otif={otif} />
+        <WaitingOrdersCard waiting={waitingOrders} dispatching={orders.dispatching} loaded={ordersLoaded} />
+        <HourlyFlowChart hourly={salesToday?.hourly} currentHour={salesToday?.currentHour} />
+      </div>
+
+      <div className="overview-map-row">
         <div className="panel card-map" style={{ height: '460px', position: 'relative' }}>
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
             <TileLayer url={MAP_TILES} />

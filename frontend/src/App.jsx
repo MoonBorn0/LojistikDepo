@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
 import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
@@ -86,6 +87,24 @@ function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('theme', theme);
   }, [theme]);
+
+  // Yeni tema, düğmeden başlayan bir daire hâlinde açılır; desteklemeyen tarayıcıda doğrudan değişir
+  const toggleTheme = (event) => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return setTheme(next);
+    const box = event.currentTarget.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = document.startViewTransition(() => {
+      flushSync(() => setTheme(next));
+      document.documentElement.setAttribute('data-theme', next);
+    });
+    transition.ready.then(() => document.documentElement.animate(
+      { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 520, easing: 'ease-in-out', pseudoElement: '::view-transition-new(root)' }
+    )).catch(() => {});
+  };
 
   useEffect(() => {
     localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0');
@@ -343,7 +362,7 @@ function App() {
                 <span>Oturum açık</span>
               </div>
             </div>
-            <button type="button" className="nav-link" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={collapsed ? 'Temayı değiştir' : undefined}>
+            <button type="button" className="nav-link" onClick={toggleTheme} title={collapsed ? 'Temayı değiştir' : undefined}>
               {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
               <span className="nav-label">{theme === 'dark' ? 'Açık tema' : 'Koyu tema'}</span>
             </button>

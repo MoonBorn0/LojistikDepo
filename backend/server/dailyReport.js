@@ -64,7 +64,13 @@ function register(ctx) {
         return row;
       });
       const autoCount = enriched.filter(o => o._auto).length;
-      res.json({ count: enriched.length, revenue: Number(enriched.reduce((sum, o) => sum + o.amount, 0).toFixed(2)), autoCount, droneCount: enriched.filter(o => o.channel === 'drone').length, recent: enriched.slice(0, 6).map(({ _auto, ...row }) => row) });
+      // Genel bakıştaki saat saat akış: bugün gelen siparişler ve bugün teslim edilenler
+      const delivered = await prisma.customerOrder.findMany({ where: { deliveredSimAt: { gte: start, lt: end } }, select: { deliveredSimAt: true } });
+      const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, deliveries: 0 }));
+      const hourOf = date => Math.floor(simMinuteOfDay(new Date(date)) / 60);
+      for (const order of orders) hourly[hourOf(order.simAt ?? order.createdAt)].orders++;
+      for (const order of delivered) hourly[hourOf(order.deliveredSimAt)].deliveries++;
+      res.json({ hourly, currentHour: hourOf(now), count: enriched.length, revenue: Number(enriched.reduce((sum, o) => sum + o.amount, 0).toFixed(2)), autoCount, droneCount: enriched.filter(o => o.channel === 'drone').length, recent: enriched.slice(0, 6).map(({ _auto, ...row }) => row) });
     } catch (error) { res.status(500).json({ error: error.message }); }
   });
 

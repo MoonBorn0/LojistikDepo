@@ -38,6 +38,7 @@
   /* Konteyner renkleri: taşıma türleri ve kategoriler */
   --container-blue: #4f86bd;
   --container-rust: #d0714f;
+  --container-rust-solid: #a4462b;
   --container-green: #6f9c80;
   --mode-truck: var(--container-blue);
   --mode-plane: #4fb3b5;
@@ -92,6 +93,7 @@
 
   --container-blue: #1f4e79;
   --container-rust: #a4462b;
+  --container-rust-solid: #a4462b;
   --container-green: #3e5a4a;
   --mode-truck: var(--container-blue);
   --mode-plane: #2c7a7b;
@@ -479,3 +481,412 @@ label { color: var(--text-2); font-size: 0.8125rem; font-weight: 500; }
 .ship-label { --text-1: var(--label-ink); --text-2: var(--label-ink-2); --text-3: var(--label-ink-2); }
 .ship-label-attention { border-top: 2px solid var(--label-ink); }
 .ship-label-attention > .ship-label-cap { padding: 10px 18px 8px; margin: 0; }
+
+/* ---------- Genel bakış kartları ---------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.overview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 5fr);
+  gap: 16px;
+  margin-bottom: 16px;
+  align-items: stretch;
+}
+.overview-map-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 860px) { .overview-map-row { grid-template-columns: minmax(0, 1fr); } }
+.overview-row > * {
+  min-width: 0;
+}
+.overview-row .panel-header {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+}
+
+/* OTIF kadran kartı */
+.otif-card {
+  display: flex;
+  flex-direction: column;
+}
+.otif-gauge {
+  position: relative;
+  width: 100%;
+  max-width: 240px;
+  margin: 4px auto 12px;
+}
+.otif-gauge-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.otif-seg {
+  transition: stroke 0.2s ease;
+}
+.otif-gauge.is-entered .otif-seg {
+  animation: otif-seg-in 240ms ease-out calc(var(--i, 0) * 18ms) both;
+}
+@keyframes otif-seg-in {
+  from { opacity: 0.15; }
+  to { opacity: 1; }
+}
+.otif-gauge-value {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  text-align: center;
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--text-1);
+}
+.otif-empty {
+  margin-top: auto;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  padding-top: 4px;
+}
+.otif-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.otif-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.otif-stat-label {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.otif-stat-val {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text-1);
+}
+.otif-overdue {
+  margin-top: 10px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--crit);
+}
+
+/* Bekleyen siparişler (konteyner kartı) */
+.waiting-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px;
+  border-radius: 8px;
+  background-color: var(--container-rust-solid);
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.08) 0px,
+    rgba(0, 0, 0, 0.08) 6px,
+    rgba(255, 255, 255, 0.05) 6px,
+    rgba(255, 255, 255, 0.05) 12px,
+    transparent 12px,
+    transparent 22px
+  );
+  color: #ffffff;
+  overflow: hidden;
+}
+.waiting-card-title {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #ffffff;
+}
+.waiting-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.waiting-card-num {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 3.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+.waiting-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.waiting-card-note {
+  font-size: 0.8125rem;
+  color: rgba(255, 255, 255, 0.94);
+}
+.waiting-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--container-rust-solid);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+.waiting-card-btn:hover {
+  background: #f3f1ed;
+}
+.waiting-card-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Bugünün akışı (saatlik çubuk grafik) */
+.flow-card {
+  display: flex;
+  flex-direction: column;
+}
+.flow-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.flow-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.flow-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+}
+.flow-swatch-delivery {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--container-blue);
+  background-color: color-mix(in srgb, var(--container-blue) 18%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--container-blue) 0px,
+    var(--container-blue) 1.5px,
+    transparent 1.5px,
+    transparent 4px
+  );
+}
+.flow-swatch-order {
+  width: 12px;
+  height: 2px;
+  background: var(--container-rust);
+}
+.flow-empty {
+  margin: auto 0;
+  padding: 28px 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+.flow-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.flow-chart {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.flow-callout-row {
+  position: relative;
+  height: 20px;
+  margin-bottom: 4px;
+}
+.flow-now-label {
+  position: absolute;
+  top: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.flow-plot {
+  position: relative;
+  height: 136px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.flow-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--text-2) 7%, transparent);
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 4px;
+  overflow: hidden;
+}
+.flow-band-caption {
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.flow-bars {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  height: 100%;
+  padding-top: 22px;
+}
+.flow-col {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.flow-col.is-active {
+  background: color-mix(in srgb, var(--text-1) 6%, transparent);
+}
+.flow-col:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.flow-bar-track {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 100%;
+}
+.flow-baseline {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: var(--line);
+}
+.flow-bar-fill {
+  display: block;
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  border: 1px solid var(--container-blue);
+  border-bottom: none;
+  background-color: color-mix(in srgb, var(--container-blue) 18%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--container-blue) 0px,
+    var(--container-blue) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+  transform-origin: bottom;
+}
+.flow-bar-fill.is-current {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: none;
+}
+.flow-chart.is-entered .flow-bar-fill {
+  animation: flow-bar-grow 420ms ease-out calc(var(--i, 0) * 11ms) both;
+}
+@keyframes flow-bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.flow-order-marker {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 2px;
+  background: var(--container-rust);
+  pointer-events: none;
+}
+.flow-axis {
+  position: relative;
+  height: 16px;
+  margin-bottom: 10px;
+}
+.flow-axis-tick {
+  position: absolute;
+  top: 0;
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  line-height: 1.2;
+}
+.flow-summary {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  min-height: 29px;
+}
+
+@media (max-width: 1100px) {
+  .overview-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-row > .flow-card {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .overview-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .overview-row > .flow-card {
+    grid-column: auto;
+  }
+  .flow-bars {
+    gap: 2px;
+  }
+  .waiting-card-num {
+    font-size: 3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .otif-gauge.is-entered .otif-seg,
+  .flow-chart.is-entered .flow-bar-fill {
+    animation: none !important;
+  }
+}
+
+/* Tema geçişi: yeni görünüm App.jsx'teki daire animasyonuyla açılır */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
