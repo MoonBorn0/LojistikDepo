@@ -264,8 +264,8 @@ async function ensureEnterpriseSeed(prisma) {
       }
     }
 
-    // 6b. Şehir içi teslimat için her depoya bir drone ekle (hiç drone yoksa)
-    const warehouses = await prisma.warehouse.findMany();
+    // 6b. Şehir içi teslimat için her ana depoya bir drone ekle (hiç drone yoksa; dağıtım merkezleri hariç)
+    const warehouses = await prisma.warehouse.findMany({ where: { isHub: false } });
     const droneCount = await prisma.vehicle.count({ where: { type: 'DRONE' } });
     if (droneCount === 0) {
       for (const w of warehouses) {
@@ -278,7 +278,8 @@ async function ensureEnterpriseSeed(prisma) {
             type: 'DRONE',
             capacity: 5.0,
             emptyWeight: 15.0,
-            status: 'Boşta'
+            status: 'Boşta',
+            homeWarehouseId: w.id
           }
         });
       }
@@ -562,12 +563,16 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
       }
 
-      const [supplier, product] = await Promise.all([
+      const [supplier, product, targetWh] = await Promise.all([
         prisma.supplier.findUnique({ where: { id: supId } }),
-        prisma.product.findUnique({ where: { id: prodId } })
+        prisma.product.findUnique({ where: { id: prodId } }),
+        prisma.warehouse.findUnique({ where: { id: whId }, select: { id: true, isHub: true } })
       ]);
-      if (!supplier || !product) {
-        return sendProblem(res, 404, 'Kayıt Bulunamadı', 'Tedarikçi veya ürün bulunamadı.', req);
+      if (!supplier || !product || !targetWh) {
+        return sendProblem(res, 404, 'Kayıt Bulunamadı', 'Tedarikçi, depo veya ürün bulunamadı.', req);
+      }
+      if (targetWh.isHub) {
+        return sendProblem(res, 400, 'Geçersiz Depo', 'Dağıtım merkezleri için satın alma siparişi açılamaz.', req);
       }
 
       const cost = Math.max(1, parseFloat(unitCost) || (product.unitPrice ? product.unitPrice * 0.7 : 100));
@@ -731,11 +736,12 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       const insufficient = available => sendProblem(res, 400, 'Yetersiz stok', 'Yetersiz stok. Mevcut miktar: ' + available, req);
       let product = requested;
       if (!whId) {
-        const rows = await prisma.product.findMany({ where: { sku: requested.sku }, include: { rack: true, warehouse: true } });
+        const rows = await prisma.product.findMany({ where: { sku: requested.sku, warehouse: { isHub: false } }, include: { rack: true, warehouse: true } });
         product = pickNearestSource(rows, customer, qty, distance);
         if (!product) return insufficient(Math.max(0, ...rows.map(row => row.quantity)));
       }
       const warehouse = product.warehouse;
+      if (!warehouse || warehouse.isHub) return sendProblem(res, 400, 'Geçersiz Depo', 'Sipariş yalnızca ana depodan açılabilir.', req);
       const access = await checkWarehouseAccess(prisma, req.user, warehouse.id);
       if (!access.allowed) return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);
 
@@ -849,7 +855,7 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
         const hubMission = droneMission ? null : await tryLaunchHubDelivery(order, sourceWarehouse);
         const vehicle = droneMission?.drone ?? hubMission?.vehicle;
         assignedVehicleId = vehicle?.id ?? null;
-        if (!droneMission && !hubMission && order.simAt) promisedSimAt = promiseFor(order, 'TRUCK', order.simAt);
+        if (!droneMission && !hubMission && order.simAt) promisedSimAt = promiseFor({ ...order, source: sourceWarehouse }, 'TRUCK', order.simAt);
 
         stepSummary = droneMission
           ? `🚁 Sipariş hafif ve yakın olduğu için ${vehicle.plate} drone'una atandı (${droneMission.distanceKm} km). Drone teslimat için havalandı.`
@@ -1232,7 +1238,8 @@ function registerEnterpriseRoutes(app, { prisma, io, authenticateToken, authoriz
       if (open) return sendProblem(res, 400, 'İade açılamadı', 'Bu sipariş için zaten açık bir iade talebi var.', req);
       let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
       const warehouseId = Number(items[0]?.warehouseId);
-      if (!warehouseId) return sendProblem(res, 400, 'İade açılamadı', 'Sipariş çıkış deposu bulunamadı.', req);
+      const returnWarehouse = warehouseId ? await prisma.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, isHub: true } }) : null;
+      if (!returnWarehouse || returnWarehouse.isHub) return sendProblem(res, 400, 'İade açılamadı', 'Sipariş çıkış deposu bulunamadı.', req);
       const totalWeight = Number(order.totalWeight || items.reduce((s, i) => s + Number(i.quantity ?? i.qty ?? 0) * Number(i.weight || 0), 0));
       const returnNumber = `RET-2026-${String(Date.now()).slice(-6)}`;
       const request = await prisma.returnRequest.create({ data: { returnNumber, orderId, customerId: order.customerId, warehouseId, itemsJson: JSON.stringify(items), totalWeight, reason: reason || 'Müşteri iadesi', simAt: simNow() } });

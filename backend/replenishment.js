@@ -26,7 +26,7 @@ function register(ctx) {
   async function readForecast() {
     const now = ctx.simNow();
     const [products, suppliers, demandRows, openPos] = await Promise.all([
-      prisma.product.findMany({ include: { warehouse: true } }), prisma.supplier.findMany(),
+      prisma.product.findMany({ where: { warehouse: { isHub: false } }, include: { warehouse: true } }), prisma.supplier.findMany(),
       prisma.demandDaily.findMany({ where: { day: demandWindow(now) } }),
       prisma.purchaseOrder.findMany({ where: { status: { in: OPEN_STATUSES } }, orderBy: { id: 'asc' } })
     ]);

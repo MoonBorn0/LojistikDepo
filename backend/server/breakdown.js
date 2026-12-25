@@ -5,7 +5,7 @@ const { sendProblem } = require('../enterpriseRoutes');
 function register(ctx) {
   const {
     app, prisma, io, TRUCK_AVG_SPEED_KMH, BREAKDOWN_REPAIR_H, calculateHaversineDistance, routeLengthKm,
-    toPositiveInt, authenticateToken, authorizeAdmin, simNow, getRoadRouteAvoiding
+    isTruck, toPositiveInt, authenticateToken, authorizeAdmin, simNow, getRoadRouteAvoiding
   } = ctx;
 
   Object.assign(ctx, { withWorkerPaused, triggerBreakdown, transferBreakdown });
@@ -42,8 +42,8 @@ function register(ctx) {
       if (!delivery || !delivery.routeJson) {
         throw fail(400, 'Araç Yolda Değil', 'Arıza devri yalnızca yolda olan bir sefer için yapılabilir.');
       }
-      if (delivery.vehicle.type === 'DRONE' || delivery.vehicle.type === 'PLANE') {
-        throw fail(400, 'Desteklenmeyen Araç', 'Arıza devri yalnızca karayolu araçları için yapılabilir.');
+      if (!isTruck(delivery.vehicle)) {
+        throw fail(400, 'Desteklenmeyen Araç', 'Arıza devri yalnızca kamyonlar için yapılabilir.');
       }
 
       if (delivery.vehicle.restType === 'OLAY') throw fail(409, 'Araç bekliyor', 'Duran kamyonun yükü devredilemez.');

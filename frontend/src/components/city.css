@@ -1,0 +1,298 @@
+/* =========================================================
+   Şehir içi dağıtım sayfa stilleri
+   ========================================================= */
+
+.city-mb-16 { margin-bottom: 16px; }
+.city-mt-16 { margin-top: 16px; }
+
+.city-panel-flush { padding: 0; overflow: hidden; }
+.city-panel-head {
+  padding: 16px 16px 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.city-panel-body { padding: 16px; }
+
+.city-kpi-van { color: var(--mode-van); }
+.city-kpi-crit { color: var(--crit); }
+
+/* ---------- Şehir seçici ---------- */
+.city-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.city-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  height: 38px;
+  padding: 0 12px;
+  margin-bottom: -1px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.city-tabs button.is-active {
+  color: var(--text-1);
+  border-bottom-color: var(--accent);
+}
+.city-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.city-tab-count.is-late {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+
+@media (hover: hover) {
+  .city-tabs button:hover {
+    color: var(--text-1);
+  }
+}
+
+/* ---------- Harita ve transit kartları ---------- */
+.city-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+  align-items: stretch;
+}
+
+.city-map-box {
+  height: 480px;
+  position: relative;
+  min-width: 0;
+}
+
+.city-map-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 1000;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  max-width: calc(100% - 24px);
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.75rem;
+}
+
+.city-legend-hub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+.city-legend-hub-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--sign);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.city-vans-panel {
+  height: 480px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.city-vans-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- Transit kartı ---------- */
+.city-van-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.city-van-card.is-active {
+  border-left: 3px solid var(--mode-van);
+}
+.city-van-card.is-maintenance {
+  border-left: 3px solid var(--warn);
+}
+
+.city-van-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.city-van-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.city-van-driver {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+/* Yük çubuğu */
+.city-load-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.city-load-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+}
+.city-load-label { color: var(--text-2); }
+.city-load-val { color: var(--text-1); font-weight: 600; }
+.city-bar-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.city-bar-fill {
+  height: 100%;
+  background: var(--mode-van);
+  border-radius: 3px;
+}
+.city-bar-fill.is-warn { background: var(--warn); }
+.city-bar-fill.is-crit { background: var(--crit); }
+
+.city-van-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+.city-van-next {
+  color: var(--text-1);
+  overflow-wrap: break-word;
+}
+.city-van-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.city-fuel {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.city-fuel.is-crit { color: var(--crit); font-weight: 600; }
+.city-fuel.is-warn { color: var(--warn); font-weight: 600; }
+
+/* ---------- Tablo alanları ---------- */
+.city-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.city-row-late td:first-child {
+  box-shadow: inset 3px 0 0 var(--crit);
+}
+.city-cell-sub {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  margin-top: 2px;
+  overflow-wrap: break-word;
+}
+.city-cold-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.city-wait-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Duyarlı kırılımlar ---------- */
+@media (max-width: 960px) {
+  .city-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .city-map-box {
+    height: 360px;
+  }
+  .city-vans-panel {
+    height: auto;
+    max-height: 480px;
+  }
+}
+
+@media (max-width: 520px) {
+  .city-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .city-kpi-strip .kpi {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .city-kpi-strip .kpi:nth-child(2n) {
+    border-right: none;
+  }
+  .city-kpi-strip .kpi:nth-last-child(-n+2) {
+    border-bottom: none;
+  }
+  .city-kpi-strip .kpi-value {
+    font-size: 1.375rem;
+  }
+  .city-map-box {
+    height: 300px;
+  }
+}

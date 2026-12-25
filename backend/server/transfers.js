@@ -4,7 +4,7 @@ const { sendProblem, checkWarehouseAccess } = require('../enterpriseRoutes');
 
 function register(ctx) {
   const {
-    app, prisma, io, DRIVER_MAX_DAILY_H, TRUCK_AVG_SPEED_KMH, calculateHaversineDistance,
+    app, prisma, io, DRIVER_MAX_DAILY_H, TRUCK_AVG_SPEED_KMH, VAN_FUEL_L_PER_KM, calculateHaversineDistance,
     interpolateCoordinates, isTruck, hoursText, toPositiveInt, authenticateToken, simNow,
     getRoadRouteAvoiding, coldProductError
   } = ctx;
@@ -33,11 +33,14 @@ function register(ctx) {
     if (!source || !target || !vehicle || !productToTransfer) {
       throw new Error('Gerekli transfer kaydı bulunamadı.');
     }
+    if (source.isHub || target.isHub) {
+      throw new Error('Dağıtım merkezleri stok barındırmaz; transfer yalnızca ana depolar arasında yapılabilir.');
+    }
     if (productToTransfer.warehouseId !== source.id) {
       throw new Error('Seçilen ürün kaynak depoya ait değil.');
     }
-    if (vehicle.type === 'DRONE') {
-      throw new Error('Drone\'lar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
+    if (vehicle.type === 'DRONE' || vehicle.type === 'VAN') {
+      throw new Error('Drone ve transit araçlar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
     }
     if (productToTransfer.requiresCold && !vehicle.refrigerated) throw coldProductError(productToTransfer.name);
     if (vehicle.status !== 'Boşta') {
@@ -173,6 +176,10 @@ function register(ctx) {
     }
     const roadRoute = await getRoadRouteAvoiding(from, to);
     const distanceKm = Number(roadRoute.distanceKm) || 0;
+    if (vehicle.type === 'VAN') {
+      const fuelLiters = Number((distanceKm * VAN_FUEL_L_PER_KM).toFixed(2));
+      return { coordinates: roadRoute.coordinates, distanceKm, fuelLiters };
+    }
     const totalVehicleWeight = (vehicle.emptyWeight || 8000.0) + cargoWeight;
     const extraWeightTons = Math.max(0, (totalVehicleWeight - 8000) / 1000);
     const fuelLiters = Number((distanceKm * (0.35 + extraWeightTons * 0.02)).toFixed(2));
@@ -202,8 +209,11 @@ function register(ctx) {
       prisma.vehicle.findUnique({ where: { id: vehId } })
     ]);
     if (!source || !vehicle) throw new Error('Kaynak depo veya araç bulunamadı.');
-    if (vehicle.type === 'DRONE') {
-      throw new Error('Drone\'lar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
+    if (source.isHub) {
+      throw new Error('Dağıtım merkezleri stok barındırmaz; transfer çıkışı yalnızca ana depolardan yapılabilir.');
+    }
+    if (vehicle.type === 'DRONE' || vehicle.type === 'VAN') {
+      throw new Error('Drone ve transit araçlar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
     }
     if (vehicle.status !== 'Boşta') {
       if (isTruck(vehicle) && vehicle.status === 'Dinleniyor') {
@@ -228,6 +238,7 @@ function register(ctx) {
       const target = targetById.get(s.warehouseId);
       const product = productById.get(s.productId);
       if (!target) throw new Error(`${i + 1}. durağın deposu bulunamadı.`);
+      if (target.isHub) throw new Error(`${i + 1}. durak bir dağıtım merkezi olamaz; yalnızca ana depolara transfer yapılabilir.`);
       if (!product) throw new Error(`${i + 1}. durağın ürünü bulunamadı.`);
       if (s.warehouseId === prevId) throw new Error(`${i + 1}. durak bir önceki noktayla aynı depo olamaz.`);
       if (product.warehouseId !== fromId) throw new Error(`${product.name} kaynak depoya ait değil.`);

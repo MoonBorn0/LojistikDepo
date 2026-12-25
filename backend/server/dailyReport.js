@@ -95,7 +95,7 @@ function register(ctx) {
     {
       const [orders, allDeliveries, openedPos, receivedPos, logs, products, autoLogs, dayReturns, dayOpsCounts, dayRefuels, notificationCount, candidates] = await Promise.all([
         prisma.customerOrder.findMany({ where: simRange(start, end), select: { id: true, orderNumber: true, itemsJson: true, assignedVehicleId: true, simAt: true, createdAt: true } }),
-        prisma.delivery.findMany({ where: simRange(start, end, 'arrivedSimAt', 'arrivedAt'), select: { vehicleId: true, orderId: true, customerId: true, quantity: true, deliveredQty: true, fuelCost: true, distanceKm: true, maxTempC: true, plannedArrivalAt: true, promisedAt: true, promisedSimAt: true, arrivedAt: true, arrivedSimAt: true, windowStart: true, windowEnd: true, isReturn: true, product: { select: { requiresCold: true } }, vehicle: { select: { type: true } } } }),
+        prisma.delivery.findMany({ where: simRange(start, end, 'arrivedSimAt', 'arrivedAt'), select: { vehicleId: true, orderId: true, customerId: true, quantity: true, deliveredQty: true, fuelCost: true, distanceKm: true, maxTempC: true, plannedArrivalAt: true, promisedAt: true, promisedSimAt: true, arrivedAt: true, arrivedSimAt: true, windowStart: true, windowEnd: true, isReturn: true, isLoading: true, product: { select: { requiresCold: true } }, vehicle: { select: { type: true } } } }),
         prisma.purchaseOrder.findMany({ where: simRange(start, end, 'createdSimAt'), select: { poNumber: true, totalCost: true } }),
         prisma.purchaseOrder.findMany({ where: simRange(start, end, 'receivedSimAt', 'receivedAt'), select: { poNumber: true } }),
         prisma.auditLog.findMany({ where: simRange(start, end), select: { action: true, details: true, simAt: true, createdAt: true } }),
@@ -114,8 +114,9 @@ function register(ctx) {
           include: { customer: true }
         })
       ]);
-      // Kamyonun depoya boş dönüşü teslimat sayılmaz; mesafesi ve yakıtı kamyon toplamına eklenir
+      // Kamyon/transitin boş dönüşü ve depodan yükleme etabı teslimat sayılmaz; mesafe ve yakıtı araç moduna eklenir
       const returnLegs = allDeliveries.filter(delivery => delivery.isReturn);
+      const loadingLegs = allDeliveries.filter(delivery => delivery.isLoading);
       const opsCount = action => dayOpsCounts.find(row => row.action === action)?._count || 0;
       // Saat aralığı uyumu: pencereli müşteri duraklarında simülasyon varış saati pencere içinde mi
       const windowStats = () => {
@@ -123,7 +124,7 @@ function register(ctx) {
         const inWindow = stops.filter(d => { const m = simMinuteOfDay(d.arrivedSimAt ?? d.arrivedAt); return m >= d.windowStart && m < d.windowEnd; }).length;
         return { windowStops: stops.length, windowCompliancePct: stops.length ? round(inWindow * 100 / stops.length, 1) : null };
       };
-      const deliveries = allDeliveries.filter(delivery => !delivery.isReturn);
+      const deliveries = allDeliveries.filter(delivery => !delivery.isReturn && !delivery.isLoading);
       const returnKm = returnLegs.reduce((sum, delivery) => sum + Number(delivery.distanceKm || 0), 0);
       const productIds = orders.flatMap(order => { try { return JSON.parse(order.itemsJson || '[]').map(item => Number(item.productId)).filter(Boolean); } catch { return []; } });
       const orderProducts = await prisma.product.findMany({ where: { id: { in: [...new Set(productIds)] } }, select: { id: true, unitPrice: true } });
@@ -137,13 +138,30 @@ function register(ctx) {
       const orderDeliveries = orders.length ? await prisma.delivery.findMany({ where: { OR: [{ orderId: { in: orders.map(order => order.id) } }, { vehicleId: { in: orders.map(order => order.assignedVehicleId).filter(Boolean) } }] }, select: { orderId: true, vehicleId: true, vehicle: { select: { type: true } } } }) : [];
       const droneOrderCount = orders.filter(order => orderDeliveries.some(delivery => delivery.vehicle.type === 'DRONE' && (delivery.orderId === order.id || delivery.vehicleId === order.assignedVehicleId))).length;
       const revenue = orders.reduce((sum, order) => sum + revenueByOrder.get(order.id), 0);
-      const byMode = { truck: 0, plane: 0, drone: 0 }; const distance = { truck: 0, plane: 0, drone: 0 }; const fuel = { truck: 0, plane: 0 };
-      distance.truck += returnKm; fuel.truck += returnLegs.reduce((sum, delivery) => sum + Number(delivery.fuelCost || 0), 0);
+      const byMode = { truck: 0, van: 0, plane: 0, drone: 0 };
+      const distance = { truck: 0, van: 0, plane: 0, drone: 0 };
+      const fuel = { truck: 0, van: 0, plane: 0 };
+      for (const leg of [...returnLegs, ...loadingLegs]) {
+        const mode = leg.vehicle.type === 'VAN' ? 'van' : 'truck';
+        distance[mode] += Number(leg.distanceKm || 0);
+        fuel[mode] += Number(leg.fuelCost || 0);
+      }
       let coldTrips = 0; let maxTempC = null;
       const droneBatteryUse = []; // görev başı batarya tüketimi (%), batarya modeliyle aynı formül
       for (const delivery of deliveries) {
-        const mode = delivery.vehicle.type === 'DRONE' ? 'drone' : delivery.vehicle.type === 'PLANE' ? 'plane' : 'truck'; byMode[mode]++; distance[mode] += Number(delivery.distanceKm || 0); if (mode !== 'drone') fuel[mode] += Number(delivery.fuelCost || 0); else droneBatteryUse.push(droneMissionConsumption(Number(delivery.distanceKm || 0) / 2));
-        if (delivery.product?.requiresCold || coldOrderIds.has(delivery.orderId)) coldTrips++; if (delivery.maxTempC != null) maxTempC = maxTempC == null ? Number(delivery.maxTempC) : Math.max(maxTempC, Number(delivery.maxTempC));
+        const mode = delivery.vehicle.type === 'DRONE'
+          ? 'drone'
+          : delivery.vehicle.type === 'PLANE'
+            ? 'plane'
+            : delivery.vehicle.type === 'VAN'
+              ? 'van'
+              : 'truck';
+        byMode[mode]++;
+        distance[mode] += Number(delivery.distanceKm || 0);
+        if (mode !== 'drone') fuel[mode] += Number(delivery.fuelCost || 0);
+        else droneBatteryUse.push(droneMissionConsumption(Number(delivery.distanceKm || 0) / 2));
+        if (delivery.product?.requiresCold || coldOrderIds.has(delivery.orderId)) coldTrips++;
+        if (delivery.maxTempC != null) maxTempC = maxTempC == null ? Number(delivery.maxTempC) : Math.max(maxTempC, Number(delivery.maxTempC));
       }
       const dueOrders = candidates.filter(order => {
         const due = order.promisedSimAt ?? promiseOf(order);
@@ -154,15 +172,29 @@ function register(ctx) {
       const onTimePct = pct(counts.onTime);
       const inFullPct = pct(counts.inFull);
       const otifPct = pct(counts.otif);
-      const fuelCost = fuel.truck + fuel.plane; const fuelLiters = fuelCost / DAILY_REPORT_FUEL_PRICE_PER_LITER;
-      const co2Kg = { truck: round(fuel.truck / DAILY_REPORT_FUEL_PRICE_PER_LITER * DAILY_REPORT_TRUCK_CO2_KG_PER_LITER, 1), plane: round(distance.plane * DAILY_REPORT_PLANE_CO2_KG_PER_KM, 1), drone: round(distance.drone * DAILY_REPORT_DRONE_CO2_KG_PER_KM, 1), total: 0 }; co2Kg.total = round(co2Kg.truck + co2Kg.plane + co2Kg.drone, 1);
+      const fuelCost = fuel.truck + fuel.van + fuel.plane;
+      const fuelLiters = fuelCost / DAILY_REPORT_FUEL_PRICE_PER_LITER;
+      const co2Kg = {
+        truck: round(fuel.truck / DAILY_REPORT_FUEL_PRICE_PER_LITER * DAILY_REPORT_TRUCK_CO2_KG_PER_LITER, 1),
+        van: round(fuel.van / DAILY_REPORT_FUEL_PRICE_PER_LITER * DAILY_REPORT_TRUCK_CO2_KG_PER_LITER, 1),
+        plane: round(distance.plane * DAILY_REPORT_PLANE_CO2_KG_PER_KM, 1),
+        drone: round(distance.drone * DAILY_REPORT_DRONE_CO2_KG_PER_KM, 1),
+        total: 0
+      };
+      co2Kg.total = round(co2Kg.truck + co2Kg.van + co2Kg.plane + co2Kg.drone, 1);
+      const distanceSummary = {
+        truck: round(distance.truck, 1),
+        van: round(distance.van, 1),
+        plane: round(distance.plane, 1),
+        drone: round(distance.drone, 1)
+      };
       const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, deliveries: 0, revenue: 0 }));
       for (const order of orders) { const bucket = hourly[trHour(order.simAt ?? order.createdAt)]; bucket.orders++; bucket.revenue += revenueByOrder.get(order.id); } for (const delivery of deliveries) hourly[trHour(delivery.arrivedSimAt ?? delivery.arrivedAt)].deliveries++; hourly.forEach(bucket => { bucket.revenue = round(bucket.revenue, 2); });
       const incidentActions = new Set(['ARAC_OLAYI', 'GEOFENCE_UYARI', 'ARAC_ARIZASI', 'ARAC_ONARILDI', 'YOL_KAPANDI', 'YOL_ACILDI', 'SOGUK_ZINCIR_ALARM', 'SOGUK_ZINCIR_NORMAL', 'DRONE_TESLIMAT', 'OTOMATIK_TEDARIK', 'YENIDEN_ROTA_BULUNAMADI', 'YENIDEN_ROTALAMA', 'SURUCU_MOLA', 'SURUCU_DINLENME', 'SURUCU_DEVAM']);
       const incidents = logs.sort(newestSimFirst).slice(0, 50).filter(log => incidentActions.has(log.action)).map(log => ({ time: new Date(log.simAt ?? log.createdAt).toISOString(), type: log.action.includes('GEOFENCE') ? 'GEOFENCE' : log.action.includes('ARAC_') ? 'ARIZA' : log.action.includes('YOL_') ? 'YOL_KAPAMA' : log.action.includes('SOGUK') ? 'SOGUK_ZINCIR' : log.action.startsWith('SURUCU_') ? 'SURUCU' : 'DIGER', text: String(log.details || '').replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim() }));
       const criticalItems = products.filter(product => Number(product.quantity) <= Number(product.minQuantity)).slice(0, 20).map(product => ({ warehouse: product.warehouse.name, product: product.name, sku: product.sku, quantity: product.quantity, minQuantity: product.minQuantity }));
       const autoOpened = openedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')); const manualOpened = openedPos.length - autoOpened.length; const autoReceived = receivedPos.filter(po => String(po.poNumber).startsWith('PO-AUTO-')).length;
-      return { date: dateText, generatedAt: new Date().toISOString(), notifications: { count: notificationCount }, returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, fuel: { refuels: dayRefuels.length, onRoad: dayRefuels.filter(r => r.kind !== 'DEPODA').length, atDepot: dayRefuels.filter(r => r.kind === 'DEPODA').length, liters: round(dayRefuels.reduce((sum, r) => sum + r.liters, 0), 1), cost: Math.round(dayRefuels.reduce((sum, r) => sum + r.cost, 0)) }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly };
+      return { date: dateText, generatedAt: new Date().toISOString(), notifications: { count: notificationCount }, returns: { opened: dayReturns.length, received: opsCount('IADE_DEPODA') }, maintenance: { services: opsCount('BAKIM_BASLADI'), breakdowns: opsCount('ARAC_ARIZASI') }, fuel: { refuels: dayRefuels.length, onRoad: dayRefuels.filter(r => r.kind !== 'DEPODA').length, atDepot: dayRefuels.filter(r => r.kind === 'DEPODA').length, liters: round(dayRefuels.reduce((sum, r) => sum + r.liters, 0), 1), cost: Math.round(dayRefuels.reduce((sum, r) => sum + r.cost, 0)) }, sales: { count: orders.length, revenue: round(revenue, 2), autoCount, manualCount: orders.length - autoCount, droneCount: droneOrderCount, avgOrderValue: orders.length ? round(revenue / orders.length, 2) : 0 }, deliveries: { ...windowStats(), completedTrips: deliveries.length, byMode, distance: distanceSummary, truckCustomerDrops: deliveries.filter(delivery => delivery.customerId && delivery.vehicle.type === 'TRUCK').length, returnKm: round(returnKm, 1), totalKm: round(distance.truck + distance.van + distance.plane + distance.drone, 1), fuelCost: round(fuelCost, 2), fuelLiters: round(fuelLiters, 1), co2Kg, onTimePct, inFullPct, otifPct }, drone: { missions: byMode.drone, avgBatteryUsePct: droneBatteryUse.length ? round(droneBatteryUse.reduce((a, v) => a + v, 0) / droneBatteryUse.length, 1) : null, weatherBlocks: null }, procurement: { autoPoOpened: autoOpened.length, autoPoReceived: autoReceived, manualPoOpened: manualOpened, spend: round(openedPos.reduce((sum, po) => sum + Number(po.totalCost || 0), 0), 2) }, coldChain: { alarms: logs.filter(log => log.action === 'SOGUK_ZINCIR_ALARM').length, maxTempC: maxTempC == null ? null : round(maxTempC, 1), tripsWithColdCargo: coldTrips }, incidents, stock: { criticalCount: criticalItems.length, criticalItems }, hourly };
     }
   }
   app.get('/api/reports/daily', authenticateToken, async (req, res) => {

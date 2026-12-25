@@ -278,12 +278,16 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     socket.on('customer_notification', handleCustomerNotification);
     socket.on('truck_dispatch', handleTruckDispatch);
     socket.on('truck_delivered', handleTruckDelivered);
+    socket.on('van_dispatch', loadPipelineData);
+    socket.on('hub_arrival', loadPipelineData);
     return () => {
       socket.off('auto_purchase', handleAutoPurchase);
       socket.off('return_changed', handleReturnChanged);
       socket.off('customer_notification', handleCustomerNotification);
       socket.off('truck_dispatch', handleTruckDispatch);
       socket.off('truck_delivered', handleTruckDelivered);
+      socket.off('van_dispatch', loadPipelineData);
+      socket.off('hub_arrival', loadPipelineData);
     };
   }, [loadSupplyChain, loadReplenishmentForecast, loadReturns, loadLogsAndNotifications, loadPipelineData]);
 
@@ -531,13 +535,19 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
     }
   };
 
+  const VEHICLE_DEFAULT_CAPACITY = { TRUCK: 5000, VAN: 1200, PLANE: 15000, DRONE: 5 };
+
   const handleCreateVehicle = async (e) => {
     e.preventDefault();
     try {
+      const payload = {
+        ...newVehicle,
+        capacity: Number(newVehicle.capacity) || VEHICLE_DEFAULT_CAPACITY[newVehicle.type] || 5000
+      };
       const res = await fetch(`${API_URL}/api/vehicles`, {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify(newVehicle)
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) return toast.error(data.error || 'Araç eklenemedi');
@@ -679,7 +689,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
             }}
           >
             <span className="muted" style={{ fontSize: '0.8125rem' }}>
-              Ağır, menzil dışı ya da soğuk siparişler depoya göre toplanıp kamyonla çok duraklı dağıtıma çıkar.
+              Ağır, menzil dışı ya da soğuk siparişler şehirler arası kamyonla dağıtım merkezine, şehir içinde transitle müşteriye ulaştırılır.
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span className={`badge ${autoTruckDispatch ? 'badge-ok' : ''}`}>
@@ -1441,9 +1451,27 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <div className="card">
                 <h3 style={{ marginTop: 0 }}> Yeni Filo Aracı Ekle</h3>
                 <form onSubmit={handleCreateVehicle} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <select
+                    aria-label="Araç türü"
+                    value={newVehicle.type}
+                    onChange={e => {
+                      const nextType = e.target.value;
+                      setNewVehicle(prev => ({
+                        ...prev,
+                        type: nextType,
+                        capacity: VEHICLE_DEFAULT_CAPACITY[nextType] ?? 5000
+                      }));
+                    }}
+                    style={{ padding: '8px', borderRadius: '6px' }}
+                  >
+                    <option value="TRUCK">Kamyon</option>
+                    <option value="VAN">Transit</option>
+                    <option value="PLANE">Uçak</option>
+                    <option value="DRONE">Drone</option>
+                  </select>
                   <input type="text" required placeholder="Plaka (Örn: 34 MNB 99)" value={newVehicle.plate} onChange={e => setNewVehicle({ ...newVehicle, plate: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <input type="text" required placeholder="Sürücü Adı" value={newVehicle.driverName} onChange={e => setNewVehicle({ ...newVehicle, driverName: e.target.value })} style={{ padding: '8px', borderRadius: '6px' }} />
-                  <input type="number" placeholder="Kapasite (kg)" value={newVehicle.capacity} onChange={e => setNewVehicle({ ...newVehicle, capacity: parseInt(e.target.value) || 5000 })} style={{ padding: '8px', borderRadius: '6px' }} />
+                  <input type="number" min="1" placeholder="Kapasite (kg)" value={newVehicle.capacity} onChange={e => setNewVehicle({ ...newVehicle, capacity: e.target.value === '' ? '' : parseInt(e.target.value, 10) })} style={{ padding: '8px', borderRadius: '6px' }} />
                   <button type="submit" className="btn btn-primary">Aracı Filoya Ekle</button>
                 </form>
               </div>

@@ -1,23 +1,28 @@
 // Kamyon, drone ve aktarma merkezi sevkiyatı
 
 const { clusterByRegion, selectTruckOrders } = require('../orderRules');
+const { nearestHub, deliveryHoursBetween } = require('../vanPlan');
+
+const FALLBACK_VAN_CAPACITY_KG = 1200;
+const SAME_CITY_TRUCK_FALLBACK_H = 6;
 
 function register(ctx) {
   const {
     prisma, io, AI_SERVICE_URL, DRONE_MAX_PAYLOAD_KG, DRONE_MAX_RANGE_KM, DRONE_HOME_RADIUS_KM,
     PLANE_MIN_DISTANCE_KM, DRONE_BATTERY_RESERVE_PCT, DRIVER_MAX_DAILY_H, TRUCK_AVG_SPEED_KMH,
     TRUCK_FUEL_L_PER_KM, TRUCK_REFUEL_THRESHOLD, TRUCK_REFUEL_H, BREAKDOWN_REPAIR_H,
-    DAILY_REPORT_FUEL_PRICE_PER_LITER, TRUCK_GROUP_WAIT_SIM_H, calculateHaversineDistance, simNow,
-    formatSimTime, simStampLabel, simMinuteOfDay, isDeliveryHour, deliveryWindow, promiseFor, windowText,
-    customerNotification, plannedWindowArrival, getDroneWeather, computeDroneRoute, droneBatteryReservations,
-    getDroneBattery, persistDroneBatteries, droneMissionConsumption, emitDroneBattery, orderRequiresCold,
+    DAILY_REPORT_FUEL_PRICE_PER_LITER, TRUCK_GROUP_WAIT_SIM_H, VEHICLE_SPEED_KMH,
+    calculateHaversineDistance, simNow, formatSimTime, simStampLabel, simMinuteOfDay, isDeliveryHour,
+    deliveryWindow, promiseFor, windowText, customerNotification, plannedWindowArrival,
+    getDroneWeather, computeDroneRoute, droneBatteryReservations, getDroneBattery,
+    persistDroneBatteries, droneTotalKmConsumption, emitDroneBattery, orderRequiresCold,
     computeLegRoute
   } = ctx;
 
   Object.assign(ctx, {
-    truckOrderItems, orderSourceId, isDroneSuitableFrom, startTruckReturn, receiveVehicleReturns,
-    hasSpareTruck, dispatchTruckDeliveries, tryLaunchDroneDelivery, tryLaunchHubDelivery,
-    dispatchWaitingHubOrders
+    truckOrderItems, orderSourceId, isDroneSuitableFrom, optimizeTruckStopOrder, tripStopText,
+    startTruckReturn, receiveVehicleReturns, hasSpareTruck, dispatchTruckDeliveries,
+    tryLaunchDroneDelivery, tryLaunchHubDelivery, dispatchWaitingHubOrders
   });
 
   const droneLaunchReasons = new Map();
@@ -37,14 +42,31 @@ function register(ctx) {
 
   async function optimizeTruckStopOrder(source, orders, vehicle) {
     // Durak kimliği sipariş kimliğidir: aynı müşteriye birden çok sipariş gidebilir.
-    const customers = orders.map(order => ({ id: order.id, name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude, demand: Number(order.totalWeight || 0) || 1, order }));
+    const customers = orders.map(order => ({
+      id: order.id,
+      name: order.customer.name,
+      latitude: order.customer.latitude,
+      longitude: order.customer.longitude,
+      demand: Number(order.totalWeight || 0) || 1,
+      order
+    }));
+    const defaultCap = vehicle?.type === 'VAN' ? FALLBACK_VAN_CAPACITY_KG : 5000;
     try {
       const response = await fetch(AI_SERVICE_URL + '/api/optimize/vrp', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
         body: JSON.stringify({
-          depot: { id: source.id, name: source.name, latitude: source.latitude, longitude: source.longitude },
-          vehicles: [{ id: vehicle.id, plate: vehicle.plate, capacity: vehicle.capacity || 5000 }],
-          customers: customers.map(customer => ({ id: customer.id, name: customer.name, latitude: customer.latitude, longitude: customer.longitude, demand: customer.demand || 50, timeWindowStart: customer.order.customer.windowStart, timeWindowEnd: customer.order.customer.windowEnd, serviceTimeMinutes: 15 })),
+          depot: { id: source.id || 0, name: source.name || 'Başlangıç', latitude: source.latitude, longitude: source.longitude },
+          vehicles: [{ id: vehicle.id, plate: vehicle.plate, capacity: vehicle.capacity || defaultCap }],
+          customers: customers.map(customer => ({
+            id: customer.id,
+            name: customer.name,
+            latitude: customer.latitude,
+            longitude: customer.longitude,
+            demand: customer.demand || 50,
+            timeWindowStart: customer.order.customer.windowStart ?? null,
+            timeWindowEnd: customer.order.customer.windowEnd ?? null,
+            serviceTimeMinutes: 15
+          })),
           startMinute: simMinuteOfDay(simNow())
         })
       });
@@ -65,7 +87,10 @@ function register(ctx) {
     while (remaining.length) {
       const earliestEnd = Math.min(...remaining.map(c => c.order.customer.windowEnd ?? 1440));
       const candidates = remaining.filter(c => (c.order.customer.windowEnd ?? 1440) === earliestEnd);
-      const next = candidates.sort((a, b) => calculateHaversineDistance(current.latitude, current.longitude, a.latitude, a.longitude) - calculateHaversineDistance(current.latitude, current.longitude, b.latitude, b.longitude))[0];
+      const next = candidates.sort((a, b) =>
+        calculateHaversineDistance(current.latitude, current.longitude, a.latitude, a.longitude) -
+        calculateHaversineDistance(current.latitude, current.longitude, b.latitude, b.longitude)
+      )[0];
       remaining.splice(remaining.indexOf(next), 1);
       route.push(next);
       current = next;
@@ -73,10 +98,10 @@ function register(ctx) {
     return route.map(stop => stop.order);
   }
 
-  // Son müşteri durağından en yakın açık depoya boş dönüş etabı açar. Dönüş yakıta, mesafeye ve sürücü süresine sayılır.
+  // Son duraktan en yakın açık ana depoya boş dönüş etabı açar. Dönüş yakıta, mesafeye ve sürücü süresine sayılır.
   async function startTruckReturn(vehicle, from) {
     try {
-      const warehouses = await prisma.warehouse.findMany({ where: { isOpen: true } });
+      const warehouses = await prisma.warehouse.findMany({ where: { isOpen: true, isHub: false } });
       const target = warehouses
         .map(w => ({ w, km: calculateHaversineDistance(from.latitude, from.longitude, w.latitude, w.longitude) }))
         .sort((a, b) => a.km - b.km)[0]?.w;
@@ -98,6 +123,7 @@ function register(ctx) {
   }
 
   async function receiveVehicleReturns(vehicleId, warehouse) {
+    if (!warehouse || warehouse.isHub) return;
     const returns = await prisma.returnRequest.findMany({ where: { vehicleId, status: 'ARACTA' } });
     for (const request of returns) {
       let items = []; try { items = JSON.parse(request.itemsJson || '[]'); } catch {}
@@ -127,260 +153,540 @@ function register(ctx) {
     return parts.join(' ve ') + (pickups ? 'yla' : 'le');
   }
 
-  // Bekleyen müşteri seferi sayısı kadar kamyon dağıtıma ayrılır; transfer ve aktarma yalnızca fazlasını kullanır.
+  function isIntercityOrder(source, customer, hubs) {
+    if (!source || !customer || !hubs.length) return false;
+    const sourceHub = nearestHub(source, hubs, calculateHaversineDistance);
+    const customerHub = nearestHub(customer, hubs, calculateHaversineDistance);
+    return Boolean(sourceHub && customerHub && sourceHub.id !== customerHub.id);
+  }
+
+  // Bekleyen kamyon seferi sayısı kadar kamyon hat taşımasına ayrılır; transfer yalnızca fazlasını kullanır.
   async function hasSpareTruck() {
-    const [orders, warehouses, idle] = await Promise.all([
+    const [orders, allWarehouses, idle] = await Promise.all([
       prisma.customerOrder.findMany({ where: { status: 'BEKLIYOR' }, include: { customer: true } }),
-      prisma.warehouse.findMany(),
+      prisma.warehouse.findMany({ where: { isOpen: true } }),
       prisma.vehicle.count({ where: { type: 'TRUCK', status: 'Boşta', restType: null } })
     ]);
-    const trips = warehouses.reduce((sum, source) => sum + clusterByRegion(
-      orders.filter(order => orderSourceId(order) === source.id && !isDroneSuitableFrom(order, source)), source, calculateHaversineDistance).length, 0);
+    const hubs = allWarehouses.filter(w => w.isHub);
+    const depots = allWarehouses.filter(w => !w.isHub);
+    const nowMs = simNow().getTime();
+    const trips = depots.reduce((sum, source) => {
+      const eligible = orders.filter(order => {
+        if (orderSourceId(order) !== source.id) return false;
+        if (isIntercityOrder(source, order.customer, hubs)) return true;
+        if (isDroneSuitableFrom(order, source)) return false;
+        const waitedMs = deliveryHoursBetween(order.simAt || order.createdAt, nowMs) * 3600000; // gece sayılmaz
+        return Number(order.totalWeight || 0) > FALLBACK_VAN_CAPACITY_KG || waitedMs > SAME_CITY_TRUCK_FALLBACK_H * 3600000;
+      });
+      return sum + clusterByRegion(eligible, source, calculateHaversineDistance).length;
+    }, 0);
     return idle > trips;
   }
 
+  function pickBestTruck(vehicles, source, group) {
+    const eligible = vehicles.filter(vehicle => group.some(order => Number(order.totalWeight || 0) <= Number(vehicle.capacity || 5000)));
+    if (!eligible.length) return null;
+    return eligible.sort((a, b) => {
+      const aRemaining = DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0);
+      const bRemaining = DRIVER_MAX_DAILY_H - Number(b.drivingHours || 0);
+      const tripHours = group.reduce((sum, order) => {
+        const pt = order.targetHub || order.customer;
+        return sum + calculateHaversineDistance(source.latitude, source.longitude, pt.latitude, pt.longitude);
+      }, 0) / TRUCK_AVG_SPEED_KMH;
+      const aToSource = calculateHaversineDistance(a.latitude, a.longitude, source.latitude, source.longitude);
+      const bToSource = calculateHaversineDistance(b.latitude, b.longitude, source.latitude, source.longitude);
+      return (tripHours <= aRemaining ? 0 : 1) - (tripHours <= bRemaining ? 0 : 1) || aToSource - bToSource;
+    })[0];
+  }
+
+  async function dispatchLineHaulGroup(source, group) {
+    const oldestAge = simNow().getTime() - new Date(group[0].simAt || group[0].createdAt).getTime();
+    if (group.length < 3 && oldestAge < TRUCK_GROUP_WAIT_SIM_H * 3600000) return;
+
+    const idle = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
+    let vehicles = idle;
+    let activeGroup = group;
+    if (activeGroup.some(orderRequiresCold)) {
+      vehicles = idle.filter(vehicle => vehicle.refrigerated);
+      if (!vehicles.length) {
+        vehicles = idle;
+        activeGroup = activeGroup.filter(order => !orderRequiresCold(order));
+      }
+    }
+    if (!activeGroup.length) return;
+    const vehicle = pickBestTruck(vehicles, source, activeGroup);
+    if (!vehicle) return;
+
+    // Hat taşımasında duraklar hedef dağıtım merkezleridir; aynı merkeze giden siparişler tek durak sayılır
+    const selectedByHub = selectTruckOrders(
+      activeGroup.map(order => ({ ...order, customerId: order.targetHub.id })),
+      Number(vehicle.capacity || 5000)
+    );
+    if (!selectedByHub.length) return;
+    const selectedIds = new Set(selectedByHub.map(o => o.id));
+    const selected = activeGroup.filter(o => selectedIds.has(o.id));
+    const load = selected.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0);
+
+    const byHub = new Map();
+    for (const order of selected) {
+      if (!byHub.has(order.targetHub.id)) byHub.set(order.targetHub.id, []);
+      byHub.get(order.targetHub.id).push(order);
+    }
+    const hubStops = [...byHub.values()].map(list => ({
+      id: list[0].targetHub.id,
+      targetHub: list[0].targetHub,
+      totalWeight: list.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0),
+      customer: {
+        name: list[0].targetHub.name,
+        latitude: list[0].targetHub.latitude,
+        longitude: list[0].targetHub.longitude,
+        windowStart: 540,
+        windowEnd: 1080
+      }
+    }));
+    const orderedHubStops = await optimizeTruckStopOrder(source, hubStops, vehicle);
+    const ordered = orderedHubStops.flatMap(stop => byHub.get(stop.targetHub.id));
+
+    const legs = [];
+    let from = source;
+    let remainingWeight = load;
+    for (const order of ordered) {
+      const leg = await computeLegRoute(vehicle, from, order.targetHub, remainingWeight);
+      legs.push({ order, leg, from, hub: order.targetHub });
+      remainingWeight -= Number(order.totalWeight || 0);
+      from = order.targetHub;
+    }
+
+    const totalDistance = legs.reduce((sum, item) => sum + item.leg.distanceKm, 0);
+    const tripCreatedAt = new Date();
+    const departure = simNow();
+    let plannedAt = departure;
+    const tankL = Number(vehicle.tankCapacityL || 600);
+    let fuelEstimate = tankL;
+    const plannedLegs = legs.map((item, index) => {
+      const dist = Number(item.leg.distanceKm || 0);
+      fuelEstimate -= dist * TRUCK_FUEL_L_PER_KM;
+      if (fuelEstimate < tankL * TRUCK_REFUEL_THRESHOLD) {
+        plannedAt = new Date(plannedAt.getTime() + TRUCK_REFUEL_H * 3600000);
+        fuelEstimate = tankL;
+      }
+      const arrival = new Date(plannedAt.getTime() + (dist / TRUCK_AVG_SPEED_KMH) * 3600000);
+      const sameHub = legs[index + 1]?.hub.id === item.hub.id;
+      plannedAt = sameHub ? arrival : new Date(arrival.getTime() + 15 * 60000);
+      return { ...item, plannedArrivalAt: arrival };
+    });
+
+    const hubNames = [...new Set(ordered.map(o => o.targetHub.name))];
+    const started = await prisma.$transaction(async tx => {
+      const claim = await tx.vehicle.updateMany({
+        where: { id: vehicle.id, status: 'Boşta', restType: null },
+        data: { status: 'Transferde', latitude: source.latitude, longitude: source.longitude }
+      });
+      if (!claim.count) throw new Error('Kamyon az önce başka bir göreve atandı.');
+      for (let i = 0; i < plannedLegs.length; i++) {
+        const { order, leg, plannedArrivalAt, hub } = plannedLegs[i];
+        const orderClaim = await tx.customerOrder.updateMany({
+          where: { id: order.id, status: order.status, assignedVehicleId: null },
+          data: { status: 'DAGITIMDA', workflowStage: 'VRP_DAGITIM', assignedVehicleId: vehicle.id, promisedSimAt: order.promisedSimAt }
+        });
+        if (!orderClaim.count) throw new Error('Sipariş başka bir araca atandı.');
+        const items = truckOrderItems(order);
+        const quantity = items.reduce((sum, item) => sum + Number(item.quantity ?? item.qty ?? 0), 0);
+        await tx.delivery.create({
+          data: {
+            vehicleId: vehicle.id,
+            warehouseId: hub.id,
+            sourceId: source.id,
+            orderId: order.id,
+            customerId: null,
+            productId: null,
+            quantity,
+            distanceKm: leg.distanceKm,
+            fuelCost: Number((leg.fuelLiters * DAILY_REPORT_FUEL_PRICE_PER_LITER).toFixed(2)),
+            plannedArrivalAt,
+            promisedAt: plannedArrivalAt,
+            promisedSimAt: order.promisedSimAt,
+            createdAt: tripCreatedAt,
+            ...(i === 0 ? { departedAt: tripCreatedAt } : {}),
+            status: i === 0 ? 'Yolda' : 'Sırada',
+            routeJson: JSON.stringify(leg.coordinates),
+            currentStep: 0,
+            totalSteps: Math.max(0, leg.coordinates.length - 1),
+            pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 300)),
+            isFlight: false
+          }
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          action: 'KAMYON_DAGITIM',
+          details: `${vehicle.plate}, ${source.name} deposundan ${selected.length} siparişle şehirler arası hat taşımasına çıktı (${hubNames.join(' → ')}, ${totalDistance.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} km).`
+        }
+      });
+      return true;
+    }, { maxWait: 10000, timeout: 20000 });
+    if (!started) return;
+
+    io.emit('route_started', { vehicleId: vehicle.id, route: legs[0].leg.coordinates.map(c => [c[1], c[0]]), isFlight: false, isVan: false });
+    io.emit('truck_dispatch', { plate: vehicle.plate, warehouseName: source.name, orderCount: selected.length, distanceKm: Number(totalDistance.toFixed(2)) });
+    for (const item of plannedLegs) {
+      await customerNotification(item.order, 'YOLA_CIKTI', `${item.order.orderNumber} siparişiniz ${item.hub.name} noktasına doğru yola çıktı.`);
+    }
+    io.emit('data_changed');
+  }
+
+  async function dispatchDirectTruckGroup(source, group) {
+    const oldestAge = simNow().getTime() - new Date(group[0].simAt || group[0].createdAt).getTime();
+    if (group.length < 3 && oldestAge < TRUCK_GROUP_WAIT_SIM_H * 3600000) return;
+    const idle = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
+    let vehicles = idle;
+    let activeGroup = group;
+    if (activeGroup.some(orderRequiresCold)) {
+      vehicles = idle.filter(vehicle => vehicle.refrigerated);
+      if (!vehicles.length) { vehicles = idle; activeGroup = activeGroup.filter(order => !orderRequiresCold(order)); }
+    }
+    if (!activeGroup.length) return;
+    const vehicle = pickBestTruck(vehicles, source, activeGroup);
+    if (!vehicle) return;
+    const selected = selectTruckOrders(activeGroup, Number(vehicle.capacity || 5000));
+    if (!selected.length) return;
+    const load = selected.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0);
+    const byCustomer = new Map(selected.map(order => [order.customerId, []]));
+    for (const order of selected) byCustomer.get(order.customerId).push(order);
+    const stops = [...byCustomer.values()].map(list => ({ ...list[0], totalWeight: list.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0) }));
+    const ordered = (await optimizeTruckStopOrder(source, stops, vehicle)).flatMap(stop => byCustomer.get(stop.customerId));
+    const legs = [];
+    let from = source;
+    let remainingWeight = load;
+    for (const order of ordered) {
+      const leg = await computeLegRoute(vehicle, from, order.customer, remainingWeight);
+      legs.push({ order, leg, from });
+      remainingWeight -= Number(order.totalWeight || 0);
+      from = order.customer;
+    }
+    const totalDistance = legs.reduce((sum, item) => sum + item.leg.distanceKm, 0);
+    const tripCreatedAt = new Date();
+    const departure = simNow();
+    let plannedAt = departure;
+    const tankL = Number(vehicle.tankCapacityL || 600);
+    let fuelEstimate = tankL;
+    const plannedLegs = legs.map((item, index) => {
+      fuelEstimate -= Number(item.leg.distanceKm || 0) * TRUCK_FUEL_L_PER_KM;
+      if (fuelEstimate < tankL * TRUCK_REFUEL_THRESHOLD) { plannedAt = new Date(plannedAt.getTime() + TRUCK_REFUEL_H * 3600000); fuelEstimate = tankL; }
+      const arrival = plannedWindowArrival(item.order.customer, item.leg.distanceKm, plannedAt, TRUCK_AVG_SPEED_KMH);
+      const sameStop = legs[index + 1]?.order.customerId === item.order.customerId;
+      plannedAt = sameStop ? arrival : new Date(arrival.getTime() + 15 * 60000);
+      return { ...item, plannedArrivalAt: arrival };
+    });
+    const started = await prisma.$transaction(async tx => {
+      if (!isDeliveryHour()) return false;
+      const claim = await tx.vehicle.updateMany({ where: { id: vehicle.id, status: 'Boşta', restType: null }, data: { status: 'Transferde', latitude: source.latitude, longitude: source.longitude } });
+      if (!claim.count) throw new Error('Kamyon az önce başka bir göreve atandı.');
+      for (let i = 0; i < plannedLegs.length; i++) {
+        const { order, leg, plannedArrivalAt } = plannedLegs[i];
+        const items = truckOrderItems(order.isPickup ? order.request : order);
+        const quantity = items.reduce((sum, item) => sum + Number(item.quantity ?? item.qty ?? 0), 0);
+        if (order.isPickup) {
+          const retClaim = await tx.returnRequest.updateMany({ where: { id: order.request.id, status: 'TALEP' }, data: { status: 'PLANLANDI', vehicleId: vehicle.id } });
+          if (!retClaim.count) throw new Error('İade talebi başka bir araca atandı.');
+          await tx.delivery.create({ data: { vehicleId: vehicle.id, warehouseId: source.id, sourceId: source.id, orderId: null, customerId: order.customerId, returnRequestId: order.request.id, productId: null, quantity, distanceKm: leg.distanceKm, fuelCost: Number((leg.fuelLiters * DAILY_REPORT_FUEL_PRICE_PER_LITER).toFixed(2)), createdAt: tripCreatedAt, ...(i === 0 ? { departedAt: tripCreatedAt } : {}), status: i === 0 ? 'Yolda' : 'Sırada', routeJson: JSON.stringify(leg.coordinates), currentStep: 0, totalSteps: Math.max(0, leg.coordinates.length - 1), pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 300)), isFlight: false, windowStart: order.customer.windowStart, windowEnd: order.customer.windowEnd, plannedArrivalAt, promisedAt: plannedArrivalAt } });
+          continue;
+        }
+        const orderClaim = await tx.customerOrder.updateMany({ where: { id: order.id, status: order.status, assignedVehicleId: null }, data: { status: 'DAGITIMDA', workflowStage: 'VRP_DAGITIM', assignedVehicleId: vehicle.id, promisedSimAt: order.promisedSimAt } });
+        if (!orderClaim.count) throw new Error('Sipariş başka bir araca atandı.');
+        await tx.delivery.create({ data: { vehicleId: vehicle.id, warehouseId: source.id, sourceId: source.id, orderId: order.id, customerId: order.customerId, productId: null, quantity, distanceKm: leg.distanceKm, fuelCost: Number((leg.fuelLiters * DAILY_REPORT_FUEL_PRICE_PER_LITER).toFixed(2)), windowStart: order.customer.windowStart, windowEnd: order.customer.windowEnd, plannedArrivalAt, promisedAt: plannedArrivalAt, promisedSimAt: order.promisedSimAt, createdAt: tripCreatedAt, ...(i === 0 ? { departedAt: tripCreatedAt } : {}), status: i === 0 ? 'Yolda' : 'Sırada', routeJson: JSON.stringify(leg.coordinates), currentStep: 0, totalSteps: Math.max(0, leg.coordinates.length - 1), pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 300)), isFlight: false } });
+      }
+      await tx.auditLog.create({ data: { action: 'KAMYON_DAGITIM', details: `${vehicle.plate}, ${source.name} deposundan ${tripStopText(selected)} müşteri dağıtımına çıktı (${totalDistance.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} km).` } });
+      return true;
+    }, { maxWait: 10000, timeout: 20000 });
+    if (!started) return;
+    io.emit('route_started', { vehicleId: vehicle.id, route: legs[0].leg.coordinates.map(c => [c[1], c[0]]), isFlight: false, isVan: false });
+    io.emit('truck_dispatch', { plate: vehicle.plate, warehouseName: source.name, orderCount: selected.length, distanceKm: Number(totalDistance.toFixed(2)) });
+    for (const item of plannedLegs) {
+      if (item.order.isPickup) {
+        await customerNotification({ id: item.order.request.orderId, orderNumber: item.order.request.returnNumber, customer: item.order.customer }, 'IADE_ALIM', `${item.order.request.returnNumber} iade alımınız yaklaşık ${simStampLabel(item.plannedArrivalAt)} için planlandı.`);
+        io.emit('return_changed');
+        continue;
+      }
+      const { windowStart, windowEnd } = item.order.customer;
+      const eta = simStampLabel(item.plannedArrivalAt);
+      await customerNotification(item.order, 'YOLA_CIKTI', `${item.order.orderNumber} siparişiniz yola çıktı. Tahmini teslim ${eta} (teslimat aralığınız ${windowText(windowStart, windowEnd)}).`);
+      const todayEnd = Math.floor(departure.getTime() / 60000) + windowEnd - simMinuteOfDay(departure);
+      if (item.plannedArrivalAt.getTime() >= todayEnd * 60000) await customerNotification(item.order, 'GECIKME', `${item.order.orderNumber} bugünkü teslimat aralığına yetişemiyor. Yeni tahmini teslim ${eta}.`);
+    }
+    io.emit('data_changed');
+  }
+
   async function dispatchTruckDeliveries() {
-    if (!isDeliveryHour() || !ctx.automationState.autoTruckDispatch || ctx.simulationSpeed === 0 || dispatchTruckDeliveries.running) return;
+    // Şehirler arası taşıma dağıtım merkezine gider, gece de yapılır; müşteri kapısına yalnızca teslimat saatinde çıkılır
+    if (!ctx.automationState.autoTruckDispatch || ctx.simulationSpeed === 0 || dispatchTruckDeliveries.running) return;
     dispatchTruckDeliveries.running = true;
     try {
-      const orders = await prisma.customerOrder.findMany({
-        where: { OR: [
-          { status: 'BEKLIYOR' },
-          { status: 'DAGITIMDA', assignedVehicleId: null }
-        ] }, include: { customer: true }, orderBy: { createdAt: 'asc' }
-      });
-      // İade alımları, siparişin çıkış deposundan çıkan seferlere alım durağı olarak eklenir
-      const pendingReturns = await prisma.returnRequest.findMany({ where: { status: 'TALEP' }, orderBy: { createdAt: 'asc' } });
-      const returnCustomers = pendingReturns.length ? await prisma.customer.findMany({ where: { id: { in: [...new Set(pendingReturns.map(r => r.customerId))] } } }) : [];
+      const [orders, pendingReturns, allWarehouses] = await Promise.all([
+        prisma.customerOrder.findMany({
+          where: { OR: [{ status: 'BEKLIYOR' }, { status: 'DAGITIMDA', assignedVehicleId: null }] },
+          include: { customer: true },
+          orderBy: { createdAt: 'asc' }
+        }),
+        prisma.returnRequest.findMany({ where: { status: 'TALEP' }, orderBy: { createdAt: 'asc' } }),
+        prisma.warehouse.findMany({ where: { isOpen: true } })
+      ]);
+
+      const hubs = allWarehouses.filter(w => w.isHub);
+      const depots = allWarehouses.filter(w => !w.isHub);
+      const warehouseById = new Map(depots.map(w => [w.id, w]));
+
+      const returnCustomers = pendingReturns.length
+        ? await prisma.customer.findMany({ where: { id: { in: [...new Set(pendingReturns.map(r => r.customerId))] } } })
+        : [];
       const returnCustomerById = new Map(returnCustomers.map(c => [c.id, c]));
       const pickupStops = pendingReturns.filter(r => returnCustomerById.has(r.customerId)).map(r => ({
         id: 1000000 + r.id, isPickup: true, request: r, customer: returnCustomerById.get(r.customerId), customerId: r.customerId,
         totalWeight: r.totalWeight, simAt: r.simAt, createdAt: r.createdAt, itemsJson: null, orderNumber: r.returnNumber, promisedAt: null
       }));
-      const sourceIds = [...new Set([...orders.map(orderSourceId), ...pendingReturns.map(r => r.warehouseId)].filter(Boolean))];
-      const warehouses = await prisma.warehouse.findMany({ where: { id: { in: sourceIds } } });
-      const warehouseById = new Map(warehouses.map(warehouse => [warehouse.id, warehouse]));
-      const activeOrderIds = new Set((await prisma.delivery.findMany({ where: { orderId: { in: orders.map(order => order.id) }, status: { in: ['Yolda', 'Sırada'] } }, select: { orderId: true } })).map(delivery => delivery.orderId));
-      const groups = new Map();
-      // Optimizasyon, kayıt ve bildirimler aynı etkin saatleri kullanır.
-      const addStop = (sourceId, order) => {
-        const window = deliveryWindow(order.customer);
-        if (!window) return;
-        if (!groups.has(sourceId)) groups.set(sourceId, []);
-        groups.get(sourceId).push({ ...order, customer: { ...order.customer, ...window } });
+
+      const orderIds = orders.map(o => o.id);
+      const [activeDeliveries, completedHubDeliveries] = orderIds.length
+        ? await Promise.all([
+            prisma.delivery.findMany({ where: { orderId: { in: orderIds }, status: { in: ['Yolda', 'Sırada'] } }, select: { orderId: true } }),
+            prisma.delivery.findMany({ where: { orderId: { in: orderIds }, status: 'Tamamlandı', customerId: null, vehicle: { type: { not: 'DRONE' } } }, select: { orderId: true } })
+          ])
+        : [[], []];
+      const activeOrderIds = new Set(activeDeliveries.map(d => d.orderId));
+      const arrivedAtHubIds = new Set(completedHubDeliveries.map(d => d.orderId));
+
+      const hubGroups = new Map();
+      const directGroups = new Map();
+      const nowMs = simNow().getTime();
+
+      const addToMap = (map, sourceId, item) => {
+        if (!map.has(sourceId)) map.set(sourceId, []);
+        map.get(sourceId).push(item);
       };
+
       for (const order of orders) {
         const source = warehouseById.get(orderSourceId(order));
-        if (!source || isDroneSuitableFrom(order, source)) continue;
-        // Hafif siparişlerde önce alternatif depo ve aktarma denenir. Kamyon ancak BEKLIYOR'a düşünce alır.
-        if (order.status === 'DAGITIMDA' && ((!orderRequiresCold(order) && order.totalWeight <= DRONE_MAX_PAYLOAD_KG) || order.assignedVehicleId || activeOrderIds.has(order.id))) continue;
-        addStop(source.id, { ...order, promisedSimAt: order.simAt ? promiseFor(order, 'TRUCK', order.simAt) : order.promisedSimAt });
-      }
-      for (const stop of pickupStops) {
-        if (!warehouseById.has(stop.request.warehouseId)) continue;
-        addStop(stop.request.warehouseId, stop);
-      }
-      for (const group of groups.values()) group.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-      const trips = [...groups].flatMap(([sourceId, group]) =>
-        clusterByRegion(group, warehouseById.get(sourceId), calculateHaversineDistance).map(cluster => [sourceId, cluster]));
-      for (let [sourceId, group] of trips) {
-        const oldestAge = simNow().getTime() - new Date(group[0].simAt || group[0].createdAt).getTime();
-        if (group.length < 3 && oldestAge < TRUCK_GROUP_WAIT_SIM_H * 3600000) continue;
-        const idle = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
-        let vehicles = idle;
-        if (group.some(orderRequiresCold)) {
-          vehicles = idle.filter(vehicle => vehicle.refrigerated);
-          // Boşta frigorifik kamyon yoksa soğuk ürünler bekler, diğerleri yola çıkar
-          if (!vehicles.length) { vehicles = idle; group = group.filter(order => !orderRequiresCold(order)); }
-        }
-        const source = warehouseById.get(sourceId);
-        const eligible = vehicles.filter(vehicle => group.some(order => Number(order.totalWeight || 0) <= Number(vehicle.capacity || 5000)));
-        if (!eligible.length) continue;
-        const vehicle = eligible.sort((a, b) => {
-          const aRemaining = DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0);
-          const bRemaining = DRIVER_MAX_DAILY_H - Number(b.drivingHours || 0);
-          const tripHours = group.reduce((sum, order) => sum + calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude), 0) / TRUCK_AVG_SPEED_KMH;
-          const aToSource = calculateHaversineDistance(a.latitude, a.longitude, source.latitude, source.longitude);
-          const bToSource = calculateHaversineDistance(b.latitude, b.longitude, source.latitude, source.longitude);
-          return (tripHours <= aRemaining ? 0 : 1) - (tripHours <= bRemaining ? 0 : 1) || aToSource - bToSource;
-        })[0];
-        const selected = selectTruckOrders(group, Number(vehicle.capacity || 5000));
-        if (!selected.length) continue;
-        const load = selected.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0);
-        const byCustomer = new Map(selected.map(order => [order.customerId, []]));
-        for (const order of selected) byCustomer.get(order.customerId).push(order);
-        const stops = [...byCustomer.values()].map(list => ({ ...list[0], totalWeight: list.reduce((sum, order) => sum + Number(order.totalWeight || 0), 0) }));
-        const ordered = (await optimizeTruckStopOrder(source, stops, vehicle)).flatMap(stop => byCustomer.get(stop.customerId));
-        const legs = [];
-        let from = source;
-        let remainingWeight = load;
-        for (const order of ordered) {
-          const leg = await computeLegRoute(vehicle, from, order.customer, remainingWeight);
-          legs.push({ order, leg, from });
-          remainingWeight -= Number(order.totalWeight || 0);
-          from = order.customer;
-        }
-        const totalDistance = legs.reduce((sum, item) => sum + item.leg.distanceKm, 0);
-        const tripCreatedAt = new Date();
-        const departure = simNow();
-        let plannedAt = departure;
-        const tankL = Number(vehicle.tankCapacityL || 600);
-        let fuelEstimate = tankL; // kamyon depodan dolu çıkar
-        const plannedLegs = legs.map((item, index) => {
-          fuelEstimate -= Number(item.leg.distanceKm || 0) * TRUCK_FUEL_L_PER_KM;
-          if (fuelEstimate < tankL * TRUCK_REFUEL_THRESHOLD) { plannedAt = new Date(plannedAt.getTime() + TRUCK_REFUEL_H * 3600000); fuelEstimate = tankL; }
-          const arrival = plannedWindowArrival(item.order.customer, item.leg.distanceKm, plannedAt);
-          const sameStop = legs[index + 1]?.order.customerId === item.order.customerId;
-          plannedAt = sameStop ? arrival : new Date(arrival.getTime() + 15 * 60000);
-          return { ...item, plannedArrivalAt: arrival };
-        });
-        const started = await prisma.$transaction(async tx => {
-          if (!isDeliveryHour()) return false;
-          const claim = await tx.vehicle.updateMany({ where: { id: vehicle.id, status: 'Boşta', restType: null }, data: { status: 'Transferde', latitude: source.latitude, longitude: source.longitude } });
-          if (!claim.count) throw new Error('Kamyon az önce başka bir göreve atandı.');
-          for (let i = 0; i < plannedLegs.length; i++) {
-            const { order, leg, plannedArrivalAt } = plannedLegs[i];
-            const items = truckOrderItems(order.isPickup ? order.request : order);
-            const quantity = items.reduce((sum, item) => sum + Number(item.quantity ?? item.qty ?? 0), 0); // eski siparişlerde alan adı qty
-            if (order.isPickup) {
-              await tx.delivery.create({ data: { vehicleId: vehicle.id, warehouseId: source.id, sourceId: source.id, orderId: null, customerId: order.customerId, returnRequestId: order.request.id, productId: null, quantity, distanceKm: leg.distanceKm, fuelCost: Number((leg.fuelLiters * DAILY_REPORT_FUEL_PRICE_PER_LITER).toFixed(2)), createdAt: tripCreatedAt, ...(i === 0 ? { departedAt: tripCreatedAt } : {}), status: i === 0 ? 'Yolda' : 'Sırada', routeJson: JSON.stringify(leg.coordinates), currentStep: 0, totalSteps: Math.max(0, leg.coordinates.length - 1), pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 300)), isFlight: false, windowStart: order.customer.windowStart, windowEnd: order.customer.windowEnd, plannedArrivalAt, promisedAt: plannedArrivalAt } });
-              await tx.returnRequest.update({ where: { id: order.request.id }, data: { status: 'PLANLANDI', vehicleId: vehicle.id } });
-              continue;
-            }
-            await tx.delivery.create({ data: { vehicleId: vehicle.id, warehouseId: source.id, sourceId: source.id, orderId: order.id, customerId: order.customerId, productId: null, quantity, distanceKm: leg.distanceKm, fuelCost: Number((leg.fuelLiters * DAILY_REPORT_FUEL_PRICE_PER_LITER).toFixed(2)), windowStart: order.customer.windowStart, windowEnd: order.customer.windowEnd, plannedArrivalAt, promisedAt: plannedArrivalAt, promisedSimAt: order.promisedSimAt, createdAt: tripCreatedAt, ...(i === 0 ? { departedAt: tripCreatedAt } : {}), status: i === 0 ? 'Yolda' : 'Sırada', routeJson: JSON.stringify(leg.coordinates), currentStep: 0, totalSteps: Math.max(0, leg.coordinates.length - 1), pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 300)), isFlight: false } });
-            await tx.customerOrder.update({ where: { id: order.id }, data: { status: 'DAGITIMDA', workflowStage: 'VRP_DAGITIM', assignedVehicleId: vehicle.id, promisedSimAt: order.promisedSimAt } });
-          }
-          await tx.auditLog.create({ data: { action: 'KAMYON_DAGITIM', details: `${vehicle.plate}, ${source.name} deposundan ${tripStopText(selected)} müşteri dağıtımına çıktı (${totalDistance.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} km).` } });
-          return true;
-        }, { maxWait: 10000, timeout: 20000 }); // bağlantı havuzu meşgulken 2 sn'de vazgeçip seferi kaçırmasın
-        if (!started) return;
-        io.emit('route_started', { vehicleId: vehicle.id, route: legs[0].leg.coordinates.map(c => [c[1], c[0]]), isFlight: false });
-        io.emit('truck_dispatch', { plate: vehicle.plate, warehouseName: source.name, orderCount: selected.length, distanceKm: Number(totalDistance.toFixed(2)) });
-        for (const item of plannedLegs) {
-          if (item.order.isPickup) {
-            await customerNotification({ id: item.order.request.orderId, orderNumber: item.order.request.returnNumber, customer: item.order.customer }, 'IADE_ALIM', `${item.order.request.returnNumber} iade alımınız yaklaşık ${simStampLabel(item.plannedArrivalAt)} için planlandı.`);
-            io.emit('return_changed');
+        if (!source) continue;
+        if (order.assignedVehicleId || activeOrderIds.has(order.id) || arrivedAtHubIds.has(order.id)) continue;
+
+        const sourceHub = nearestHub(source, hubs, calculateHaversineDistance);
+        const customerHub = nearestHub(order.customer, hubs, calculateHaversineDistance);
+        const intercity = Boolean(sourceHub && customerHub && sourceHub.id !== customerHub.id);
+
+        if (intercity) {
+          // Şehirler arası siparişler hedef şehrin dağıtım merkezine (hub) hat taşıması ile gider
+          const promisedSimAt = order.promisedSimAt ?? (order.simAt ? promiseFor({ ...order, source }, 'TRUCK', order.simAt) : null);
+          addToMap(hubGroups, source.id, { ...order, source, targetHub: customerHub, promisedSimAt });
+        } else {
+          // Aynı şehirdeki siparişleri normalde transit/drone taşır; kamyon yalnızca kapasite aşımı veya 6+ saat bekleme durumunda devreye girer
+          if (hubs.length > 0) {
+            const overweight = Number(order.totalWeight || 0) > FALLBACK_VAN_CAPACITY_KG;
+            const waitedMs = deliveryHoursBetween(order.simAt || order.createdAt, nowMs) * 3600000; // gece sayılmaz
+            const waitedTooLong = waitedMs > SAME_CITY_TRUCK_FALLBACK_H * 3600000;
+            if (!overweight && !waitedTooLong) continue;
+          } else if (isDroneSuitableFrom(order, source)) {
             continue;
           }
-          const { windowStart, windowEnd } = item.order.customer;
-          const eta = simStampLabel(item.plannedArrivalAt);
-          await customerNotification(item.order, 'YOLA_CIKTI', `${item.order.orderNumber} siparişiniz yola çıktı. Tahmini teslim ${eta} (teslimat aralığınız ${windowText(windowStart, windowEnd)}).`);
-          const todayEnd = Math.floor(departure.getTime() / 60000) + windowEnd - simMinuteOfDay(departure);
-          if (item.plannedArrivalAt.getTime() >= todayEnd * 60000) await customerNotification(item.order, 'GECIKME', `${item.order.orderNumber} bugünkü teslimat aralığına yetişemiyor. Yeni tahmini teslim ${eta}.`);
+          if (order.status === 'DAGITIMDA' && !orderRequiresCold(order) && Number(order.totalWeight || 0) <= DRONE_MAX_PAYLOAD_KG) {
+            const waitedMs = deliveryHoursBetween(order.simAt || order.createdAt, nowMs) * 3600000; // gece sayılmaz
+            if (waitedMs <= SAME_CITY_TRUCK_FALLBACK_H * 3600000) continue;
+          }
+          const window = deliveryWindow(order.customer);
+          if (!window) continue;
+          const promisedSimAt = order.promisedSimAt ?? (order.simAt ? promiseFor({ ...order, source }, 'TRUCK', order.simAt) : null);
+          addToMap(directGroups, source.id, { ...order, source, customer: { ...order.customer, ...window }, promisedSimAt });
         }
-        io.emit('data_changed');
+      }
+
+      for (const stop of pickupStops) {
+        const source = warehouseById.get(stop.request.warehouseId);
+        if (!source) continue;
+        const sourceHub = nearestHub(source, hubs, calculateHaversineDistance);
+        const customerHub = nearestHub(stop.customer, hubs, calculateHaversineDistance);
+        const sameCity = Boolean(sourceHub && customerHub && sourceHub.id === customerHub.id);
+        const overweight = Number(stop.totalWeight || 0) > FALLBACK_VAN_CAPACITY_KG;
+        const waitedMs = deliveryHoursBetween(stop.simAt || stop.createdAt, nowMs) * 3600000; // gece sayılmaz
+        if (sameCity && !overweight && waitedMs <= SAME_CITY_TRUCK_FALLBACK_H * 3600000) continue;
+        const window = deliveryWindow(stop.customer);
+        if (!window) continue;
+        addToMap(directGroups, source.id, { ...stop, customer: { ...stop.customer, ...window } });
+      }
+
+      for (const group of hubGroups.values()) group.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      for (const group of directGroups.values()) group.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+      const lineHaulTrips = [...hubGroups].flatMap(([sourceId, group]) =>
+        clusterByRegion(group, warehouseById.get(sourceId), calculateHaversineDistance).map(cluster => [sourceId, cluster])
+      );
+      for (const [sourceId, cluster] of lineHaulTrips) {
+        await dispatchLineHaulGroup(warehouseById.get(sourceId), cluster).catch(error => console.error('Kamyon dağıtım hatası:', error.message));
+      }
+
+      if (!isDeliveryHour()) return;
+      const directTrips = [...directGroups].flatMap(([sourceId, group]) =>
+        clusterByRegion(group, warehouseById.get(sourceId), calculateHaversineDistance).map(cluster => [sourceId, cluster])
+      );
+      for (const [sourceId, cluster] of directTrips) {
+        await dispatchDirectTruckGroup(warehouseById.get(sourceId), cluster).catch(error => console.error('Kamyon dağıtım hatası:', error.message));
       }
     } catch (error) { console.error('Kamyon dağıtım hatası:', error.message); } finally { dispatchTruckDeliveries.running = false; }
   }
 
-  // ŞEHİR İÇİ DRONE TESLİMATI: Sipariş drone sınırlarına uyuyorsa depodaki boşta bir drone'u
-  // depo → müşteri → depo görevine çıkarır. Uymuyorsa null döner (sipariş kamyona kalır).
-  async function tryLaunchDroneDelivery(order, warehouse, promisedSimAt = order.promisedSimAt) {
+  // ŞEHİR İÇİ DRONE TESLİMATI: Sipariş drone sınırlarına uyuyorsa paketin bulunduğu yerden (ana depo veya dağıtım merkezi)
+  // veya aynı şehrin diğer noktasındaki (<= 15 km) en kısa görevi yapacak boşta drone'u uçurur.
+  async function tryLaunchDroneDelivery(order, pickupWarehouse, promisedSimAt = order.promisedSimAt) {
     if (!isDeliveryHour() || orderRequiresCold(order)) return null;
     const customer = order.customer;
-    if (!warehouse || !customer) return null;
+    if (!pickupWarehouse || !customer) return null;
     if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
-    const weather = await getDroneWeather(warehouse.latitude, warehouse.longitude, warehouse.id);
+    const weather = await getDroneWeather(pickupWarehouse.latitude, pickupWarehouse.longitude, pickupWarehouse.id);
     if (!weather.flyable) {
-      droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Hava uygun değil: ${weather.reason}`);
+      droneLaunchReasons.set(order.id || `demo-${pickupWarehouse.id}`, `Hava uygun değil: ${weather.reason}`);
       return null;
     }
-    const route = computeDroneRoute(warehouse, customer);
-    if (!route.coordinates) {
-      droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Uçuşa yasak bölge: ${route.zone.name}`);
+    const toCustomer = computeDroneRoute(pickupWarehouse, customer);
+    if (!toCustomer.coordinates) {
+      droneLaunchReasons.set(order.id || `demo-${pickupWarehouse.id}`, `Uçuşa yasak bölge: ${toCustomer.zone.name}`);
       return null;
     }
-    const distanceKm = route.distanceKm;
-    if (distanceKm > DRONE_MAX_RANGE_KM) return null;
+    if (toCustomer.distanceKm > DRONE_MAX_RANGE_KM) return null;
 
-    const idleDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' } });
-    const drone = idleDrones.find(d =>
-      calculateHaversineDistance(d.latitude, d.longitude, warehouse.latitude, warehouse.longitude) <= DRONE_HOME_RADIUS_KM &&
-      getDroneBattery(d.id).batteryPct - (droneBatteryReservations.get(d.id)?.requiredBattery || 0) >= droneMissionConsumption(distanceKm) + DRONE_BATTERY_RESERVE_PCT
-    );
-    if (!drone) return null;
-    const requiredBattery = droneMissionConsumption(distanceKm);
+    const [idleDrones, allWarehouses] = await Promise.all([
+      prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' } }),
+      prisma.warehouse.findMany({ where: { isOpen: true }, select: { id: true, name: true, latitude: true, longitude: true, isHub: true } })
+    ]);
+    const whById = new Map(allWarehouses.map(w => [w.id, w]));
+    const hubs = allWarehouses.filter(w => w.isHub);
+    const pickupHub = nearestHub(pickupWarehouse, hubs, calculateHaversineDistance);
 
-    const outbound = route.coordinates;
-    const returnRoute = computeDroneRoute(customer, warehouse);
-    if (!returnRoute.coordinates) {
-      droneLaunchReasons.set(order.id || `demo-${warehouse.id}`, `Uçuşa yasak bölge: ${returnRoute.zone.name}`);
-      return null;
-    }
-    const inbound = returnRoute.coordinates.slice(1);
-    const coordinates = [...outbound, ...inbound];
-
-    const claimed = await prisma.$transaction(async (tx) => {
-      if (!isDeliveryHour()) return false;
-      const claim = await tx.vehicle.updateMany({
-        where: { id: drone.id, status: 'Boşta' },
-        data: { status: 'Transferde' }
-      });
-      if (claim.count === 0) return false;
-      if (order.id && +promisedSimAt !== +order.promisedSimAt) {
-        await tx.customerOrder.update({ where: { id: order.id }, data: { promisedSimAt } });
+    let bestMission = null;
+    for (const drone of idleDrones) {
+      const distToPickup = calculateHaversineDistance(drone.latitude, drone.longitude, pickupWarehouse.latitude, pickupWarehouse.longitude);
+      if (distToPickup > DRONE_MAX_RANGE_KM) continue;
+      if (distToPickup > DRONE_HOME_RADIUS_KM && hubs.length) {
+        const droneHub = nearestHub(drone, hubs, calculateHaversineDistance);
+        if (pickupHub && droneHub && droneHub.id !== pickupHub.id) continue;
       }
-      const delivery = await tx.delivery.create({
-        data: {
-          vehicleId: drone.id,
-          warehouseId: warehouse.id, // görev sonunda drone bu depoya döner
-          sourceId: warehouse.id,
-          orderId: order.id || null,
-          distanceKm: Number((distanceKm * 2).toFixed(2)),
-          fuelCost: 0,
-          promisedAt: new Date(Date.now() + 3600 * 1000),
-          promisedSimAt,
-          status: 'Yolda',
-          routeJson: JSON.stringify(coordinates),
-          currentStep: 0,
-          totalSteps: coordinates.length - 1,
-          pointsPerStep: 1,
-          isFlight: false
+
+      const home = (drone.homeWarehouseId && whById.get(drone.homeWarehouseId)) ||
+        allWarehouses
+          .map(w => ({ w, km: calculateHaversineDistance(drone.latitude, drone.longitude, w.latitude, w.longitude) }))
+          .sort((a, b) => a.km - b.km)[0]?.w ||
+        pickupWarehouse;
+
+      let toPickup = null;
+      if (distToPickup > DRONE_HOME_RADIUS_KM) {
+        toPickup = computeDroneRoute(drone, pickupWarehouse);
+        if (!toPickup.coordinates) continue;
+      }
+      const returnHome = computeDroneRoute(customer, home);
+      if (!returnHome.coordinates) {
+        droneLaunchReasons.set(order.id || `demo-${pickupWarehouse.id}`, `Uçuşa yasak bölge: ${returnHome.zone.name}`);
+        continue;
+      }
+
+      const totalKm = (toPickup ? toPickup.distanceKm : 0) + toCustomer.distanceKm + returnHome.distanceKm;
+      const requiredBattery = droneTotalKmConsumption(totalKm);
+      const availableBattery = getDroneBattery(drone.id).batteryPct - (droneBatteryReservations.get(drone.id)?.requiredBattery || 0);
+      if (availableBattery < requiredBattery + DRONE_BATTERY_RESERVE_PCT) continue;
+
+      if (!bestMission || totalKm < bestMission.totalKm) {
+        const coordinates = toPickup
+          ? [...toPickup.coordinates, ...toCustomer.coordinates.slice(1), ...returnHome.coordinates.slice(1)]
+          : [...toCustomer.coordinates, ...returnHome.coordinates.slice(1)];
+        bestMission = {
+          drone,
+          home,
+          coordinates,
+          totalKm,
+          outboundKm: (toPickup ? toPickup.distanceKm : 0) + toCustomer.distanceKm,
+          requiredBattery
+        };
+      }
+    }
+
+    if (!bestMission) return null;
+    const { drone, home, coordinates, totalKm, outboundKm, requiredBattery } = bestMission;
+
+    let claimed = null;
+    try {
+      claimed = await prisma.$transaction(async (tx) => {
+        if (!isDeliveryHour()) return null;
+        const claim = await tx.vehicle.updateMany({
+          where: { id: drone.id, status: 'Boşta' },
+          data: { status: 'Transferde' }
+        });
+        if (claim.count === 0) return null;
+        if (order.id) {
+          const orderClaim = await tx.customerOrder.updateMany({
+            where: { id: order.id, assignedVehicleId: null, status: { in: ['BEKLIYOR', 'DAGITIMDA'] } },
+            data: {
+              status: 'DAGITIMDA',
+              workflowStage: 'VRP_DAGITIM',
+              assignedVehicleId: drone.id,
+              ...(promisedSimAt ? { promisedSimAt } : {})
+            }
+          });
+          if (orderClaim.count === 0) throw new Error('ORDER_ALREADY_CLAIMED');
         }
+        const delivery = await tx.delivery.create({
+          data: {
+            vehicleId: drone.id,
+            warehouseId: home.id, // görev sonunda drone kendi üssüne döner
+            sourceId: pickupWarehouse.id,
+            orderId: order.id || null,
+            distanceKm: Number(totalKm.toFixed(2)),
+            fuelCost: 0,
+            promisedAt: new Date(Date.now() + 3600 * 1000),
+            promisedSimAt: promisedSimAt || null,
+            status: 'Yolda',
+            routeJson: JSON.stringify(coordinates),
+            currentStep: 0,
+            totalSteps: coordinates.length - 1,
+            pointsPerStep: 1,
+            isFlight: false
+          }
+        });
+        return delivery.id;
       });
-      return delivery.id;
-    });
+    } catch (error) {
+      if (error.message === 'ORDER_ALREADY_CLAIMED') return null;
+      throw error;
+    }
     if (!claimed) return null;
+
     const battery = getDroneBattery(drone.id);
     droneBatteryReservations.set(drone.id, { deliveryId: claimed, requiredBattery, startBattery: battery.batteryPct });
     battery.charging = false;
     await persistDroneBatteries([drone.id]);
     emitDroneBattery(true);
 
-    io.emit('route_started', { vehicleId: drone.id, route: coordinates.map(c => [c[1], c[0]]), isFlight: false, isDrone: true });
-    await customerNotification({ ...order, promisedSimAt }, 'YOLA_CIKTI', `${order.orderNumber} siparişiniz yola çıktı. Tahmini teslim ${formatSimTime(new Date(simNow().getTime() + (distanceKm / 70) * 3600000))}.`);
-    return { drone, deliveryId: claimed, distanceKm: Number(distanceKm.toFixed(2)), requiredBattery };
+    io.emit('route_started', { vehicleId: drone.id, route: coordinates.map(c => [c[1], c[0]]), isFlight: false, isDrone: true, isVan: false });
+    const droneSpeed = VEHICLE_SPEED_KMH.DRONE || 60;
+    await customerNotification({ ...order, promisedSimAt }, 'YOLA_CIKTI', `${order.orderNumber} siparişiniz yola çıktı. Tahmini teslim ${formatSimTime(new Date(simNow().getTime() + (outboundKm / droneSpeed) * 3600000))}.`);
+    return { drone, deliveryId: claimed, distanceKm: Number(toCustomer.distanceKm.toFixed(2)), requiredBattery };
   }
 
-  // AKTARMA MERKEZİ: Hafif sipariş müşterinin şehrinden uzaktaki depodan çıkıyorsa, yük kamyon/uçakla
-  // müşteriye en yakın depoya (aktarma merkezi) taşınır; varışta drone'a aktarılır. Uygun değilse null döner.
+  // AKTARMA MERKEZİ UÇUŞU: Yalnızca uçakla ve PLANE_MIN_DISTANCE_KM üstünde müşterinin şehrinin dağıtım merkezine taşır.
+  // Tekil koli için kamyon kaldırılmaz; uçak yoksa sipariş BEKLIYOR olarak gruplu hat taşımasına katılır.
   async function tryLaunchHubDelivery(order, source) {
     if (!isDeliveryHour() || orderRequiresCold(order)) return null;
     const customer = order.customer;
     if (!source || !customer) return null;
     if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
-    if (calculateHaversineDistance(source.latitude, source.longitude, customer.latitude, customer.longitude) <= DRONE_MAX_RANGE_KM) return null;
 
-    const [warehouses, drones] = await Promise.all([
-      prisma.warehouse.findMany({ where: { isOpen: true } }),
-      prisma.vehicle.findMany({ where: { type: 'DRONE' } })
-    ]);
-    const hub = warehouses
-      .filter(w => w.id !== source.id)
-      .map(w => ({ w, km: calculateHaversineDistance(w.latitude, w.longitude, customer.latitude, customer.longitude) }))
-      .filter(x => x.km <= DRONE_MAX_RANGE_KM)
-      .filter(x => drones.some(d => calculateHaversineDistance(d.latitude, d.longitude, x.w.latitude, x.w.longitude) <= DRONE_HOME_RADIUS_KM))
-      .sort((a, b) => a.km - b.km)[0]?.w;
-    if (!hub) return null;
+    const hubs = await prisma.warehouse.findMany({ where: { isOpen: true, isHub: true } });
+    const sourceHub = nearestHub(source, hubs, calculateHaversineDistance);
+    const hub = nearestHub(customer, hubs, calculateHaversineDistance);
+    if (!hub || (sourceHub && hub.id === sourceHub.id)) return null;
 
     const lineHaulKm = calculateHaversineDistance(source.latitude, source.longitude, hub.latitude, hub.longitude);
-    const idle = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: { not: 'DRONE' } }, orderBy: { id: 'asc' } });
-    const plane = lineHaulKm > PLANE_MIN_DISTANCE_KM ? idle.find(v => v.type === 'PLANE') : null;
-    const vehicle = plane || (await hasSpareTruck() ? idle.find(v => v.type !== 'PLANE') : null);
+    if (lineHaulKm <= PLANE_MIN_DISTANCE_KM) return null;
+
+    const vehicle = await prisma.vehicle.findFirst({ where: { status: 'Boşta', type: 'PLANE' }, orderBy: { id: 'asc' } });
     if (!vehicle) return null;
 
     const leg = await computeLegRoute(vehicle, source, hub, order.totalWeight || 0);
-    const isFlight = vehicle.type === 'PLANE';
     const claimed = await prisma.$transaction(async (tx) => {
       if (!isDeliveryHour()) return false;
       const claim = await tx.vehicle.updateMany({
@@ -388,6 +694,13 @@ function register(ctx) {
         data: { latitude: source.latitude, longitude: source.longitude, status: 'Transferde' }
       });
       if (claim.count === 0) return false;
+      if (order.id) {
+        const orderClaim = await tx.customerOrder.updateMany({
+          where: { id: order.id, assignedVehicleId: null, status: { in: ['BEKLIYOR', 'DAGITIMDA'] } },
+          data: { status: 'DAGITIMDA', workflowStage: 'VRP_DAGITIM', assignedVehicleId: vehicle.id }
+        });
+        if (orderClaim.count === 0) throw new Error('ORDER_ALREADY_CLAIMED');
+      }
       await tx.delivery.create({
         data: {
           vehicleId: vehicle.id,
@@ -396,33 +709,40 @@ function register(ctx) {
           orderId: order.id,
           fuelCost: Math.round(leg.fuelLiters * 42.50),
           distanceKm: leg.distanceKm,
-          promisedAt: new Date(Date.now() + (isFlight ? 2 : 5) * 3600 * 1000),
+          promisedAt: new Date(Date.now() + 2 * 3600 * 1000),
           promisedSimAt: order.promisedSimAt,
           status: 'Yolda',
           routeJson: JSON.stringify(leg.coordinates),
           currentStep: 0,
           totalSteps: leg.coordinates.length - 1,
-          pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / (isFlight ? 90 : 300))),
-          isFlight
+          pointsPerStep: Math.max(1, Math.floor(leg.coordinates.length / 90)),
+          isFlight: true
         }
       });
       return true;
-    });
+    }).catch(err => (err.message === 'ORDER_ALREADY_CLAIMED' ? false : Promise.reject(err)));
     if (!claimed) return null;
 
-    io.emit('route_started', { vehicleId: vehicle.id, route: leg.coordinates.map(c => [c[1], c[0]]), isFlight });
-    return { vehicle, hub, mode: isFlight ? 'uçak' : 'kamyon', distanceKm: leg.distanceKm };
+    io.emit('route_started', { vehicleId: vehicle.id, route: leg.coordinates.map(c => [c[1], c[0]]), isFlight: true, isVan: false });
+    return { vehicle, hub, mode: 'uçak', distanceKm: leg.distanceKm };
   }
 
-  // Aktarma merkezine ulaşmış ama henüz drone'a verilememiş siparişleri drone'a aktarır.
-  // Bu siparişler 'DAGITIMDA' durumunda ve araç ataması boş (null) bekler.
+  // Dağıtım merkezine ulaşmış hafif siparişleri en eski söz sırasıyla drone'a aktarır.
   async function dispatchWaitingHubOrders() {
     if (!isDeliveryHour()) return;
     const waiting = await prisma.customerOrder.findMany({
       where: { status: 'DAGITIMDA', assignedVehicleId: null },
       include: { customer: true }
     });
+    waiting.sort((a, b) => {
+      const aDue = a.promisedSimAt != null ? new Date(a.promisedSimAt).getTime() : Infinity;
+      const bDue = b.promisedSimAt != null ? new Date(b.promisedSimAt).getTime() : Infinity;
+      if (aDue !== bDue) return aDue - bDue;
+      return new Date(a.createdAt) - new Date(b.createdAt);
+    });
     for (const order of waiting) {
+      if (!isDeliveryHour()) break;
+      if (orderRequiresCold(order) || Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) continue;
       const arrival = await prisma.delivery.findFirst({
         where: { orderId: order.id, status: 'Tamamlandı', customerId: null, vehicle: { type: { not: 'DRONE' } } },
         include: { warehouse: true },
@@ -430,10 +750,9 @@ function register(ctx) {
       });
       if (!arrival) continue;
       const mission = await tryLaunchDroneDelivery(order, arrival.warehouse);
-      if (!mission) continue; // drone hâlâ meşgul, sonraki turda tekrar denenir
-      await prisma.customerOrder.update({ where: { id: order.id }, data: { assignedVehicleId: mission.drone.id } });
+      if (!mission) continue;
       await prisma.auditLog.create({
-        data: { action: 'AKTARMA_DRONE', details: `🔁 ${order.orderNumber || '#' + order.id} siparişi ${arrival.warehouse.name} aktarma merkezinde ${mission.drone.plate} drone'una aktarıldı (${mission.distanceKm} km).` }
+        data: { action: 'AKTARMA_DRONE', details: `${order.orderNumber || '#' + order.id} siparişi ${arrival.warehouse.name} dağıtım merkezinde ${mission.drone.plate} drone'una aktarıldı (${mission.distanceKm} km).` }
       });
       io.emit('hub_handoff', { orderNumber: order.orderNumber, hubName: arrival.warehouse.name, dronePlate: mission.drone.plate });
       io.emit('data_changed');

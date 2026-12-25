@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { MapContainer, Marker, Polyline, TileLayer, useMap } from 'react-leaflet';
 import { API_URL } from '../config';
-import { Link2Off, Truck } from 'lucide-react';
-import { cssVar, EmptyState, MAP_TILES, vehicleIcon, warehouseIcon } from './ui';
+import { Link2Off, Truck, Van } from 'lucide-react';
+import { cssVar, EmptyState, MAP_TILES, routeStyle, vehicleIcon, warehouseIcon } from './ui';
 import './publicTrack.css';
 
 function FitMapOnce({ points }) {
@@ -23,9 +23,9 @@ const customerIcon = L.divIcon({
   className: 'custom-icon', iconSize: [16, 16], iconAnchor: [8, 8]
 });
 
-function formatState(status) {
+function formatState(status, channel) {
   if (status === 'TESLIM_EDILDI') return 'Siparişiniz teslim edildi';
-  if (status === 'DAGITIMDA') return 'Siparişiniz yolda';
+  if (status === 'DAGITIMDA') return channel === 'transit' ? 'Transitle dağıtımda' : 'Siparişiniz yolda';
   return 'Siparişiniz hazırlanıyor';
 }
 
@@ -102,24 +102,25 @@ export default function PublicTrackView({ token }) {
   if (loading && !data) return <main className="public-track"><div className="public-track-bar">MoonBorn Logistics</div><div className="public-track-loading" aria-label="Yükleniyor" /></main>;
 
   const delivered = data?.status === 'TESLIM_EDILDI';
+  const isTransit = data?.channel === 'transit' || data?.vehicle?.type === 'VAN';
   const progress = Math.max(0, Math.min(100, Number(data?.progressPct) || 0));
   return (
     <main className="public-track">
       <header className="public-track-bar">MoonBorn Logistics</header>
       {connectionError && <p className="public-track-error" role="status">Bağlantı kurulamadı, yeniden deneniyor.</p>}
       <section className="public-track-body">
-        <h1>{formatState(data?.status)}</h1>
+        <h1>{formatState(data?.status, data?.channel)}</h1>
         <p className="public-track-estimate">{delivered ? `Teslim saati ${formatTime(data?.deliveredSim)}` : data?.etaSim ? `Tahmini varış ${formatTime(data.etaSim)}` : data?.promisedLabel ? `Söz verilen teslim ${data.promisedLabel}` : 'Varış saati yola çıkınca belli olur'}</p>
         <div className="public-track-progress" aria-label={`İlerleme yüzde ${progress}`}>
           <span className="public-track-progress-line"><span style={{ width: `${progress}%` }} /></span>
-          <span className="public-track-progress-vehicle" style={{ left: `${progress}%` }} aria-hidden="true"><Truck size={18} /></span>
+          <span className="public-track-progress-vehicle" style={{ left: `${progress}%` }} aria-hidden="true">{isTransit ? <Van size={18} /> : <Truck size={18} />}</span>
           <div className="public-track-progress-labels"><span>{data?.originName || 'Depo'}</span><span>Müşteri</span></div>
         </div>
         <div className="public-track-map">
           {mapPoints.length > 0 && <MapContainer center={mapPoints[0]} zoom={11} scrollWheelZoom={false}>
             <TileLayer url={MAP_TILES} />
             <FitMapOnce points={mapPoints} />
-            {data?.status === 'DAGITIMDA' && points.length > 1 && <Polyline positions={points} pathOptions={{ color: cssVar('--accent'), weight: 4 }} />}
+            {data?.status === 'DAGITIMDA' && points.length > 1 && <Polyline positions={points} pathOptions={isTransit ? routeStyle({ isVan: true }) : { color: cssVar('--accent'), weight: 4 }} />}
             {data?.originPos?.lat != null && <Marker position={[Number(data.originPos.lat), Number(data.originPos.lng)]} icon={warehouseIcon(data.originName || 'Depo')} />}
             {data?.destination?.lat != null && <Marker position={[Number(data.destination.lat), Number(data.destination.lng)]} icon={customerIcon} />}
             {data?.vehicle?.latitude != null && <Marker position={[Number(data.vehicle.latitude), Number(data.vehicle.longitude)]} icon={vehicleIcon({ type: data.vehicle.type })} />}

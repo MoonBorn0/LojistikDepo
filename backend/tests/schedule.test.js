@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSchedule, parseTrDate } = require('../scheduleSegments');
 
-const SPEEDS = { TRUCK: 70, DRONE: 60, PLANE: 750 };
+const SPEEDS = { TRUCK: 70, VAN: 40, DRONE: 60, PLANE: 750 };
 const tr = (date, time) => new Date(`${date}T${time}:00+03:00`);
 const DAY = parseTrDate('2026-05-10');
 
@@ -409,4 +409,74 @@ test('Boş gün ve araç türü/yolda sıralaması', () => {
   }
   assert.equal(parseTrDate('2026-02-30'), null);
   assert.equal(parseTrDate('gecersiz'), null);
+});
+
+test('Transit araç kamyondan sonra sıralanır, YUKLEME segmenti ve VAN hızı doğru hesaplanır', () => {
+  const res = buildSchedule(baseInput({
+    vehicles: [
+      { id: 3, plate: 'IHA-01', type: 'DRONE', driverName: 'Otonom', status: 'Boşta' },
+      { id: 2, plate: 'TC-KRG', type: 'PLANE', driverName: 'Pilot Ali', status: 'Boşta' },
+      { id: 5, plate: '34 TRN 101', type: 'VAN', driverName: 'Kadir Aksoy', status: 'Transferde' },
+      { id: 1, plate: '34 AAA 001', type: 'TRUCK', driverName: 'Veli Can', status: 'Boşta' }
+    ],
+    deliveries: [
+      {
+        id: 10,
+        vehicleId: 5,
+        warehouseId: 1,
+        customerId: null,
+        status: 'Tamamlandı',
+        isReturn: false,
+        isLoading: true,
+        departedSimAt: tr('2026-05-10', '08:00'),
+        arrivedSimAt: tr('2026-05-10', '08:30')
+      },
+      {
+        id: 11,
+        vehicleId: 5,
+        warehouseId: 1,
+        customerId: 10,
+        status: 'Yolda',
+        isReturn: false,
+        isLoading: false,
+        distanceKm: 40,
+        currentStep: 50,
+        totalSteps: 100,
+        departedSimAt: tr('2026-05-10', '08:30')
+      },
+      {
+        id: 12,
+        vehicleId: 5,
+        warehouseId: 1,
+        customerId: null,
+        status: 'Sırada',
+        isReturn: true,
+        isLoading: false,
+        distanceKm: 20
+      }
+    ],
+    now: tr('2026-05-10', '09:00')
+  }));
+
+  assert.deepEqual(res.vehicles.map(v => v.plate), ['34 AAA 001', '34 TRN 101', 'TC-KRG', 'IHA-01']);
+  const van = res.vehicles.find(v => v.id === 5);
+  assert.equal(van.segments.length, 4);
+  assert.deepEqual(van.segments[0], {
+    kind: 'YUKLEME',
+    start: tr('2026-05-10', '08:00').toISOString(),
+    end: tr('2026-05-10', '08:30').toISOString(),
+    planned: false,
+    label: 'Depodan yükleme'
+  });
+  assert.equal(van.segments[2].end, tr('2026-05-10', '09:30').toISOString());
+  assert.deepEqual(van.segments[3], {
+    kind: 'DONUS',
+    start: tr('2026-05-10', '09:30').toISOString(),
+    end: tr('2026-05-10', '10:20').toISOString(),
+    planned: true,
+    label: 'Depoya dönüş'
+  });
+  assert.equal(van.utilizationPct, 11);
+  assert.equal(van.freeAt, tr('2026-05-10', '10:20').toISOString());
+  assert.equal(van.freeLabel, "10:20'de boşalır");
 });

@@ -1,16 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { Container, Truck } from 'lucide-react';
-import { PageHeader, EmptyState, Skeleton, Plate } from './ui';
+import { Container, Truck, Van } from 'lucide-react';
+import { PageHeader, EmptyState, Skeleton, Plate, Mode } from './ui';
 
 const palette = ['#3b8bf5', '#2eb872', '#f0a030', '#9d8cf2', '#e0659a', '#22b8cf'];
 const UNLOAD_ANIM_MS = 1200;
 
 const auth = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 const getJson = (path) => fetch(`${API_URL}${path}`, { headers: auth() }).then(r => r.ok ? r.json() : null).catch(() => null);
-const activeTruck = (v) => v.type === 'TRUCK' && (v.deliveries || []).some(d => d.status === 'Yolda' || d.status === 'Sırada');
+const isRoadVehicle = (v) => Boolean(v && (v.type === 'TRUCK' || v.type === 'VAN'));
+const activeRoadVehicle = (v) => isRoadVehicle(v) && (v.deliveries || []).some(d => d.status === 'Yolda' || d.status === 'Sırada');
+const TYPE_FILTERS = [
+  { key: 'ALL', label: 'Tümü' },
+  { key: 'TRUCK', label: 'Kamyon' },
+  { key: 'VAN', label: 'Transit' }
+];
 const parsePercent = (value) => { const parsed = parseFloat(String(value ?? '').replace('%', '').replace(',', '.')); return Number.isFinite(parsed) ? parsed : 0; };
 const stopColor = (stopNumber) => {
   const n = Number(stopNumber);
@@ -159,17 +165,44 @@ function ColdChainCard({ coldChain, isAdmin, faultBusy, faultError, onToggleFaul
   );
 }
 
-function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
+function IsoTrailer({ packing, boxDims, vehicleType = 'TRUCK', selectedStop, unloadingStops = [] }) {
   const placed = packing?.placedItems || [];
-  const L = Number(packing?.trailerLength || packing?.length || 1360);
-  const W = Number(packing?.trailerWidth || packing?.width || 245);
-  const H = Number(packing?.trailerHeight || packing?.height || 270);
+  const isVan = vehicleType === 'VAN';
+  const box = boxDims || packing?.box || packing?.cargoBox || null;
+  const defaultL = isVan ? 340 : 1360;
+  const defaultW = isVan ? 175 : 245;
+  const defaultH = isVan ? 185 : 270;
+  const readDim = (...vals) => {
+    for (const v of vals) {
+      if (v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v)) && Number(v) > 0) {
+        return Number(v);
+      }
+    }
+    return null;
+  };
+  const L = readDim(packing?.lengthCm, box?.lengthCm, packing?.trailerLength, packing?.length) || defaultL;
+  const W = readDim(packing?.widthCm, box?.widthCm, packing?.trailerWidth, packing?.width) || defaultW;
+  const H = readDim(packing?.heightCm, box?.heightCm, packing?.trailerHeight, packing?.height) || defaultH;
+
+  // Transit için entegre burun/ön cam, kamyon için ayrı çekici kabini silueti
+  const cabLen = isVan ? L * 0.28 : L * 0.16;
+  const cabGap = isVan ? 0 : L * 0.04;
+  const hoodX = -(cabGap + cabLen);
+  const windX = -(cabGap + cabLen * 0.56);
+  const cabBackX = -cabGap;
+  const cabH = isVan ? H * 0.92 : H * 0.88;
+  const hoodH = isVan ? H * 0.44 : H * 0.48;
+
   const cos30 = Math.cos(Math.PI / 6), sin30 = Math.sin(Math.PI / 6);
   const rawProject = (x, y, z) => ({ sx: (x - y) * cos30, sy: (x + y) * sin30 - z });
-  const corners = [[0, 0, 0], [L, 0, 0], [L, W, 0], [0, W, 0], [0, 0, H], [L, 0, H], [L, W, H], [0, W, H]].map(([x, y, z]) => rawProject(x, y, z));
+  const corners = [
+    [hoodX, 0, 0], [hoodX, W, 0], [hoodX, 0, cabH], [hoodX, W, cabH],
+    [0, 0, 0], [L, 0, 0], [L, W, 0], [0, W, 0],
+    [0, 0, H], [L, 0, H], [L, W, H], [0, W, H]
+  ].map(([x, y, z]) => rawProject(x, y, z));
   const minX = Math.min(...corners.map(p => p.sx)), maxX = Math.max(...corners.map(p => p.sx));
   const minY = Math.min(...corners.map(p => p.sy)), maxY = Math.max(...corners.map(p => p.sy));
-  const pad = Math.max(maxX - minX, maxY - minY) * 0.055, scale = 0.9;
+  const pad = Math.max(maxX - minX, maxY - minY) * 0.06, scale = 0.9;
   const viewMinX = minX * scale - pad, viewMinY = minY * scale - pad;
   const viewWidth = (maxX - minX) * scale + pad * 2, viewHeight = (maxY - minY) * scale + pad * 2;
   const project = (x, y, z) => { const p = rawProject(x, y, z); return { sx: p.sx * scale - viewMinX, sy: p.sy * scale - viewMinY }; };
@@ -188,7 +221,47 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
 
   return (
     <div style={{ overflowX: 'auto', background: 'var(--surface-2)', borderRadius: 8, padding: '8px 4px' }}>
-      <svg viewBox={`0 0 ${viewWidth} ${viewHeight}`} role="img" aria-label="İzometrik dorse yükü" style={{ display: 'block', width: '100%', minWidth: 620, height: 420 }}>
+      <svg viewBox={`0 0 ${viewWidth} ${viewHeight}`} role="img" aria-label={isVan ? 'İzometrik araç yükü' : 'İzometrik dorse yükü'} style={{ display: 'block', width: '100%', minWidth: 520, height: 400 }}>
+        {isVan ? (
+          <g fill="none" strokeWidth="1.3">
+            <polygon
+              points={poly([project(cabBackX, 0, 0), project(hoodX, 0, 0), project(hoodX, 0, hoodH), project(windX, 0, hoodH * 1.12), project(cabBackX, 0, cabH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.7 }}
+            />
+            <polygon
+              points={poly([project(cabBackX, 0, cabH), project(cabBackX, W, cabH), project(windX, W, hoodH * 1.12), project(windX, 0, hoodH * 1.12)])}
+              style={{ fill: 'var(--accent-soft)', stroke: 'var(--line-strong)', opacity: 0.85 }}
+            />
+            <polygon
+              points={poly([project(windX, 0, hoodH * 1.12), project(windX, W, hoodH * 1.12), project(hoodX, W, hoodH), project(hoodX, 0, hoodH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.8 }}
+            />
+            <polygon
+              points={poly([project(hoodX, 0, 0), project(hoodX, W, 0), project(hoodX, W, hoodH), project(hoodX, 0, hoodH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.6 }}
+            />
+            <polygon
+              points={poly([project(cabBackX, W, 0), project(hoodX, W, 0), project(hoodX, W, hoodH), project(windX, W, hoodH * 1.12), project(cabBackX, W, cabH)])}
+              style={{ fill: 'none', stroke: 'var(--line)', opacity: 0.65 }}
+              strokeDasharray="4 4"
+            />
+          </g>
+        ) : (
+          <g fill="none" strokeWidth="1.2">
+            <polygon
+              points={poly([project(cabBackX, 0, 0), project(hoodX, 0, 0), project(hoodX, 0, cabH), project(cabBackX, 0, cabH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.55 }}
+            />
+            <polygon
+              points={poly([project(cabBackX, 0, cabH), project(cabBackX, W, cabH), project(hoodX, W, cabH), project(hoodX, 0, cabH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.7 }}
+            />
+            <polygon
+              points={poly([project(hoodX, 0, 0), project(hoodX, W, 0), project(hoodX, W, cabH), project(hoodX, 0, cabH)])}
+              style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'var(--line-strong)', opacity: 0.45 }}
+            />
+          </g>
+        )}
         <polygon points={poly([project(0, 0, 0), project(L, 0, 0), project(L, W, 0), project(0, W, 0)])} style={{ fill: 'var(--surface-2)', stroke: 'none' }} />
         <polygon points={poly([project(0, 0, 0), project(0, W, 0), project(0, W, H), project(0, 0, H)])} style={{ fill: 'var(--surface-3, var(--surface))', stroke: 'none', opacity: 0.72 }} />
         <g fill="none" strokeWidth="1.4">
@@ -197,7 +270,7 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
             return <line key={i} x1={p1.sx} y1={p1.sy} x2={p2.sx} y2={p2.sy} style={{ stroke: hiddenEdges.has(i) ? 'var(--line)' : 'var(--line-strong)', opacity: hiddenEdges.has(i) ? 0.7 : 0.95 }} strokeDasharray={hiddenEdges.has(i) ? '5 4' : undefined} />;
           })}
         </g>
-        <text x={project(0, W / 2, H + 40).sx} y={project(0, W / 2, H + 40).sy} style={{ fill: 'var(--text-2)' }} fontSize={viewWidth / 55} fontWeight="600" textAnchor="middle">Kabin</text>
+        <text x={project(hoodX / 2, W / 2, H + 40).sx} y={project(hoodX / 2, W / 2, H + 40).sy} style={{ fill: 'var(--text-2)' }} fontSize={viewWidth / 55} fontWeight="600" textAnchor="middle">{isVan ? 'Ön kabin' : 'Kabin'}</text>
         <text x={project(L, W / 2, H + 40).sx} y={project(L, W / 2, H + 40).sy} style={{ fill: 'var(--text-2)' }} fontSize={viewWidth / 55} fontWeight="600" textAnchor="middle">Kapı</text>
         {ordered.map((item, index) => {
           const x = Number(item.posX) || 0, y = Number(item.posY) || 0, z = Number(item.posZ) || 0;
@@ -244,7 +317,7 @@ function IsoTrailer({ packing, selectedStop, unloadingStops = [] }) {
         })}
       </svg>
       <div className="muted" style={{ textAlign: 'center', fontSize: 12 }}>
-        İzometrik görünüm · kabinden kapıya doğru yükleme ekseni{hasColdItems ? ' · turkuaz nokta: soğuk ürün' : ''}
+        İzometrik görünüm · {Math.round(L)} × {Math.round(W)} × {Math.round(H)} cm · kabinden kapıya doğru yükleme ekseni{hasColdItems ? ' · turkuaz nokta: soğuk ürün' : ''}
       </div>
     </div>
   );
@@ -411,8 +484,12 @@ function StopTimeline({ completedStops, stops, stopCounts, selectedStop, onSelec
 }
 
 export default function CargoView() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedVehicleParam = searchParams.get('arac');
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [hubs, setHubs] = useState([]);
+  const [typeFilter, setTypeFilter] = useState('ALL');
   const [selectedId, setSelectedId] = useState(null);
   const [plan, setPlan] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -426,6 +503,7 @@ export default function CargoView() {
 
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
   const selectedIdRef = useRef(null);
+  const requestedIdRef = useRef(requestedVehicleParam);
   const planRef = useRef(null);
   const vehiclesRef = useRef([]);
   const coldChainMapRef = useRef({});
@@ -436,6 +514,8 @@ export default function CargoView() {
   const refreshTimerRef = useRef(null);
   const fetchSeqRef = useRef(0);
   const notifiedDeliveriesRef = useRef(new Set());
+
+  requestedIdRef.current = requestedVehicleParam;
 
   const clearAnimation = () => {
     if (animTimerRef.current) {
@@ -576,28 +656,45 @@ export default function CargoView() {
     if (next) {
       applyIncomingPlan(next);
     } else if (!planRef.current) {
-      setError('Dorse yük planı alınamadı.');
+      setError('Araç yük planı alınamadı.');
     }
     if (showSpinner) setLoading(false);
   };
 
   const load = async (keepSelection = true) => {
     const seq = ++fetchSeqRef.current;
-    const [all, warehouseData] = await Promise.all([getJson('/api/vehicles'), getJson('/api/warehouses')]);
+    const [all, warehouseData, hubData] = await Promise.all([
+      getJson('/api/vehicles'),
+      getJson('/api/warehouses'),
+      getJson('/api/hubs')
+    ]);
     if (seq !== fetchSeqRef.current) return;
     if (Array.isArray(warehouseData)) setWarehouses(warehouseData);
+    if (Array.isArray(hubData)) setHubs(hubData);
 
     const currentId = selectedIdRef.current;
+    const requestedId = requestedIdRef.current != null && requestedIdRef.current !== '' && Number.isFinite(Number(requestedIdRef.current))
+      ? Number(requestedIdRef.current)
+      : null;
     const allList = Array.isArray(all) ? all : [];
-    const trucks = allList.filter(v =>
-      activeTruck(v) || (keepSelection && currentId != null && v.type === 'TRUCK' && Number(v.id) === Number(currentId))
+    const roadVehicles = allList.filter(v =>
+      activeRoadVehicle(v) ||
+      (keepSelection && currentId != null && isRoadVehicle(v) && Number(v.id) === Number(currentId)) ||
+      (requestedId != null && isRoadVehicle(v) && Number(v.id) === requestedId)
     );
-    vehiclesRef.current = trucks;
-    setVehicles(trucks);
+    vehiclesRef.current = roadVehicles;
+    setVehicles(roadVehicles);
 
-    const nextId = keepSelection && currentId != null && trucks.some(v => Number(v.id) === Number(currentId))
-      ? currentId
-      : trucks[0]?.id ?? null;
+    let nextId = null;
+    if (!keepSelection && requestedId != null && roadVehicles.some(v => Number(v.id) === requestedId)) {
+      nextId = requestedId;
+    } else if (keepSelection && currentId != null && roadVehicles.some(v => Number(v.id) === Number(currentId))) {
+      nextId = currentId;
+    } else if (requestedId != null && roadVehicles.some(v => Number(v.id) === requestedId)) {
+      nextId = requestedId;
+    } else {
+      nextId = roadVehicles[0]?.id ?? null;
+    }
 
     const vehicleChanged = Number(nextId) !== Number(currentId);
     selectedIdRef.current = nextId;
@@ -620,7 +717,7 @@ export default function CargoView() {
     if (next) {
       applyIncomingPlan(next);
     } else if (!planRef.current) {
-      setError('Dorse yük planı alınamadı.');
+      setError('Araç yük planı alınamadı.');
     }
     if (showSpinner) setLoading(false);
   };
@@ -722,8 +819,29 @@ export default function CargoView() {
     setColdChain(coldChainMapRef.current[Number(id)] || null);
     setFaultError('');
     setError('');
+    setSearchParams({ arac: String(id) }, { replace: true });
     fetchPlanFor(id, { showSpinner: true });
   };
+
+  useEffect(() => {
+    if (!requestedVehicleParam || !Number.isFinite(Number(requestedVehicleParam))) return;
+    const reqNum = Number(requestedVehicleParam);
+    if (Number(selectedIdRef.current) === reqNum) return;
+    if (vehiclesRef.current.some(v => Number(v.id) === reqNum)) {
+      clearAnimation();
+      selectedIdRef.current = reqNum;
+      planRef.current = null;
+      setSelectedId(reqNum);
+      setSelectedStop(null);
+      setPlan(null);
+      setColdChain(coldChainMapRef.current[reqNum] || null);
+      setFaultError('');
+      setError('');
+      fetchPlanFor(reqNum, { showSpinner: true });
+    } else {
+      load(false);
+    }
+  }, [requestedVehicleParam]);
 
   const toggleCoolingFault = async () => {
     if (!selectedId || !coldChain || !isAdmin || faultBusy) return;
@@ -766,15 +884,43 @@ export default function CargoView() {
     () => placed.reduce((map, item) => { const k = Number(item.destinationStop) || 1; map[k] = (map[k] || 0) + 1; return map; }, {}),
     [placed]
   );
-  const selectedVehicle = vehicles.find(v => Number(v.id) === Number(selectedId));
+  const filteredVehicles = useMemo(() => {
+    if (typeFilter === 'ALL') return vehicles;
+    return vehicles.filter(v => v.type === typeFilter);
+  }, [vehicles, typeFilter]);
+
+  const handleFilterChange = (nextFilter) => {
+    setTypeFilter(nextFilter);
+    const nextList = nextFilter === 'ALL' ? vehicles : vehicles.filter(v => v.type === nextFilter);
+    if (nextList.length === 0) {
+      clearAnimation();
+      selectedIdRef.current = null;
+      planRef.current = null;
+      setSelectedId(null);
+      setPlan(null);
+      setColdChain(null);
+      return;
+    }
+    if (!nextList.some(v => Number(v.id) === Number(selectedIdRef.current))) {
+      chooseVehicle(nextList[0].id);
+    }
+  };
+
+  const hubIdSet = useMemo(() => new Set(hubs.map(h => Number(h.id))), [hubs]);
+  const selectedVehicle = filteredVehicles.find(v => Number(v.id) === Number(selectedId));
+  const selectedVehicleType = plan?.vehicle?.type || selectedVehicle?.type || 'TRUCK';
+  const isSelectedVan = selectedVehicleType === 'VAN';
   const isRefrigerated = Boolean(selectedVehicle?.refrigerated || plan?.vehicle?.refrigerated);
-  const warehouseName = (id) => warehouses.find(w => w.id === id)?.name || `Depo #${id}`;
+  const warehouseName = (id) =>
+    warehouses.find(w => Number(w.id) === Number(id))?.name ||
+    hubs.find(h => Number(h.id) === Number(id))?.name ||
+    `Depo #${id}`;
   const allUnloaded = Boolean(plan) && stops.length === 0 && completedStops.length > 0;
   const noStopsAtAll = Boolean(plan) && stops.length === 0 && completedStops.length === 0;
 
   return (
     <div>
-      <PageHeader title="Dorse yükleri" description="Yoldaki kamyonların kolilerini durak sırasına göre, gerçek dorse yerleşimiyle izleyin." />
+      <PageHeader title="Araç yükleri" description="Yoldaki kamyon ve transitlerin kolilerini durak sırasına göre, gerçek yerleşimiyle izleyin." />
 
       {unloadNotice && (
         <div
@@ -809,33 +955,72 @@ export default function CargoView() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(210px, 0.32fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
-        <section className="panel">
-          <div className="panel-header">
+      <div className="cargo-layout">
+        <section className="panel" style={{ minWidth: 0 }}>
+          <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
             <div>
-              <h2>Yüklü kamyonlar</h2>
+              <h2>Yüklü araçlar</h2>
               <div className="panel-sub">Aktif duraklı seferler</div>
             </div>
+            <div className="segmented" role="group" aria-label="Araç türü" style={{ width: '100%' }}>
+              {TYPE_FILTERS.map(tab => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  className={typeFilter === tab.key ? 'is-active' : ''}
+                  aria-pressed={typeFilter === tab.key}
+                  onClick={() => handleFilterChange(tab.key)}
+                  style={{ flex: 1, justifyContent: 'center', padding: '0 8px' }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-          {vehicles.length === 0 ? (
-            <EmptyState icon={Truck} title="Yüklü kamyon yok" action={<Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>}>Haritadaki demo senaryosu duraklı bir sefer başlatır.</EmptyState>
+          {filteredVehicles.length === 0 ? (
+            <EmptyState
+              icon={typeFilter === 'VAN' ? Van : Truck}
+              title={typeFilter === 'VAN' ? 'Yüklü transit yok' : typeFilter === 'TRUCK' ? 'Yüklü kamyon yok' : 'Yüklü araç yok'}
+              action={
+                typeFilter === 'VAN'
+                  ? <Link to="/city" className="btn btn-sm">Şehir içi dağıtımı aç</Link>
+                  : <Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>
+              }
+            >
+              {typeFilter === 'VAN'
+                ? 'Şehir içi dağıtıma çıkan transitlerin yük yerleşimi burada görünür.'
+                : 'Haritadaki demo senaryosu duraklı seferleri başlatır.'}
+            </EmptyState>
           ) : (
             <div style={{ padding: 8 }}>
-              {vehicles.map(v => {
+              {filteredVehicles.map(v => {
                 const isSelected = Number(v.id) === Number(selectedId);
+                const isVan = v.type === 'VAN';
                 const planMatches = isSelected && plan && (!plan.vehicle?.id || Number(plan.vehicle.id) === Number(v.id));
                 const activeDeliveries = (v.deliveries || []).filter(d => d.status === 'Yolda' || d.status === 'Sırada');
                 const tripDeliveries = activeDeliveries.length > 0 ? activeDeliveries : (v.deliveries || []);
                 const current = activeDeliveries.find(d => d.status === 'Yolda');
                 const remaining = planMatches
                   ? stops.length
-                  : activeDeliveries.length;
+                  : new Set(activeDeliveries.filter(d => !d.isReturn && !d.isLoading).map(d => (d.customerId ? `m${d.customerId}` : `d${d.warehouseId}`))).size;
                 const completedCount = planMatches
                   ? completedStops.length
                   : (Array.isArray(v.completedStops) ? v.completedStops.length : 0);
                 const isCustomerTrip =
                   tripDeliveries.some(d => d.customerId != null || Boolean(d.customerName)) ||
                   (planMatches && [...stops, ...completedStops].some(s => Boolean(s.customerName || s.customerId)));
+                const hasHubLeg = !isVan && (
+                  tripDeliveries.some(d =>
+                    Boolean(d.isHub || d.toHub || d.targetIsHub) ||
+                    (d.warehouseId != null && hubIdSet.has(Number(d.warehouseId))) ||
+                    /dağıtım merkezi|aktarma merkezi/i.test(String(d.warehouseName || ''))
+                  ) ||
+                  (planMatches && [...stops, ...completedStops].some(s =>
+                    Boolean(s.isHub || s.toHub) ||
+                    (s.warehouseId != null && hubIdSet.has(Number(s.warehouseId))) ||
+                    /dağıtım merkezi|aktarma merkezi/i.test(String(s.warehouseName || ''))
+                  ))
+                );
                 const nonReturnDeliveries = tripDeliveries.filter(d => !d.isReturn);
                 const nonReturnPlanStops = planMatches ? [...stops, ...completedStops].filter(s => !s.isReturn) : [];
                 const isPickupOnlyTrip = !current?.isReturn && (
@@ -846,10 +1031,30 @@ export default function CargoView() {
                   ? (stops.find(s => s.status === 'Yolda') || stops[0])
                   : null;
                 const nextTargetLabel = currentPlanStop?.customerName
+                  || currentPlanStop?.warehouseName
                   || current?.customerName
                   || (current
                     ? (current.customerId != null ? 'Müşteri durağı' : warehouseName(current.warehouseId))
                     : 'Etap bilgisi yok');
+
+                const tripBadgeText = isVan
+                  ? (current?.isReturn ? 'Merkeze dönüş · boş' : 'Şehir içi dağıtım')
+                  : current?.isReturn
+                    ? 'Depoya dönüş · boş'
+                    : isPickupOnlyTrip
+                      ? 'İade alımı'
+                      : hasHubLeg
+                        ? 'Şehirler arası'
+                        : isCustomerTrip
+                          ? 'Müşteri dağıtımı'
+                          : 'Depo transferi';
+                const tripBadgeClass = current?.isReturn
+                  ? 'badge'
+                  : isPickupOnlyTrip
+                    ? 'badge badge-warn'
+                    : (isVan || hasHubLeg || isCustomerTrip)
+                      ? 'badge badge-info'
+                      : 'badge';
 
                 return (
                   <button
@@ -861,15 +1066,13 @@ export default function CargoView() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                       <Plate value={v.plate} />
-                      {v.refrigerated && <span className="muted" style={{ fontSize: 11 }}>frigorifik</span>}
+                      <Mode type={v.type || 'TRUCK'} />
                     </div>
                     <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span
-                        className={`badge ${current?.isReturn ? '' : isPickupOnlyTrip ? 'badge-warn' : isCustomerTrip ? 'badge-info' : ''}`}
-                        style={{ height: 18, padding: '0 6px', fontSize: 11 }}
-                      >
-                        {current?.isReturn ? 'Depoya dönüş · boş' : isPickupOnlyTrip ? 'İade alımı' : isCustomerTrip ? 'Müşteri dağıtımı' : 'Depo transferi'}
+                      <span className={tripBadgeClass} style={{ height: 18, padding: '0 6px', fontSize: 11 }}>
+                        {tripBadgeText}
                       </span>
+                      {v.refrigerated && <span className="muted" style={{ fontSize: 11 }}>frigorifik</span>}
                     </div>
                     <div style={{ marginTop: 6, color: 'var(--text-2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {remaining === 0 && completedCount > 0
@@ -886,7 +1089,7 @@ export default function CargoView() {
           )}
         </section>
 
-        <main>
+        <main style={{ minWidth: 0 }}>
           {!selectedVehicle ? null : loading ? (
             <div className="panel"><Skeleton rows={4} height={44} /></div>
           ) : error ? (
@@ -895,12 +1098,12 @@ export default function CargoView() {
             <>
               <section className="panel">
                 <div className="empty-state" style={{ padding: '24px 16px' }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 600, color: 'var(--text-1)' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 600, color: 'var(--text-1)', flexWrap: 'wrap', justifyContent: 'center' }}>
                     <span>Bu seferin tüm durakları boşaltıldı.</span>
                     {isRefrigerated && <span className="badge badge-info">Frigorifik</span>}
                   </div>
                   <div className="panel-sub" style={{ marginTop: 6 }}>
-                    {selectedVehicle.plate} için {completedStops.length} durak tamamlandı, dorsede kalan yük yok.
+                    {selectedVehicle.plate} için {completedStops.length} durak tamamlandı, {isSelectedVan ? 'araçta' : 'dorsede'} kalan yük yok.
                   </div>
                 </div>
               </section>
@@ -922,7 +1125,11 @@ export default function CargoView() {
               </section>
             </>
           ) : noStopsAtAll ? (
-            <div className="panel"><EmptyState icon={Container} title="Dorsede kayıtlı yük yok">Bu araç yolda ama seferine yük tanımlanmamış.</EmptyState></div>
+            <div className="panel">
+              <EmptyState icon={Container} title={isSelectedVan ? 'Araçta kayıtlı yük yok' : 'Dorsede kayıtlı yük yok'}>
+                Bu araç yolda ama seferine yük tanımlanmamış.
+              </EmptyState>
+            </div>
           ) : plan && (
             <>
               <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
@@ -935,12 +1142,12 @@ export default function CargoView() {
                   <div className="kpi">
                     <div className="kpi-label">Toplam ağırlık</div>
                     <div className="kpi-value">{totalWeight.toFixed(1)} kg</div>
-                    <div className="kpi-note">Kapasite {selectedVehicle.capacity || '—'} kg</div>
+                    <div className="kpi-note">Kapasite {selectedVehicle.capacity != null ? Number(selectedVehicle.capacity).toLocaleString('tr-TR') : '—'} kg</div>
                   </div>
                   <div className="kpi">
                     <div className="kpi-label">Hacim doluluğu</div>
                     <div className="kpi-value">%{volumePct.toFixed(1)}</div>
-                    <div className="kpi-note">Dorse iç hacmi</div>
+                    <div className="kpi-note">{isSelectedVan ? 'Araç iç hacmi' : 'Dorse iç hacmi'}</div>
                   </div>
                   <div className="kpi">
                     <div className="kpi-label">Aks dengesi</div>
@@ -963,14 +1170,20 @@ export default function CargoView() {
               <section className="panel" style={{ marginTop: 16 }}>
                 <div className="panel-header">
                   <div>
-                    <h2>
-                      {selectedVehicle.plate} dorse yerleşimi
+                    <h2 style={{ flexWrap: 'wrap' }}>
+                      {selectedVehicle.plate} {isSelectedVan ? 'araç yerleşimi' : 'dorse yerleşimi'}
                       {isRefrigerated && <span className="badge badge-info">Frigorifik</span>}
                     </h2>
                     <div className="panel-sub">İlk durak kapıya, son durak kabine yakın yerleştirilir.</div>
                   </div>
                 </div>
-                <IsoTrailer packing={packing} selectedStop={selectedStop} unloadingStops={unloadingStops} />
+                <IsoTrailer
+                  packing={packing}
+                  boxDims={plan?.box || plan?.cargoBox || plan?.vehicle || plan}
+                  vehicleType={selectedVehicleType}
+                  selectedStop={selectedStop}
+                  unloadingStops={unloadingStops}
+                />
               </section>
 
               <section className="panel" style={{ marginTop: 16 }}>
@@ -995,7 +1208,7 @@ export default function CargoView() {
               </p>
               {packing?.unplacedItems?.length > 0 && (
                 <div className="badge badge-warn" style={{ marginTop: 4 }}>
-                  {packing.unplacedItems.length} koli dorseye sığmadı.
+                  {packing.unplacedItems.length} koli {isSelectedVan ? 'araca' : 'dorseye'} sığmadı.
                 </div>
               )}
             </>

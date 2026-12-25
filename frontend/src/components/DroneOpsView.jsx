@@ -13,6 +13,7 @@ import {
   vehicleIcon,
   idleDroneIcon,
   warehouseIcon,
+  hubIcon,
   routeStyle,
   uniqueRoutes,
   MAP_TILES,
@@ -87,6 +88,21 @@ function droneRank(drone) {
   if (isFlying(drone)) return 0;
   if (isMaintenance(drone)) return 2;
   return 1;
+}
+
+function isHubHome(home) {
+  if (!home) return false;
+  return Boolean(home.isHub || /dağıtım merkezi/i.test(String(home.name || '')));
+}
+
+function getDroneCity(drone) {
+  if (drone?.city) return String(drone.city).trim();
+  if (drone?.homeWarehouse?.city) return String(drone.homeWarehouse.city).trim();
+  if (drone?.homeWarehouse?.name) {
+    const first = String(drone.homeWarehouse.name).trim().split(/\s+/)[0];
+    if (first) return first;
+  }
+  return 'Diğer';
 }
 
 function statusBadge(drone) {
@@ -345,19 +361,37 @@ export default function DroneOpsView({ activeRoutes }) {
     if (rankDiff !== 0) return rankDiff;
     return String(a.plate || '').localeCompare(String(b.plate || ''), 'tr');
   });
+  const dronesByCity = Array.from(
+    sortedDrones.reduce((map, d) => {
+      const city = getDroneCity(d);
+      if (!map.has(city)) map.set(city, []);
+      map.get(city).push(d);
+      return map;
+    }, new Map()).entries()
+  ).sort(([cityA], [cityB]) => {
+    if (cityA === 'Diğer') return 1;
+    if (cityB === 'Diğer') return -1;
+    return cityA.localeCompare(cityB, 'tr');
+  });
   const flyingDrones = sortedDrones.filter(isFlying);
   const maintenanceDrones = sortedDrones.filter(isMaintenance);
   const idleDrones = sortedDrones.filter(d => !isFlying(d) && !isMaintenance(d));
   const todayDeliveries = history.filter(item => isToday(item.createdAt)).length;
   const chargingCount = drones.filter(d => d.charging).length;
 
-  // Bağlı depoları tekilleştirerek her depo için tek menzil dairesi çiz
+  // Bağlı depoları/merkezleri tekilleştirerek her nokta için tek menzil dairesi ve işaret çiz
   const rangeWarehouses = Array.from(
     new Map(
       drones
         .filter(d => hasCoords(d.homeWarehouse))
         .map(d => [d.homeWarehouse.id, d.homeWarehouse])
     ).values()
+  );
+  const mapHomes = Array.from(
+    new Map([
+      ...warehouses.filter(hasCoords).map(w => [String(w.id), w]),
+      ...rangeWarehouses.map(w => [String(w.id), w])
+    ]).values()
   );
 
   const droneIdSet = new Set(drones.map(d => String(d.id)));
@@ -479,8 +513,12 @@ export default function DroneOpsView({ activeRoutes }) {
                 opacity={0.85}
               />
             ))}
-            {warehouses.filter(hasCoords).map(w => (
-              <Marker key={`wh-${w.id}`} position={[w.latitude, w.longitude]} icon={warehouseIcon(w.name)}>
+            {mapHomes.map(w => (
+              <Marker
+                key={`wh-${w.id}`}
+                position={[Number(w.latitude), Number(w.longitude)]}
+                icon={isHubHome(w) ? hubIcon(w.city || w.name) : warehouseIcon(w.name)}
+              >
                 <Tooltip direction="top">{w.name}</Tooltip>
               </Marker>
             ))}
@@ -568,111 +606,127 @@ export default function DroneOpsView({ activeRoutes }) {
             Sistemde tanımlı drone olduğunda filo kartları burada görünür.
           </EmptyState>
         ) : (
-          <div className="op-drone-grid">
-            {sortedDrones.map(d => {
-              const flying = isFlying(d);
-              const maintenance = isMaintenance(d);
-              const hasBattery = isFiniteNum(d.batteryPct);
-              const battery = hasBattery ? Math.max(0, Math.min(100, Math.round(Number(d.batteryPct)))) : null;
-              const filledCells = battery === null || battery === 0 ? 0 : Math.max(1, Math.round(battery / 10));
-              const cellClass =
-                battery === null
-                  ? ''
-                  : battery < 15
-                    ? 'is-crit'
-                    : battery < 30
-                      ? 'is-warn'
-                      : 'is-ok';
+          <div className="op-city-groups">
+            {dronesByCity.map(([city, cityDrones]) => (
+              <div key={city} className="op-city-group">
+                <h3 className="op-city-heading">
+                  <span>{city}</span>
+                  <span className="op-city-count">{cityDrones.length} drone</span>
+                </h3>
+                <div className="op-drone-grid">
+                  {cityDrones.map(d => {
+                    const flying = isFlying(d);
+                    const maintenance = isMaintenance(d);
+                    const hasBattery = isFiniteNum(d.batteryPct);
+                    const battery = hasBattery ? Math.max(0, Math.min(100, Math.round(Number(d.batteryPct)))) : null;
+                    const filledCells = battery === null || battery === 0 ? 0 : Math.max(1, Math.round(battery / 10));
+                    const cellClass =
+                      battery === null
+                        ? ''
+                        : battery < 15
+                          ? 'is-crit'
+                          : battery < 30
+                            ? 'is-warn'
+                            : 'is-ok';
 
-              const hasMission = Boolean(d.mission);
-              const pct =
-                hasMission && isFiniteNum(d.mission.progressPct)
-                  ? Math.max(0, Math.min(100, Math.round(Number(d.mission.progressPct))))
-                  : null;
-              const missionParts = [];
-              if (d.mission?.phase) missionParts.push(d.mission.phase);
-              if (hasMission && isFiniteNum(d.mission.distanceKm)) {
-                missionParts.push(`${formatDecimal(d.mission.distanceKm)} km`);
-              }
-              if (pct !== null) missionParts.push(`%${pct}`);
+                    const hasMission = Boolean(d.mission);
+                    const pct =
+                      hasMission && isFiniteNum(d.mission.progressPct)
+                        ? Math.max(0, Math.min(100, Math.round(Number(d.mission.progressPct))))
+                        : null;
+                    const missionParts = [];
+                    if (d.mission?.phase) missionParts.push(d.mission.phase);
+                    if (hasMission && isFiniteNum(d.mission.distanceKm)) {
+                      missionParts.push(`${formatDecimal(d.mission.distanceKm)} km`);
+                    }
+                    if (pct !== null) missionParts.push(`%${pct}`);
 
-              const cardStateClass = flying
-                ? ' is-flying'
-                : maintenance
-                  ? ' is-maintenance'
-                  : '';
+                    const cardStateClass = flying
+                      ? ' is-flying'
+                      : maintenance
+                        ? ' is-maintenance'
+                        : '';
+                    const homeIsHub = isHubHome(d.homeWarehouse);
 
-              return (
-                <div key={d.id} className={`op-drone-card${cardStateClass}`}>
-                  <div className="op-drone-top">
-                    <Plate value={d.plate} />
-                    {statusBadge(d)}
-                  </div>
-
-                  <div className="op-drone-visual">
-                    <DroneIllustration />
-                    <div className="op-battery">
-                      <div className="op-battery-head">
-                        <span className="op-battery-pct">{battery === null ? '—' : `%${battery}`}</span>
-                        {d.charging && (
-                          <span className="op-battery-charge">
-                            <Zap size={12} aria-hidden="true" /> şarjda
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="op-battery-shell"
-                        role="meter"
-                        aria-label="Batarya düzeyi"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={battery ?? undefined}
-                        aria-valuetext={battery === null ? 'Bilinmiyor' : `%${battery}${d.charging ? ', şarjda' : ''}`}
-                      >
-                        <div className="op-battery-cells">
-                          {Array.from({ length: 10 }, (_, idx) => (
-                            <span
-                              key={idx}
-                              className={`op-battery-cell${idx < filledCells ? ` ${cellClass}` : ''}`}
-                            />
-                          ))}
+                    return (
+                      <div key={d.id} className={`op-drone-card${cardStateClass}`}>
+                        <div className="op-drone-top">
+                          <Plate value={d.plate} />
+                          {statusBadge(d)}
                         </div>
-                        <span className="op-battery-cap" aria-hidden="true" />
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="op-drone-meta">
-                    <div className="op-drone-depot">
-                      {d.homeWarehouse?.name || '—'}
-                    </div>
-                    {hasMission ? (
-                      <div className="op-route">
-                        <div className="op-route-line-wrap" aria-hidden="true">
-                          <span className="op-route-dot" />
-                          <span className="op-route-track">
-                            {pct !== null && (
-                              <span
-                                className="op-route-carrier"
-                                style={{ transform: `translateX(${/dön/i.test(d.mission.phase || '') ? 100 - pct : pct}%)` }}
-                              >
-                                <span className="op-route-marker" />
+                        <div className="op-drone-visual">
+                          <DroneIllustration />
+                          <div className="op-battery">
+                            <div className="op-battery-head">
+                              <span className="op-battery-pct">{battery === null ? '—' : `%${battery}`}</span>
+                              {d.charging && (
+                                <span className="op-battery-charge">
+                                  <Zap size={12} aria-hidden="true" /> şarjda
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="op-battery-shell"
+                              role="meter"
+                              aria-label="Batarya düzeyi"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={battery ?? undefined}
+                              aria-valuetext={battery === null ? 'Bilinmiyor' : `%${battery}${d.charging ? ', şarjda' : ''}`}
+                            >
+                              <div className="op-battery-cells">
+                                {Array.from({ length: 10 }, (_, idx) => (
+                                  <span
+                                    key={idx}
+                                    className={`op-battery-cell${idx < filledCells ? ` ${cellClass}` : ''}`}
+                                  />
+                                ))}
+                              </div>
+                              <span className="op-battery-cap" aria-hidden="true" />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="op-drone-meta">
+                          <div className="op-drone-depot">
+                            <span>{d.homeWarehouse?.name || '—'}</span>
+                            {d.homeWarehouse?.name && (
+                              <span className={`op-drone-home-kind${homeIsHub ? ' is-hub' : ''}`}>
+                                {homeIsHub ? 'Dağıtım merkezi' : 'Depo'}
                               </span>
                             )}
-                          </span>
-                          <span className="op-route-dot is-end" />
-                        </div>
-                        <div className="op-route-caption">
-                          {missionParts.length > 0 ? missionParts.join(' · ') : 'Görevde'}
+                          </div>
+                          {hasMission ? (
+                            <div className="op-route">
+                              <div className="op-route-line-wrap" aria-hidden="true">
+                                <span className="op-route-dot" />
+                                <span className="op-route-track">
+                                  {pct !== null && (
+                                    <span
+                                      className="op-route-carrier"
+                                      style={{ transform: `translateX(${/dön/i.test(d.mission.phase || '') ? 100 - pct : pct}%)` }}
+                                    >
+                                      <span className="op-route-marker" />
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="op-route-dot is-end" />
+                              </div>
+                              <div className="op-route-caption">
+                                {missionParts.length > 0 ? missionParts.join(' · ') : 'Görevde'}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="op-drone-idle-note">Görev bekliyor</div>
+                          )}
                         </div>
                       </div>
-                    ) : (
-                      <div className="op-drone-idle-note">Görev bekliyor</div>
-                    )}
-                  </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         )}
       </div>

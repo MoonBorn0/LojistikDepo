@@ -137,6 +137,7 @@ function getStatusInfo(status) {
 
 function ChannelBadge({ channel }) {
   if (channel === 'drone') return <Mode type="DRONE" />;
+  if (channel === 'transit') return <Mode type="VAN" />;
   if (channel === 'kamyon') return <Mode type="TRUCK" />;
   if (channel === 'aktarma') {
     return <span className="mode" style={{ color: 'var(--accent)' }}>Aktarma</span>;
@@ -146,6 +147,7 @@ function ChannelBadge({ channel }) {
 
 function trackRouteStyle(channel) {
   if (channel === 'drone') return routeStyle({ isDrone: true });
+  if (channel === 'transit') return routeStyle({ isVan: true });
   if (channel === 'kamyon') return routeStyle({ isDrone: false, isFlight: false });
   return { color: cssVar('--accent'), weight: 3.5 };
 }
@@ -368,6 +370,8 @@ export default function TrackOrderView() {
     socket.on('drone_dropped', scheduleLoad);
     socket.on('truck_dispatch', scheduleLoad);
     socket.on('truck_delivered', scheduleLoad);
+    socket.on('van_dispatch', scheduleLoad);
+    socket.on('hub_arrival', scheduleLoad);
     socket.on('customer_notification', onCustomerNotification);
     socket.on('return_changed', onReturnChanged);
 
@@ -379,6 +383,8 @@ export default function TrackOrderView() {
       socket.off('drone_dropped', scheduleLoad);
       socket.off('truck_dispatch', scheduleLoad);
       socket.off('truck_delivered', scheduleLoad);
+      socket.off('van_dispatch', scheduleLoad);
+      socket.off('hub_arrival', scheduleLoad);
       socket.off('customer_notification', onCustomerNotification);
       socket.off('return_changed', onReturnChanged);
     };
@@ -454,9 +460,16 @@ export default function TrackOrderView() {
     ? 'var(--ok)'
     : order?.channel === 'drone'
       ? 'var(--mode-drone)'
-      : order?.channel === 'kamyon'
-        ? 'var(--mode-truck)'
-        : 'var(--accent)';
+      : order?.channel === 'transit'
+        ? 'var(--mode-van)'
+        : order?.channel === 'kamyon'
+          ? 'var(--mode-truck)'
+          : 'var(--accent)';
+
+  const isTransitActive = Boolean(
+    order && !isDelivered && (order.channel === 'transit' || order.vehicle?.type === 'VAN') && statusInfo?.label === 'Yolda'
+  );
+  const effectiveStatusLabel = isTransitActive ? 'Transitle dağıtımda' : statusInfo?.label;
 
   let headlineText = '';
   if (order && statusInfo) {
@@ -464,12 +477,12 @@ export default function TrackOrderView() {
       const clock = order.deliveredSim || formatClock(order.deliveredAt);
       headlineText = clock ? `Teslim edildi · ${clock}` : 'Teslim edildi';
     } else if (order.etaSim) {
-      headlineText = `${statusInfo.label} · tahmini varış ${order.etaSim}`;
+      headlineText = `${effectiveStatusLabel} · tahmini varış ${order.etaSim}`;
     } else if (order.etaMinutes != null && Number.isFinite(Number(order.etaMinutes))) {
       const mins = Math.max(1, Math.round(Number(order.etaMinutes)));
-      headlineText = `${statusInfo.label} · tahmini ${mins} dk`;
+      headlineText = `${effectiveStatusLabel} · tahmini ${mins} dk`;
     } else {
-      headlineText = statusInfo.label;
+      headlineText = effectiveStatusLabel;
     }
   }
 
@@ -640,8 +653,8 @@ export default function TrackOrderView() {
               {order.truckRoute && (
                 <span className="badge badge-info">
                   {Number.isFinite(Number(order.truckRoute.stopIndex)) && Number(order.truckRoute.totalStops) > 0
-                    ? `Kamyon rotası · ${order.truckRoute.stopIndex}/${order.truckRoute.totalStops}. durak`
-                    : 'Kamyon rotası'}
+                    ? `${order.channel === 'transit' || order.vehicle?.type === 'VAN' ? 'Transit' : 'Kamyon'} rotası · ${order.truckRoute.stopIndex}/${order.truckRoute.totalStops}. durak`
+                    : (order.channel === 'transit' || order.vehicle?.type === 'VAN' ? 'Transit rotası' : 'Kamyon rotası')}
                 </span>
               )}
               {(order.vehicle?.plate || order.truckRoute?.plate) && (

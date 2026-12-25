@@ -7,6 +7,7 @@ const { Server } = require('socket.io');
 const {
   sendProblem, ensureEnterpriseSeed, registerEnterpriseRoutes, receivePurchaseOrder
 } = require('./enterpriseRoutes');
+const { ensureCityFleet } = require('./cityFleet');
 
 const app = express();
 const prisma = new PrismaClient();
@@ -82,6 +83,7 @@ require('./server/schedule').register(ctx);
 require('./server/profit').register(ctx);
 require('./server/rackHeat').register(ctx);
 require('./server/automation').register(ctx);
+require('./server/vanDispatch').register(ctx);
 require('./server/worker').register(ctx);
 
 io.use(async (socket, next) => {
@@ -105,7 +107,7 @@ io.on('connection', async (socket) => {
       if (delivery.routeJson) {
         const coordinates = JSON.parse(delivery.routeJson);
         const routeLatLons = coordinates.map(c => [c[1], c[0]]);
-        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight, isDrone: delivery.vehicle.type === 'DRONE' });
+        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight, isDrone: delivery.vehicle.type === 'DRONE', isVan: delivery.vehicle.type === 'VAN' });
       }
     });
   } catch(err) {
@@ -144,9 +146,11 @@ if (require.main === module) {
     console.log(`Sunucu ${PORT} portunda çalışıyor...`);
     try {
       await ctx.initSimClock();
+      await ensureEnterpriseSeed(prisma);
+      await ensureCityFleet(prisma);
+      await ctx.refreshCityTopology();
       await ctx.loadDroneBatteryState();
       await ctx.emitDriverHours();
-      await ensureEnterpriseSeed(prisma);
     } catch (err) {
       console.warn("Başlangıç senkronizasyonu uyarısı:", err.message);
     }
@@ -157,6 +161,7 @@ if (require.main === module) {
     if (isShuttingDown) return;
     isShuttingDown = true;
     clearInterval(ctx.droneBatteryPersistenceTimer);
+    clearInterval(ctx.vanDispatchTimer);
     const timeout = new Promise(resolve => setTimeout(resolve, 2000));
     try {
       await Promise.race([ctx.persistDroneBatteries([], true), timeout]);

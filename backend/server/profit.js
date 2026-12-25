@@ -16,7 +16,7 @@ function register(ctx) {
       const orders = await prisma.customerOrder.findMany({ where: { status: 'TESLIM_EDILDI' }, include: { customer: true } });
       const ids = orders.map(order => order.id);
       const legs = ids.length ? await prisma.delivery.findMany({
-        where: { OR: [{ orderId: { in: ids } }, { isReturn: true }] },
+        where: { OR: [{ orderId: { in: ids } }, { isReturn: true }, { isLoading: true }] },
         include: { vehicle: { select: { type: true } }, warehouse: { select: { name: true } } }
       }) : [];
       const productIds = new Set();
@@ -31,9 +31,17 @@ function register(ctx) {
       const customerMap = new Map();
       const channelMap = new Map();
       const responseOrders = rows.map(row => {
-        const ownLegs = legs.filter(leg => leg.orderId === row.order.id && !leg.isReturn);
+        const ownLegs = legs.filter(leg => leg.orderId === row.order.id && !leg.isReturn && !leg.isLoading);
         const types = ownLegs.map(leg => leg.vehicle?.type);
-        const channel = ownLegs.some(leg => !leg.customerId && leg.vehicle?.type !== 'DRONE') ? 'aktarma' : types.includes('DRONE') ? 'drone' : ownLegs.length ? 'kamyon' : null;
+        const channel = ownLegs.some(leg => !leg.customerId && leg.vehicle?.type !== 'DRONE')
+          ? 'aktarma'
+          : types.includes('DRONE')
+            ? 'drone'
+            : types.includes('VAN')
+              ? 'transit'
+              : ownLegs.length
+                ? 'kamyon'
+                : null;
         if (row.counted) for (const key of ['revenue', 'goods', 'fuel', 'driver', 'wear', 'drone', 'transport', 'profit']) totals[key] += row[key];
         if (row.counted && row.profit < 0) totals.lossCount++;
         const name = row.order.customer?.name || '—';

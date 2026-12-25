@@ -13,65 +13,107 @@ function register(ctx) {
   Object.assign(ctx, { computeDroneRoute, getRoadRouteAvoiding });
 
   let precomputedRoutes = {};
+  const preloadedKeys = new Set();
+  const runtimeCacheKeys = [];
   try {
     const routesPath = path.join(__dirname, '..', 'routes_cache.json');
     if (fs.existsSync(routesPath)) {
       precomputedRoutes = JSON.parse(fs.readFileSync(routesPath, 'utf8'));
+      Object.keys(precomputedRoutes).forEach(k => preloadedKeys.add(k));
       console.log(`[ROUTING] ${Object.keys(precomputedRoutes).length} adet otoyol rota önbelleği başarıyla yüklendi.`);
     }
   } catch (err) {
     console.warn('[ROUTING] routes_cache.json okunamadı:', err.message);
   }
 
+  function setRuntimeRouteCache(key, value) {
+    if (preloadedKeys.has(key)) return;
+    if (!precomputedRoutes[key]) {
+      while (Object.keys(precomputedRoutes).length >= 300 && runtimeCacheKeys.length > 0) {
+        const oldest = runtimeCacheKeys.shift();
+        if (oldest && !preloadedKeys.has(oldest)) delete precomputedRoutes[oldest];
+      }
+      runtimeCacheKeys.push(key);
+    }
+    precomputedRoutes[key] = value;
+  }
+
+  function findApproximatePreloadedRoute(source, target) {
+    for (const [k, r] of Object.entries(precomputedRoutes)) {
+      if (!preloadedKeys.has(k)) continue;
+      if (r.coordinates && r.coordinates.length > 50) {
+        const start = r.coordinates[0];
+        const end = r.coordinates[r.coordinates.length - 1];
+        const dStart = Math.hypot(start[0] - source.longitude, start[1] - source.latitude);
+        const dEnd = Math.hypot(end[0] - target.longitude, end[1] - target.latitude);
+        if (dStart < 0.25 && dEnd < 0.25) {
+          return {
+            coordinates: r.coordinates,
+            distanceKm: r.distanceKm
+          };
+        }
+      }
+    }
+    return null;
+  }
+
   // Gerçek Karayolu Rotalama Motoru (Önbellek + OSRM + Akıllı Koridor Yedek)
   async function getRoadRoute(source, target) {
-    // 1. Doğrudan ID bazlı önbellek
-    if (source.id && target.id) {
-      const idKey = `${source.id}-${target.id}`;
-      if (precomputedRoutes[idKey]) {
+    const hasCoords = source?.latitude != null && source?.longitude != null && target?.latitude != null && target?.longitude != null;
+    const directKm = hasCoords
+      ? calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude)
+      : Infinity;
+    const hasHubEnd = Boolean(source?.isHub || target?.isHub);
+    const insideCity = directKm < 40;
+    const useExact = hasHubEnd || insideCity;
+    const exactKey = hasCoords
+      ? `${Number(source.latitude).toFixed(4)},${Number(source.longitude).toFixed(4)}_${Number(target.latitude).toFixed(4)},${Number(target.longitude).toFixed(4)}`
+      : null;
+
+    if (useExact) {
+      if (exactKey && precomputedRoutes[exactKey]) {
         return {
-          coordinates: precomputedRoutes[idKey].coordinates,
-          distanceKm: precomputedRoutes[idKey].distanceKm
+          coordinates: precomputedRoutes[exactKey].coordinates,
+          distanceKm: precomputedRoutes[exactKey].distanceKm
         };
       }
-    }
-
-    // 2. İsim / Slug bazlı önbellek (Veritabanı yeniden tohumlansa bile kalıcı çalışır)
-    if (source.name && target.name) {
-      const slug = (str) => str.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-      const slugKey = `${slug(source.name)}_${slug(target.name)}`;
-      if (precomputedRoutes[slugKey]) {
-        return {
-          coordinates: precomputedRoutes[slugKey].coordinates,
-          distanceKm: precomputedRoutes[slugKey].distanceKm
-        };
-      }
-    }
-
-    // 3. Yakın Koordinat bazlı önbellek
-    if (source.latitude && source.longitude && target.latitude && target.longitude) {
-      const coordKey = `${Number(source.latitude).toFixed(2)},${Number(source.longitude).toFixed(2)}_${Number(target.latitude).toFixed(2)},${Number(target.longitude).toFixed(2)}`;
-      if (precomputedRoutes[coordKey]) {
-        return {
-          coordinates: precomputedRoutes[coordKey].coordinates,
-          distanceKm: precomputedRoutes[coordKey].distanceKm
-        };
-      }
-
-      // 4. Koordinat Yakınlık Araması (Mevcut 42 otoyol rotasından başlangıç ve bitişi eşleşen)
-      for (const [k, r] of Object.entries(precomputedRoutes)) {
-        if (r.coordinates && r.coordinates.length > 50) {
-          const start = r.coordinates[0];
-          const end = r.coordinates[r.coordinates.length - 1];
-          const dStart = Math.hypot(start[0] - source.longitude, start[1] - source.latitude);
-          const dEnd = Math.hypot(end[0] - target.longitude, end[1] - target.latitude);
-          if (dStart < 0.25 && dEnd < 0.25) {
-            return {
-              coordinates: r.coordinates,
-              distanceKm: r.distanceKm
-            };
-          }
+    } else {
+      // 1. Doğrudan ID bazlı önbellek
+      if (source.id && target.id) {
+        const idKey = `${source.id}-${target.id}`;
+        if (precomputedRoutes[idKey]) {
+          return {
+            coordinates: precomputedRoutes[idKey].coordinates,
+            distanceKm: precomputedRoutes[idKey].distanceKm
+          };
         }
+      }
+
+      // 2. İsim / Slug bazlı önbellek (Veritabanı yeniden tohumlansa bile kalıcı çalışır)
+      if (source.name && target.name) {
+        const slug = (str) => str.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+        const slugKey = `${slug(source.name)}_${slug(target.name)}`;
+        if (precomputedRoutes[slugKey]) {
+          return {
+            coordinates: precomputedRoutes[slugKey].coordinates,
+            distanceKm: precomputedRoutes[slugKey].distanceKm
+          };
+        }
+      }
+
+      // 3. Yakın Koordinat bazlı önbellek
+      if (hasCoords) {
+        const coordKey = `${Number(source.latitude).toFixed(2)},${Number(source.longitude).toFixed(2)}_${Number(target.latitude).toFixed(2)},${Number(target.longitude).toFixed(2)}`;
+        if (precomputedRoutes[coordKey]) {
+          return {
+            coordinates: precomputedRoutes[coordKey].coordinates,
+            distanceKm: precomputedRoutes[coordKey].distanceKm
+          };
+        }
+
+        // 4. Koordinat Yakınlık Araması (Mevcut 42 otoyol rotasından başlangıç ve bitişi eşleşen)
+        const approx = findApproximatePreloadedRoute(source, target);
+        if (approx) return approx;
       }
     }
 
@@ -87,21 +129,16 @@ function register(ctx) {
         if (osrmData.routes && osrmData.routes.length > 0) {
           const routeData = osrmData.routes[0];
           const dist = (routeData.distance / 1000).toFixed(2);
-          if (source.id && target.id) {
-            // Bellek sızıntısını önlemek için önbellek boyutunu en fazla 300 rota ile sınırla
-            const cacheKeys = Object.keys(precomputedRoutes);
-            if (cacheKeys.length >= 300) {
-              delete precomputedRoutes[cacheKeys[0]];
-            }
-            precomputedRoutes[`${source.id}-${target.id}`] = {
-              coordinates: routeData.geometry.coordinates,
-              distanceKm: dist
-            };
-          }
-          return {
+          const entry = {
             coordinates: routeData.geometry.coordinates,
             distanceKm: dist
           };
+          if (useExact && exactKey) {
+            setRuntimeRouteCache(exactKey, entry);
+          } else if (source.id && target.id) {
+            setRuntimeRouteCache(`${source.id}-${target.id}`, entry);
+          }
+          return entry;
         }
       }
 
@@ -109,9 +146,15 @@ function register(ctx) {
       console.warn("[ROUTING] Canlı OSRM servisi zaman aşımına uğradı veya ulaşılamadı:", err.message);
     }
 
+    // Şehirler arası hub etabı için OSRM ulaşılamıyorsa ana depoya kadar olan yaklaşık otoyol rotasını kullan
+    if (hasHubEnd && !insideCity && hasCoords) {
+      const approx = findApproximatePreloadedRoute(source, target);
+      if (approx) return approx;
+    }
+
     // 3. Yedek Çözüm
-    const directKm = calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude);
-    const distanceKm = (directKm * 1.25).toFixed(2);
+    const fallbackKm = Number.isFinite(directKm) ? directKm : calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude);
+    const distanceKm = (fallbackKm * 1.25).toFixed(2);
     const coordinates = interpolateCoordinates(source, target, 150);
     return { coordinates, distanceKm };
   }

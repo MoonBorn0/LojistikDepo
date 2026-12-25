@@ -34,9 +34,9 @@ function register(ctx) {
     await emitDriverHours();
     io.emit('data_changed');
   }
-  // Kamyonun deposunu doldurur ve kaydını tutar. kind: YOLDA (istasyonda 20 dk), MOLADA, DEPODA
+  // Kamyon veya transitin deposunu doldurur ve kaydını tutar. kind: YOLDA (istasyonda 20 dk), MOLADA, DEPODA
   async function refuelTruck(vehicle, kind) {
-    const capacity = Number(vehicle.tankCapacityL || 600);
+    const capacity = Number(vehicle.tankCapacityL || (vehicle.type === 'VAN' ? 70 : 600));
     const liters = Math.round((capacity - Number(vehicle.fuelLiters || 0)) * 10) / 10;
     if (liters <= 0.5) return null;
     const location = nearestCityName(vehicle.latitude, vehicle.longitude);

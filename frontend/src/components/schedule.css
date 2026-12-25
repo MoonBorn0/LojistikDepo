@@ -82,8 +82,13 @@
   flex-shrink: 0;
 }
 .sched-swatch-truck { background: var(--mode-truck); }
+.sched-swatch-van { background: var(--mode-van); }
 .sched-swatch-plane { background: var(--mode-plane); }
 .sched-swatch-drone { background: var(--mode-drone); }
+.sched-swatch-loading {
+  background-color: color-mix(in srgb, var(--mode-van) 24%, var(--surface));
+  border: 1.5px dashed var(--mode-van);
+}
 .sched-swatch-return {
   background: transparent;
   border: 1.5px solid var(--mode-truck);
@@ -346,6 +351,12 @@
   background-color: transparent;
   border: 1.5px solid var(--bar-color);
   color: var(--bar-color);
+}
+
+.sched-bar.is-loading {
+  background-color: color-mix(in srgb, var(--bar-color) 24%, var(--surface));
+  border: 1.5px dashed var(--bar-color);
+  color: var(--text-1);
 }
 
 .sched-bar.is-return.is-planned {

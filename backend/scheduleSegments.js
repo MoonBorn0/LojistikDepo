@@ -10,10 +10,10 @@ const DAILY_REST_MS = 11 * HOUR_MS;
 const REFUEL_MS = 20 * MINUTE_MS;
 const WAITING_SERVICE_MS = 20 * MINUTE_MS;
 const DEFAULT_BREAKDOWN_H = 8;
-const SERVICE_HOURS = { TRUCK: 6, DRONE: 1, PLANE: 8 };
-const DEFAULT_SPEEDS = { TRUCK: 70, DRONE: 60, PLANE: 750 };
-const TYPE_ORDER = { TRUCK: 0, PLANE: 1, DRONE: 2 };
-const BASE_KINDS = new Set(['SEFER', 'DONUS']);
+const SERVICE_HOURS = { TRUCK: 6, VAN: 4, DRONE: 1, PLANE: 8 };
+const DEFAULT_SPEEDS = { TRUCK: 70, VAN: 40, DRONE: 60, PLANE: 750 };
+const TYPE_ORDER = { TRUCK: 0, VAN: 1, PLANE: 2, DRONE: 3 };
+const BASE_KINDS = new Set(['SEFER', 'DONUS', 'YUKLEME']);
 
 function toMs(value) {
   if (value == null || value === '' || typeof value === 'boolean') return null;
@@ -150,6 +150,7 @@ function extractPlateFromAudit(action, details, sortedPlates, plateSet) {
 }
 
 function deliveryLabel(delivery, customerById, warehouseById) {
+  if (delivery.isLoading) return 'Depodan yükleme';
   if (delivery.isReturn) return 'Depoya dönüş';
   if (delivery.customerId != null) {
     const customerName = customerById.get(delivery.customerId)?.name || delivery.customer?.name;
@@ -236,7 +237,7 @@ function buildDeliverySegments(vehicle, vehicleDeliveries, customerById, warehou
     const startMs = toMs(delivery.departedSimAt);
     if (startMs == null) continue;
 
-    const kind = delivery.isReturn ? 'DONUS' : 'SEFER';
+    const kind = delivery.isLoading ? 'YUKLEME' : delivery.isReturn ? 'DONUS' : 'SEFER';
     const label = deliveryLabel(delivery, customerById, warehouseById);
 
     if (delivery.status === 'Yolda') {
@@ -270,7 +271,7 @@ function buildDeliverySegments(vehicle, vehicleDeliveries, customerById, warehou
 
     let prevEndMs = runningEndMs != null ? Math.max(nowMs, runningEndMs) : nowMs;
     for (const { delivery } of waiting) {
-      const kind = delivery.isReturn ? 'DONUS' : 'SEFER';
+      const kind = delivery.isLoading ? 'YUKLEME' : delivery.isReturn ? 'DONUS' : 'SEFER';
       const label = deliveryLabel(delivery, customerById, warehouseById);
       const legStartMs = prevEndMs;
       const plannedArrMs = toMs(delivery.plannedArrivalAt);

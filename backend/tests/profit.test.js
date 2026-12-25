@@ -59,3 +59,70 @@ test('Seferi olmayan teslim edilmiş sipariş null taşıma ile atlanır', () =>
   assert.equal(rows[0].profit, null);
   assert.equal(rows[0].counted, false);
 });
+
+test('Transit seferinde yıpranma yarı yarıya hesaplanır; yükleme ve dönüş ağırlıkla paylaştırılır, toplam korunur', () => {
+  const orders = [
+    order(1, [{ productId: 1, quantity: 2 }], 10),
+    order(2, [{ productId: 1, quantity: 3 }], 30)
+  ];
+  const vanLeg = (id, orderId, customerId, km, fuelCost, startIso, endIso, extra = {}) => ({
+    id, orderId, customerId, vehicleId: 20, createdAt: new Date(1000),
+    distanceKm: km, fuelCost,
+    departedSimAt: new Date(startIso), arrivedSimAt: new Date(endIso),
+    vehicle: { type: 'VAN' },
+    ...extra
+  });
+  const legs = [
+    vanLeg(1, null, null, 8, 40, '2026-01-01T00:00:00Z', '2026-01-01T00:12:00Z', { isLoading: true }),
+    vanLeg(2, 1, 1, 10, 50, '2026-01-01T00:12:00Z', '2026-01-01T00:27:00Z'),
+    vanLeg(3, 2, 2, 20, 100, '2026-01-01T00:27:00Z', '2026-01-01T00:57:00Z'),
+    vanLeg(4, null, null, 12, 60, '2026-01-01T00:57:00Z', '2026-01-01T01:15:00Z', { isReturn: true, createdAt: new Date(1001) })
+  ];
+  const { rows, skipped } = calculateProfit({ orders, legs, products: [{ id: 1, unitPrice: 500 }], assumptions: defaults });
+  assert.equal(skipped, 0);
+  assert.deepEqual(rows.map(row => Number(row.transport.toFixed(2))), [198.75, 463.75]);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.fuel, 0).toFixed(2)), 250);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.driver, 0).toFixed(2)), 312.5);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.wear, 0).toFixed(2)), 100);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.transport, 0).toFixed(2)), 662.5);
+});
+
+test('Hat taşıması dağıtım merkezi durağında ağırlıkla paylaştırılır; sıfır mesafeli ikiz maliyet üretmez', () => {
+  const orders = [
+    order(1, [{ productId: 1, quantity: 10 }], 100),
+    order(2, [{ productId: 1, quantity: 10 }], 300)
+  ];
+  const legs = [
+    {
+      id: 1, orderId: 1, customerId: null, warehouseId: 99, vehicleId: 5,
+      createdAt: new Date(5000), distanceKm: 100, fuelCost: 400,
+      departedSimAt: new Date('2026-01-01T00:00:00Z'), arrivedSimAt: new Date('2026-01-01T02:00:00Z'),
+      vehicle: { type: 'TRUCK' }
+    },
+    {
+      id: 2, orderId: 2, customerId: null, warehouseId: 99, vehicleId: 5,
+      createdAt: new Date(5000), distanceKm: 0, fuelCost: 0,
+      departedSimAt: new Date('2026-01-01T02:00:00Z'), arrivedSimAt: new Date('2026-01-01T02:01:00Z'),
+      vehicle: { type: 'TRUCK' }
+    },
+    {
+      id: 3, orderId: 1, customerId: 1, warehouseId: 1, vehicleId: 21,
+      createdAt: new Date(90000), distanceKm: 10, fuelCost: 50,
+      departedSimAt: new Date('2026-01-01T03:00:00Z'), arrivedSimAt: new Date('2026-01-01T03:15:00Z'),
+      vehicle: { type: 'VAN' }
+    },
+    {
+      id: 4, orderId: 2, customerId: 2, warehouseId: 1, vehicleId: 21,
+      createdAt: new Date(90000), distanceKm: 10, fuelCost: 50,
+      departedSimAt: new Date('2026-01-01T03:15:00Z'), arrivedSimAt: new Date('2026-01-01T03:30:00Z'),
+      vehicle: { type: 'VAN' }
+    }
+  ];
+  const { rows, skipped } = calculateProfit({ orders, legs, products: [{ id: 1, unitPrice: 100 }], assumptions: defaults });
+  assert.equal(skipped, 0);
+  assert.deepEqual(rows.map(row => Number(row.transport.toFixed(2))), [457.5, 1107.5]);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.fuel, 0).toFixed(2)), 500);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.driver, 0).toFixed(2)), 625);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.wear, 0).toFixed(2)), 440);
+  assert.equal(Number(rows.reduce((sum, row) => sum + row.transport, 0).toFixed(2)), 1565);
+});

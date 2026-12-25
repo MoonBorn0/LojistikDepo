@@ -5,7 +5,7 @@ import { Map as MapIcon, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
+import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
 import { CountUp, OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
@@ -78,6 +78,7 @@ function MapFocusController({ target }) {
 export default function OverviewDashboard({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [hubs, setHubs] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [orders, setOrders] = useState({ open: 0, dispatching: 0 }); // yalnızca sayılar
   const [ordersLoaded, setOrdersLoaded] = useState(false);
@@ -100,6 +101,7 @@ export default function OverviewDashboard({ activeRoutes }) {
     const load = () => {
       getJson('/api/vehicles').then(d => d && setVehicles(d));
       getJson('/api/warehouses').then(d => d && setWarehouses(d));
+      getJson('/api/hubs', true).then(d => Array.isArray(d) && setHubs(d));
       getJson('/api/alerts').then(d => d && setAlerts(d));
       getJson('/api/customer-orders/summary', true).then(d => {
         if (d && typeof d.open === 'number') {
@@ -139,6 +141,8 @@ export default function OverviewDashboard({ activeRoutes }) {
     };
     socket.on('data_changed', scheduleLoad);
     socket.on('auto_sale', scheduleLoad);
+    socket.on('van_dispatch', scheduleLoad);
+    socket.on('hub_arrival', scheduleLoad);
     socket.on('location_updated', onLocation);
     socket.on('simulation_speed', onSpeed);
     socket.on('road_closures', setClosures);
@@ -148,6 +152,8 @@ export default function OverviewDashboard({ activeRoutes }) {
       clearTimeout(timer);
       socket.off('data_changed', scheduleLoad);
       socket.off('auto_sale', scheduleLoad);
+      socket.off('van_dispatch', scheduleLoad);
+      socket.off('hub_arrival', scheduleLoad);
       socket.off('location_updated', onLocation);
       socket.off('simulation_speed', onSpeed);
       socket.off('road_closures', setClosures);
@@ -156,7 +162,10 @@ export default function OverviewDashboard({ activeRoutes }) {
     };
   }, []);
 
-  const whName = (id) => warehouses.find(w => w.id === id)?.name || '—';
+  const whName = (id) =>
+    warehouses.find(w => w.id === id)?.name ||
+    hubs.find(h => h.id === id)?.name ||
+    '—';
   const moving = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda');
   const broken = vehicles.filter(v => v.status === 'Bakımda');
   const countType = (list, t) => list.filter(v => v.type === t).length;
@@ -165,7 +174,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const trips = moving.map(v => {
     const d = (v.deliveries || []).find(x => x.status === 'Yolda');
     const pct = d && d.totalSteps ? Math.min(100, Math.round((d.currentStep / d.totalSteps) * 100)) : null;
-    return { v, to: d ? (d.isReturn ? `Dönüş: ${whName(d.warehouseId)}` : d.orderId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct };
+    return { v, to: d ? (d.isReturn ? `Dönüş: ${whName(d.warehouseId)}` : d.customerId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct };
   }).sort((a, b) => a.v.plate.localeCompare(b.v.plate, 'tr'));
 
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
@@ -204,7 +213,7 @@ export default function OverviewDashboard({ activeRoutes }) {
 
   const sortedMaintenance = Array.isArray(maintenance)
     ? maintenance
-        .filter(m => m && (m.type === 'TRUCK' || m.type === 'DRONE' || !m.type))
+        .filter(m => m && (m.type === 'TRUCK' || m.type === 'VAN' || m.type === 'DRONE' || !m.type))
         .sort((a, b) => {
           const aInMaint = a.status === 'Bakımda' ? 0 : 1;
           const bInMaint = b.status === 'Bakımda' ? 0 : 1;
@@ -319,10 +328,18 @@ export default function OverviewDashboard({ activeRoutes }) {
             {closures.map(c => <Circle key={c.id} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: cssVar('--crit'), fillOpacity: 0.2, weight: 1.5 }} />)}
             {uniqueRoutes(displayedRoutes).map(([id, r]) => <Polyline key={id} positions={r.positions} {...routeStyle(r)} opacity={0.8} />)}
             {warehouses.map(w => <Marker key={w.id} position={[w.latitude, w.longitude]} icon={warehouseIcon(w.name, { showLabel: false })}><Tooltip direction="top">{w.name}</Tooltip></Marker>)}
+            {hubs
+              .filter(h => h && h.latitude != null && h.longitude != null && Number.isFinite(Number(h.latitude)) && Number.isFinite(Number(h.longitude)))
+              .map(h => (
+                <Marker key={`hub-${h.id}`} position={[Number(h.latitude), Number(h.longitude)]} icon={hubIcon(h.city || h.name, { showLabel: false })}>
+                  <Tooltip direction="top">{h.name || `${h.city || 'Şehir'} Dağıtım Merkezi`}</Tooltip>
+                </Marker>
+              ))}
             {[...moving, ...broken].map(v => <Marker key={v.id} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)}><Tooltip direction="top">{v.plate}</Tooltip></Marker>)}
           </MapContainer>
-          <div style={{ position: 'absolute', left: '12px', bottom: '12px', zIndex: 1000, display: 'flex', gap: '12px', padding: '8px 10px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: '6px', fontSize: '0.75rem' }}>
+          <div style={{ position: 'absolute', left: '12px', bottom: '12px', zIndex: 1000, display: 'flex', flexWrap: 'wrap', gap: '8px 12px', maxWidth: 'calc(100% - 24px)', padding: '8px 10px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: '6px', fontSize: '0.75rem' }}>
             <span className="mode mode-truck">Kamyon</span>
+            <span className="mode mode-van">Transit</span>
             <span className="mode mode-plane">Uçak</span>
             <span className="mode mode-drone">Drone</span>
           </div>
@@ -337,7 +354,7 @@ export default function OverviewDashboard({ activeRoutes }) {
             <div>
               {trips.map(({ v, to, pct }) => {
                 const isSelected = selectedId === v.id;
-                const modeKey = v.type === 'PLANE' ? 'plane' : v.type === 'DRONE' ? 'drone' : 'truck';
+                const modeKey = v.type === 'PLANE' ? 'plane' : v.type === 'DRONE' ? 'drone' : v.type === 'VAN' ? 'van' : 'truck';
                 return (
                   <button
                     key={v.id}
@@ -393,7 +410,7 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
         </div>
         <div className="ship-label-cells">
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'VAN')} transit, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
           <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
           <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
           <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={deliveriesToday} /></div><div className="ship-label-cap">Bugünkü teslimat</div><div className="ship-label-note">bu saate kadar tamamlanan</div></div>
@@ -523,8 +540,8 @@ export default function OverviewDashboard({ activeRoutes }) {
                       : (m.due || pct >= 80)
                         ? 'var(--warn)'
                         : 'var(--accent)';
-                    const isTruck = m.type === 'TRUCK' || !m.type;
-                    const hasFuel = isTruck && m.fuelPct !== null && m.fuelPct !== undefined && Number.isFinite(Number(m.fuelPct));
+                    const hasFuelVehicle = m.type === 'TRUCK' || m.type === 'VAN' || !m.type;
+                    const hasFuel = hasFuelVehicle && m.fuelPct !== null && m.fuelPct !== undefined && Number.isFinite(Number(m.fuelPct));
                     const fuelPct = hasFuel ? Math.min(100, Math.max(0, Math.round(Number(m.fuelPct)))) : null;
                     const hasFuelLiters = m.fuelLiters !== null && m.fuelLiters !== undefined && Number.isFinite(Number(m.fuelLiters));
                     const hasTankCap = m.tankCapacityL !== null && m.tankCapacityL !== undefined && Number.isFinite(Number(m.tankCapacityL));

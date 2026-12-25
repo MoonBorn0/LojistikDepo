@@ -4,7 +4,7 @@ function register(ctx) {
   const { prisma, io, DRONE_BATTERY_PER_KM } = ctx;
 
   Object.assign(ctx, {
-    getDroneBattery, loadDroneBatteryState, persistDroneBatteries, droneMissionConsumption, emitDroneBattery
+    getDroneBattery, loadDroneBatteryState, persistDroneBatteries, droneMissionConsumption, droneTotalKmConsumption, emitDroneBattery
   });
 
   const droneBatteryState = new Map();
@@ -59,6 +59,10 @@ function register(ctx) {
 
   function droneMissionConsumption(oneWayKm) {
     return Math.max(1, Math.min(100, Math.round(Number(oneWayKm || 0) * 2 * DRONE_BATTERY_PER_KM)));
+  }
+
+  function droneTotalKmConsumption(totalKm) {
+    return Math.max(1, Math.min(100, Math.round(Number(totalKm || 0) * DRONE_BATTERY_PER_KM)));
   }
 
   function emitDroneBattery(force = false) {

@@ -3,7 +3,7 @@
 function register(ctx) {
   Object.assign(ctx, {
     calculateHaversineDistance, locativeName, nearestCityName, interpolateCoordinates, segmentHitsCircle,
-    pointInNoFlyZone, routeLengthKm, isTruck, fixedHours, hoursText, toPositiveInt
+    pointInNoFlyZone, routeLengthKm, isTruck, isVan, isRoadVehicle, fixedHours, hoursText, toPositiveInt
   });
 
   function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
@@ -77,6 +77,8 @@ function register(ctx) {
     return km;
   }
   function isTruck(vehicle) { return vehicle?.type === 'TRUCK'; }
+  function isVan(vehicle) { return vehicle?.type === 'VAN'; }
+  function isRoadVehicle(vehicle) { return vehicle?.type === 'TRUCK' || vehicle?.type === 'VAN'; }
   function fixedHours(value) { return Number(Number(value || 0).toFixed(2)); }
   // Kullanıcıya gösterilen süre metni: "9,7" (tek ondalık, virgül)
   function hoursText(value) { return Number(value || 0).toLocaleString('tr-TR', { maximumFractionDigits: 1 }); }

@@ -39,6 +39,10 @@ function isFiniteNum(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 }
 
+function vanOrZero(value) {
+  return isFiniteNum(value) ? Number(value) : 0;
+}
+
 function fmtInt(value) {
   if (!isFiniteNum(value)) return '—';
   return Math.round(Number(value)).toLocaleString('tr-TR');
@@ -210,6 +214,7 @@ function exportCsv(report, fallbackDate) {
     ['Satış', 'Drone ile satış', fmtInt(sales.droneCount)],
     ['Teslimat', 'Tamamlanan sefer', fmtInt(deliveries.completedTrips)],
     ['Teslimat', 'Kamyon seferi', fmtInt(byMode.truck)],
+    ['Teslimat', 'Transit seferi', fmtInt(vanOrZero(byMode.van))],
     ...(isFiniteNum(deliveries.truckCustomerDrops)
       ? [['Teslimat', 'Kamyonla müşteriye', fmtInt(deliveries.truckCustomerDrops)]]
       : []),
@@ -221,6 +226,7 @@ function exportCsv(report, fallbackDate) {
     ...(isFiniteNum(deliveries.returnKm) ? [['Teslimat', 'Boş dönüş (km)', fmtDec(deliveries.returnKm, 1)]] : []),
     ['Teslimat', 'Toplam CO₂ (kg)', fmtDec(co2.total, 1)],
     ['Teslimat', 'Kamyon CO₂ (kg)', fmtDec(co2.truck, 1)],
+    ['Teslimat', 'Transit CO₂ (kg)', fmtDec(vanOrZero(co2.van), 1)],
     ['Teslimat', 'Uçak CO₂ (kg)', fmtDec(co2.plane, 1)],
     ['Teslimat', 'Drone CO₂ (kg)', fmtDec(co2.drone, 1)],
     ['Teslimat', 'OTIF', fmtPct(deliveries.otifPct)],
@@ -450,6 +456,7 @@ function exportPdf(report, fallbackDate) {
     head: [[toPdfAscii('Taşıma türü'), toPdfAscii('Tamamlanan sefer'), toPdfAscii('CO2 (kg)')]],
     body: [
       [toPdfAscii('Kamyon'), toPdfAscii(fmtInt(byMode.truck)), toPdfAscii(fmtDec(co2.truck, 1))],
+      [toPdfAscii('Transit'), toPdfAscii(fmtInt(vanOrZero(byMode.van))), toPdfAscii(fmtDec(vanOrZero(co2.van), 1))],
       [toPdfAscii('Uçak'), toPdfAscii(fmtInt(byMode.plane)), toPdfAscii(fmtDec(co2.plane, 1))],
       [toPdfAscii('Drone'), toPdfAscii(fmtInt(byMode.drone)), toPdfAscii(fmtDec(co2.drone, 1))],
       [toPdfAscii('Toplam'), toPdfAscii(fmtInt(deliveries.completedTrips)), toPdfAscii(fmtDec(co2.total, 1))]
@@ -801,11 +808,13 @@ export default function DailyReportView() {
 
   const modeTrips = [
     { key: 'truck', label: 'Kamyon', color: 'var(--mode-truck)', raw: byMode.truck },
+    { key: 'van', label: 'Transit', color: 'var(--mode-van)', raw: vanOrZero(byMode.van) },
     { key: 'plane', label: 'Uçak', color: 'var(--mode-plane)', raw: byMode.plane },
     { key: 'drone', label: 'Drone', color: 'var(--mode-drone)', raw: byMode.drone }
   ];
   const modeCo2 = [
     { key: 'truck', label: 'Kamyon', color: 'var(--mode-truck)', raw: co2.truck },
+    { key: 'van', label: 'Transit', color: 'var(--mode-van)', raw: vanOrZero(co2.van) },
     { key: 'plane', label: 'Uçak', color: 'var(--mode-plane)', raw: co2.plane },
     { key: 'drone', label: 'Drone', color: 'var(--mode-drone)', raw: co2.drone }
   ];
@@ -905,7 +914,7 @@ export default function DailyReportView() {
               <div className="kpi-label">Tamamlanan teslimat</div>
               <div className="kpi-value">{fmtInt(deliveries.completedTrips)}</div>
               <div className="kpi-note">
-                {fmtInt(byMode.truck)} kamyon · {fmtInt(byMode.plane)} uçak · {fmtInt(byMode.drone)} drone
+                {fmtInt(byMode.truck)} kamyon · {fmtInt(vanOrZero(byMode.van))} transit · {fmtInt(byMode.plane)} uçak · {fmtInt(byMode.drone)} drone
               </div>
               {isFiniteNum(deliveries.truckCustomerDrops) && Number(deliveries.truckCustomerDrops) > 0 && (
                 <div className="kpi-note">
@@ -948,7 +957,7 @@ export default function DailyReportView() {
                 {isFiniteNum(co2.total) ? `${fmtDec(co2.total, 1)} kg` : '—'}
               </div>
               <div className="kpi-note">
-                {fmtDec(co2.truck, 1)} kamyon · {fmtDec(co2.plane, 1)} uçak · {fmtDec(co2.drone, 1)} drone
+                {fmtDec(co2.truck, 1)} kamyon · {fmtDec(vanOrZero(co2.van), 1)} transit · {fmtDec(co2.plane, 1)} uçak · {fmtDec(co2.drone, 1)} drone
               </div>
             </div>
           </div>

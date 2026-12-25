@@ -12,7 +12,7 @@ const money = value => {
   return `${Number(value) < 0 ? '−' : ''}₺${amount.toLocaleString('tr-TR')}`;
 };
 const percent = value => value == null || !Number.isFinite(Number(value)) ? '—' : `${Number(value) < 0 ? '−' : ''}%${Math.abs(Number(value)).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
-const CHANNEL = { kamyon: 'Kamyon', drone: 'Drone', aktarma: 'Aktarma' };
+const CHANNEL = { kamyon: 'Kamyon', transit: 'Transit', drone: 'Drone', aktarma: 'Aktarma' };
 const PARTS = [ ['Mal bedeli', 'goods', 'var(--container-blue)'], ['Yakıt', 'fuel', 'var(--warn)'], ['Sürücü', 'driver', 'var(--violet)'], ['Yıpranma', 'wear', 'var(--text-3)'], ['Drone', 'drone', 'var(--container-rust)'], ['Kalan kâr', 'profit', 'var(--ok)'] ];
 
 export default function ProfitView() {

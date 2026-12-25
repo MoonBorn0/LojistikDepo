@@ -1,6 +1,7 @@
 // Otomatik satış, sevkiyat, dengeleme ve satın alma
 
 const { pickNearestSource } = require('../orderRules');
+const { scaledAutoSaleIntervalMin } = require('../vanPlan');
 const { sendProblem, receivePurchaseOrder } = require('../enterpriseRoutes');
 
 function register(ctx) {
@@ -18,6 +19,7 @@ function register(ctx) {
     if (typeof req.body.autoDispatch === 'boolean') automationState.autoDispatch = req.body.autoDispatch;
     if (typeof req.body.autoIncidents === 'boolean') automationState.autoIncidents = req.body.autoIncidents;
     if (typeof req.body.autoTruckDispatch === 'boolean') automationState.autoTruckDispatch = req.body.autoTruckDispatch;
+    if (typeof req.body.autoVanDispatch === 'boolean') automationState.autoVanDispatch = req.body.autoVanDispatch;
     if (typeof req.body.autoProcurement === 'boolean') automationState.autoProcurement = req.body.autoProcurement;
     const state = getAutomationState();
     io.emit('automation', state);
@@ -36,7 +38,7 @@ function register(ctx) {
 
   app.post('/api/simulation/demo', authenticateToken, authorizeAdmin, async (req, res) => {
     try {
-      const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
+      const warehouses = await prisma.warehouse.findMany({ where: { isHub: false }, include: { products: true } });
       const byCity = (city) => warehouses.find(w => w.name.startsWith(city));
       const idleTrucks = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: 'TRUCK' }, orderBy: { id: 'asc' } });
       const results = [];
@@ -104,7 +106,7 @@ function register(ctx) {
     lastStoreSaleAttemptAt = now;
     isSalesRunning = true;
     try {
-      const products = await prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } });
+      const products = await prisma.product.findMany({ where: { quantity: { gt: 0 }, warehouse: { isHub: false } }, include: { warehouse: true } });
       if (products.length > 0) {
         const randomProduct = products[Math.floor(Math.random() * products.length)];
         const saleQty = Math.floor(Math.random() * 5) + 1;
@@ -156,11 +158,12 @@ function register(ctx) {
   }, 1000);
 
   // Otomatik müşteri satışı ve drone kuyruğu
-  const automationState = { autoSales: true, autoDispatch: true, autoTruckDispatch: true, autoIncidents: true, autoProcurement: true, lastSaleAt: null, salesToday: 0 };
+  const automationState = { autoSales: true, autoDispatch: true, autoTruckDispatch: true, autoVanDispatch: true, autoIncidents: true, autoProcurement: true, lastSaleAt: null, salesToday: 0 };
   const automatedOrderNumbers = new Set();
   let isAutomatedSaleRunning = false;
   let isDroneDispatchRunning = false;
   let lastAutomatedSaleAttemptAt = 0;
+  let lastCustomerCount = 9;
   const dispatchingDroneOrderIds = new Set();
   const getAutomationState = () => ({ ...automationState });
 
@@ -198,7 +201,7 @@ function register(ctx) {
       let mission = nearby ? await tryLaunchDroneDelivery(order, source) : null;
       const sku = truckOrderItems(order)[0]?.sku;
       if (!mission && sku) {
-        const stock = await prisma.product.findMany({ where: { sku, quantity: { gt: 0 } }, include: { warehouse: true } });
+        const stock = await prisma.product.findMany({ where: { sku, quantity: { gt: 0 }, warehouse: { isHub: false } }, include: { warehouse: true } });
         for (const { warehouse } of stock) {
           if (warehouse.id === source.id || !isDroneSuitableFrom(order, warehouse)) continue;
           const promisedSimAt = !nearby && order.simAt ? promiseFor(order, 'DRONE', order.simAt) : order.promisedSimAt;
@@ -206,13 +209,12 @@ function register(ctx) {
           if (mission) break;
         }
       }
-      if (!mission && !nearby) mission = await tryLaunchHubDelivery(order, source);
       const where = { id: order.id, assignedVehicleId: null, status: 'DAGITIMDA' };
       if (mission) {
         await prisma.customerOrder.updateMany({ where, data: { assignedVehicleId: mission.drone?.id ?? mission.vehicle.id } });
         if (mission.drone) io.emit('drone_assigned', { vehiclePlate: mission.drone.plate, orderNumber: order.orderNumber, customerName: order.customer.name });
       } else if (!nearby && isDeliveryHour()) {
-        await prisma.customerOrder.updateMany({ where, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI', promisedSimAt: order.simAt ? promiseFor(order, 'TRUCK', order.simAt) : order.promisedSimAt } });
+        await prisma.customerOrder.updateMany({ where, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI', promisedSimAt: order.simAt ? promiseFor({ ...order, source }, 'TRUCK', order.simAt) : order.promisedSimAt } });
         order.status = 'BEKLIYOR';
       } else return null;
       io.emit('data_changed');
@@ -222,11 +224,16 @@ function register(ctx) {
 
   async function runAutomaticSale() {
     if (!automationState.autoSales || ctx.simulationSpeed === 0 || isAutomatedSaleRunning) return;
-    if (simNow().getTime() - lastAutomatedSaleAttemptAt < AUTO_SALE_EVERY_SIM_MIN * 60000) return;
+    const intervalMin = scaledAutoSaleIntervalMin(lastCustomerCount, AUTO_SALE_EVERY_SIM_MIN);
+    if (simNow().getTime() - lastAutomatedSaleAttemptAt < intervalMin * 60000) return;
     lastAutomatedSaleAttemptAt = simNow().getTime();
     isAutomatedSaleRunning = true;
     try {
-      const [customers, products] = await Promise.all([prisma.customer.findMany(), prisma.product.findMany({ where: { quantity: { gt: 0 } }, include: { warehouse: true } })]);
+      const [customers, products] = await Promise.all([
+        prisma.customer.findMany(),
+        prisma.product.findMany({ where: { quantity: { gt: 0 }, warehouse: { isHub: false } }, include: { warehouse: true } })
+      ]);
+      if (customers.length > 0) lastCustomerCount = customers.length;
       const pool = products.flatMap(product => customers.map(customer => ({ customer, product })));
       if (!pool.length) return;
       const selected = pool[Math.floor(Math.random() * pool.length)];
@@ -264,13 +271,35 @@ function register(ctx) {
     if (!isDeliveryHour() || !automationState.autoDispatch || ctx.simulationSpeed === 0 || isDroneDispatchRunning) return;
     isDroneDispatchRunning = true;
     try {
-      const orders = await prisma.customerOrder.findMany({ where: { status: 'DAGITIMDA', assignedVehicleId: null }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
+      const orders = await prisma.customerOrder.findMany({
+        where: { status: { in: ['BEKLIYOR', 'DAGITIMDA'] }, assignedVehicleId: null },
+        include: { customer: true }
+      });
+      // En eski söz verilen sipariş önce
+      orders.sort((a, b) => {
+        const aDue = a.promisedSimAt != null ? new Date(a.promisedSimAt).getTime() : Infinity;
+        const bDue = b.promisedSimAt != null ? new Date(b.promisedSimAt).getTime() : Infinity;
+        if (aDue !== bDue) return aDue - bDue;
+        return new Date(a.createdAt) - new Date(b.createdAt);
+      });
       for (const order of orders) {
         if (!isDeliveryHour()) break;
         const sourceId = orderSourceId(order);
-        if (!sourceId || orderRequiresCold(order) || order.totalWeight > DRONE_MAX_PAYLOAD_KG) continue;
+        if (!sourceId || orderRequiresCold(order) || Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) continue;
         const source = await prisma.warehouse.findUnique({ where: { id: sourceId } });
-        if (source) await dispatchDroneOrder(order, source);
+        if (!source || source.isHub) continue;
+        if (order.status === 'BEKLIYOR') {
+          if (!isDroneSuitableFrom(order, source)) continue;
+          const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });
+          if (existing) continue;
+          const mission = await tryLaunchDroneDelivery(order, source);
+          if (mission) {
+            io.emit('drone_assigned', { vehiclePlate: mission.drone.plate, orderNumber: order.orderNumber, customerName: order.customer.name });
+            io.emit('data_changed');
+          }
+          continue;
+        }
+        await dispatchDroneOrder(order, source);
       }
     } catch (error) { console.error('Drone dağıtıcı hatası:', error.message); } finally { isDroneDispatchRunning = false; }
   }
@@ -279,8 +308,8 @@ function register(ctx) {
 
   // 2. YAPAY ZEKA OTONOM TRANSFER YÖNETİCİSİ (Akıllı Stok Dengeleme & Kısmi İkmal Algoritması)
   async function runAutonomousBalancing() {
-    const warehouses = await prisma.warehouse.findMany({ include: { products: true } });
-    const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: { not: 'DRONE' } } });
+    const warehouses = await prisma.warehouse.findMany({ where: { isHub: false }, include: { products: true } });
+    const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: 'TRUCK' } });
     if (vehicles.length === 0) return { status: 'NO_VEHICLES', message: 'Boşta araç bulunamadı.' };
 
     const actions = [];

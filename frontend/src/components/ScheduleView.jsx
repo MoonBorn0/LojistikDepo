@@ -11,6 +11,7 @@ const DAY_MS = 24 * 3600000;
 const TYPE_TABS = [
   { key: 'ALL', label: 'Tümü' },
   { key: 'TRUCK', label: 'Kamyon' },
+  { key: 'VAN', label: 'Transit' },
   { key: 'PLANE', label: 'Uçak' },
   { key: 'DRONE', label: 'Drone' }
 ];
@@ -19,6 +20,7 @@ const HOURS = Array.from({ length: 13 }, (_, idx) => idx * 2);
 
 const KIND_LABEL = {
   SEFER: 'Sefer',
+  YUKLEME: 'Depodan yükleme',
   DONUS: 'Depoya dönüş',
   MOLA: 'Mola',
   DINLENME: 'Günlük dinlenme',
@@ -63,6 +65,7 @@ function fmtInt(value) {
 function modeColorVar(type) {
   if (type === 'PLANE') return 'var(--mode-plane)';
   if (type === 'DRONE') return 'var(--mode-drone)';
+  if (type === 'VAN') return 'var(--mode-van)';
   return 'var(--mode-truck)';
 }
 
@@ -73,6 +76,7 @@ function isThinKind(kind) {
 function barClassName(seg, isSelected) {
   const classes = ['sched-bar'];
   if (seg.kind === 'DONUS') classes.push('is-return');
+  if (seg.kind === 'YUKLEME') classes.push('is-loading');
   if (isThinKind(seg.kind)) classes.push('is-thin');
   if (seg.kind === 'MOLA' || seg.kind === 'DINLENME') classes.push('is-rest');
   if (seg.kind === 'YAKIT') classes.push('is-fuel');
@@ -97,6 +101,13 @@ function vehicleStateMeta(vehicle, liveNowMs, isViewingToday) {
       if (activeOverlay.kind === 'DINLENME') return { text: 'Dinleniyor', cls: 'is-warn' };
       if (activeOverlay.kind === 'MOLA') return { text: 'Molada', cls: 'is-warn' };
     }
+    const activeLoading = vehicle.segments.find(seg => {
+      if (seg.kind !== 'YUKLEME') return false;
+      const s = Date.parse(seg.start);
+      const e = Date.parse(seg.end);
+      return Number.isFinite(s) && Number.isFinite(e) && liveNowMs >= s && liveNowMs <= e;
+    });
+    if (activeLoading) return { text: 'Depodan yüklüyor', cls: 'is-road' };
   }
 
   if (vehicle.status === 'Bakımda') return { text: 'Bakımda', cls: 'is-crit' };
@@ -459,12 +470,20 @@ export default function ScheduleView() {
                   Kamyon
                 </span>
                 <span className="sched-legend-item">
+                  <span className="sched-swatch sched-swatch-van" aria-hidden="true" />
+                  Transit
+                </span>
+                <span className="sched-legend-item">
                   <span className="sched-swatch sched-swatch-plane" aria-hidden="true" />
                   Uçak
                 </span>
                 <span className="sched-legend-item">
                   <span className="sched-swatch sched-swatch-drone" aria-hidden="true" />
                   Drone
+                </span>
+                <span className="sched-legend-item">
+                  <span className="sched-swatch sched-swatch-loading" aria-hidden="true" />
+                  Yükleme
                 </span>
                 <span className="sched-legend-item">
                   <span className="sched-swatch sched-swatch-return" aria-hidden="true" />

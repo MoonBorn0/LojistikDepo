@@ -15,6 +15,7 @@ model Warehouse {
   fixedCost      Float           @default(30000.0) // Sabit açılış/işletme maliyeti (WLP için)
   capacity       Float           @default(10000.0) // Maksimum depolama kapasitesi (kg / koli)
   isOpen         Boolean         @default(true)    // WLP sonucunda açık/kapalı durumu
+  isHub          Boolean         @default(false)   // Şehir içi dağıtım merkezi (stok ve raf barındırmaz)
   products       Product[]
   deliveries     Delivery[]
   zones          Zone[]
@@ -99,6 +100,7 @@ model Vehicle {
   fuelLiters    Float     @default(600.0) // Kamyon deposundaki yakıt, litre (diğer araçlarda kullanılmaz)
   tankCapacityL Float     @default(600.0) // Kamyon yakıt deposu hacmi, litre
   refrigerated Boolean    @default(false) // Frigorifik (soğutmalı) araç
+  homeWarehouseId Int?                    // Aracın bağlı olduğu depo veya dağıtım merkezi kimliği
   deliveries   Delivery[]
 
   @@index([status])
@@ -124,6 +126,7 @@ model Delivery {
   pointsPerStep Int       @default(1)
   isFlight      Boolean   @default(false)
   isReturn      Boolean   @default(false) // Kamyonun son müşteri durağından en yakın depoya boş dönüşü
+  isLoading     Boolean   @default(false) // Transitin ana depodan yük alma etabı
   orderId       Int?      // Aktarma merkezi seferinde taşınan müşteri siparişi
   customerId    Int?      // Kamyonla müşteri dağıtımı: bu durakta teslim edilen müşteri (warehouseId çıkış deposudur)
   returnRequestId Int?    // İade alım durağı: bu durakta müşteriden alınan iade

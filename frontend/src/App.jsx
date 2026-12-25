@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins } from 'lucide-react';
+import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
-import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
+import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import { SESSION_EXPIRED } from './session';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -19,6 +19,7 @@ const DriverMobileView = React.lazy(() => import('./components/DriverMobileView'
 const EnterpriseERPView = React.lazy(() => import('./components/EnterpriseERPView'));
 const CargoView = React.lazy(() => import('./components/CargoView'));
 const DroneOpsView = React.lazy(() => import('./components/DroneOpsView'));
+const CityDeliveryView = React.lazy(() => import('./components/CityDeliveryView'));
 const TrackOrderView = React.lazy(() => import('./components/TrackOrderView'));
 const DailyReportView = React.lazy(() => import('./components/DailyReportView'));
 const ScheduleView = React.lazy(() => import('./components/ScheduleView'));
@@ -51,8 +52,9 @@ const NAV = [
   { title: 'Operasyon', items: [
     { to: '/', label: 'Genel bakış', icon: LayoutDashboard, end: true },
     { to: '/map', label: 'Canlı harita', icon: MapIcon },
-    { to: '/cargo', label: 'Dorse yükleri', icon: Container },
+    { to: '/cargo', label: 'Araç yükleri', icon: Container },
     { to: '/drones', label: 'Drone operasyonu', icon: Plane },
+    { to: '/city', label: 'Şehir içi dağıtım', icon: Van },
     { to: '/schedule', label: 'Sefer çizelgesi', icon: CalendarClock },
     { to: '/alerts', label: 'Uyarılar', icon: Bell },
     { to: '/report', label: 'Günlük rapor', icon: FileText },
@@ -171,7 +173,15 @@ function App() {
     // Yeni rotalar haritada görünür; her sefer için ayrıca bildirim gösterilmez
     const handleRouteStarted = (data) => {
       if (data.vehicleId && data.route) {
-        setActiveRoutes(prev => ({ ...prev, [data.vehicleId]: { positions: data.route, isFlight: data.isFlight, isDrone: data.isDrone } }));
+        setActiveRoutes(prev => ({
+          ...prev,
+          [data.vehicleId]: {
+            positions: data.route,
+            isFlight: data.isFlight,
+            isDrone: data.isDrone,
+            isVan: data.isVan
+          }
+        }));
       }
     };
 
@@ -180,7 +190,15 @@ function App() {
     };
 
     const handleRouteRerouted = (data) => {
-      setActiveRoutes(prev => ({ ...prev, [data.vehicleId]: { positions: data.route, oldPositions: data.oldRoute, isFlight: false } }));
+      setActiveRoutes(prev => ({
+        ...prev,
+        [data.vehicleId]: {
+          positions: data.route,
+          oldPositions: data.oldRoute,
+          isFlight: false,
+          isVan: Boolean(prev[data.vehicleId]?.isVan)
+        }
+      }));
       toast('Kapalı yol nedeniyle bir araç yeniden rotalandı. Eski rota gri kesik çizgiyle gösteriliyor.', { duration: 6000 });
     };
 
@@ -396,6 +414,7 @@ function App() {
                 <Route path="/backups" element={<BackupsView />} />
                 <Route path="/track/:orderNumber" element={<TrackOrderView />} />
                 <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
+                <Route path="/city" element={<CityDeliveryView activeRoutes={activeRoutes} />} />
                 <Route path="/inventory" element={<Inventory role={role} />} />
                 <Route path="/alerts" element={<Alerts />} />
                 <Route path="/warehouse/:id" element={<WarehouseDetail />} />
@@ -483,6 +502,8 @@ function LiveMap({ activeRoutes }) {
   };
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [hubs, setHubs] = useState([]);
+  const [showHubs, setShowHubs] = useState(true);
   const [fetchedRoutes, setFetchedRoutes] = useState({});
   const [simSpeed, setSimSpeed] = useState(1);
   const [syncingClock, setSyncingClock] = useState(false);
@@ -490,7 +511,7 @@ function LiveMap({ activeRoutes }) {
   const [closeMode, setCloseMode] = useState(false);
   const [noFlyZones, setNoFlyZones] = useState([]);
   const [noFlyMode, setNoFlyMode] = useState(false);
-  const [visibleTypes, setVisibleTypes] = useState({ TRUCK: true, PLANE: true, DRONE: true });
+  const [visibleTypes, setVisibleTypes] = useState({ TRUCK: true, VAN: true, PLANE: true, DRONE: true });
   const [droneDeliveries, setDroneDeliveries] = useState([]);
   const [dronePanelOpen, setDronePanelOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -596,12 +617,30 @@ function LiveMap({ activeRoutes }) {
   const repairVehicle = (vehicleId) => runAdminAction(() => adminPost(`/api/vehicles/${vehicleId}/repair`), 'Onarım kaydediliyor...');
 
   useEffect(() => {
-    fetch(`${API_URL}/api/vehicles`).then(res => res.json()).then(data => setVehicles(data));
-    fetch(`${API_URL}/api/warehouses`).then(res => res.json()).then(data => setWarehouses(data));
+    let cancelled = false;
+    let hubTimer;
+    const authHeader = () => {
+      const t = localStorage.getItem('token');
+      return t ? { Authorization: `Bearer ${t}` } : undefined;
+    };
+    const loadHubs = () => {
+      fetch(`${API_URL}/api/hubs`, { headers: authHeader() })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => { if (!cancelled && Array.isArray(data)) setHubs(data); })
+        .catch(() => {});
+    };
+    const scheduleHubs = () => {
+      clearTimeout(hubTimer);
+      hubTimer = setTimeout(loadHubs, 1500);
+    };
+
+    fetch(`${API_URL}/api/vehicles`).then(res => (res.ok ? res.json() : null)).then(data => { if (!cancelled && Array.isArray(data)) setVehicles(data); }).catch(() => {});
+    fetch(`${API_URL}/api/warehouses`).then(res => (res.ok ? res.json() : null)).then(data => { if (!cancelled && Array.isArray(data)) setWarehouses(data); }).catch(() => {});
+    loadHubs();
     fetch(`${API_URL}/api/active-routes`)
-      .then(res => res.json())
+      .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (data && typeof data === 'object') setFetchedRoutes(data);
+        if (!cancelled && data && typeof data === 'object') setFetchedRoutes(data);
       })
       .catch(() => {});
 
@@ -610,20 +649,48 @@ function LiveMap({ activeRoutes }) {
     };
 
     socket.on('location_updated', handleLocationUpdate);
-    return () => { socket.off('location_updated', handleLocationUpdate); };
+    socket.on('data_changed', scheduleHubs);
+    socket.on('van_dispatch', scheduleHubs);
+    socket.on('hub_arrival', scheduleHubs);
+    return () => {
+      cancelled = true;
+      clearTimeout(hubTimer);
+      socket.off('location_updated', handleLocationUpdate);
+      socket.off('data_changed', scheduleHubs);
+      socket.off('van_dispatch', scheduleHubs);
+      socket.off('hub_arrival', scheduleHubs);
+    };
   }, []);
 
   const toggleType = (type) => setVisibleTypes(prev => ({ ...prev, [type]: !prev[type] }));
-  const vehicleType = (v) => (v.type === 'PLANE' ? 'PLANE' : v.type === 'DRONE' ? 'DRONE' : 'TRUCK');
-  const routeType = (route) => (route.isDrone ? 'DRONE' : route.isFlight ? 'PLANE' : 'TRUCK');
+  const vehicleType = (v) => (
+    v.type === 'PLANE' ? 'PLANE'
+      : v.type === 'DRONE' ? 'DRONE'
+        : v.type === 'VAN' ? 'VAN'
+          : 'TRUCK'
+  );
+  const routeType = (route) => (
+    route.isDrone ? 'DRONE'
+      : route.isFlight ? 'PLANE'
+        : route.isVan ? 'VAN'
+          : 'TRUCK'
+  );
 
   const displayedRoutes = { ...fetchedRoutes, ...(activeRoutes || {}) };
   const incidentByVehicle = new Map(incidents.map(row => [row.vehicleId, row]));
-  const onMap = vehicles.filter(v => incidentByVehicle.has(v.id) || v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Bakımda');
+  const isMovingStatus = (s) => s === 'Transferde' || s === 'Yolda' || s === 'Dağıtımda' || s === 'Depodan yüklüyor' || s === 'Yükleniyor';
+  const onMap = vehicles.filter(v => incidentByVehicle.has(v.id) || isMovingStatus(v.status) || v.status === 'Bakımda');
   const idleDrones = vehicles.filter(v => v.type === 'DRONE' && v.status === 'Boşta' && v.latitude != null && v.longitude != null);
   const countBy = (type) => onMap.filter(v => vehicleType(v) === type && v.status !== 'Bakımda').length;
   const activeDroneCount = countBy('DRONE');
   const visibleOnMap = onMap.filter(v => visibleTypes[vehicleType(v)]);
+  const hubVanStats = (hub) => {
+    const liveVans = vehicles.filter(v => v.type === 'VAN' && v.homeWarehouseId != null && Number(v.homeWarehouseId) === Number(hub.id));
+    const list = liveVans.length > 0 ? liveVans : (Array.isArray(hub.vans) ? hub.vans : []);
+    const outCount = list.filter(v => v.status === 'Transferde' || v.status === 'Yolda' || v.status === 'Dağıtımda' || v.status === 'Depodan yüklüyor' || v.status === 'Yükleniyor').length;
+    const idleCount = list.filter(v => v.status !== 'Transferde' && v.status !== 'Yolda' && v.status !== 'Dağıtımda' && v.status !== 'Depodan yüklüyor' && v.status !== 'Yükleniyor' && v.status !== 'Bakımda').length;
+    return { idleCount, outCount };
+  };
 
   const changeSpeed = async (speed) => {
     const res = await fetch(`${API_URL}/api/simulation/speed`, {
@@ -837,6 +904,15 @@ function LiveMap({ activeRoutes }) {
           </button>
           <button
             type="button"
+            className={`btn btn-sm ${visibleTypes.VAN ? 'is-active' : ''}`}
+            aria-pressed={visibleTypes.VAN}
+            onClick={() => toggleType('VAN')}
+          >
+            <span className="mode mode-van" aria-hidden="true" />
+            Transit · {countBy('VAN')}
+          </button>
+          <button
+            type="button"
             className={`btn btn-sm ${visibleTypes.PLANE ? 'is-active' : ''}`}
             aria-pressed={visibleTypes.PLANE}
             onClick={() => toggleType('PLANE')}
@@ -858,6 +934,14 @@ function LiveMap({ activeRoutes }) {
               {activeDroneCount} uçuşta / {idleDrones.length} depoda
             </span>
           </span>
+          <button
+            type="button"
+            className={`btn btn-sm ${showHubs ? 'is-active' : ''}`}
+            aria-pressed={showHubs}
+            onClick={() => setShowHubs(s => !s)}
+          >
+            Dağıtım merkezleri{hubs.length > 0 ? ` · ${hubs.length}` : ''}
+          </button>
           <span
             aria-hidden="true"
             style={{ width: '1px', height: '18px', background: 'var(--line)', margin: '0 2px', flexShrink: 0 }}
@@ -929,6 +1013,32 @@ function LiveMap({ activeRoutes }) {
               </Popup>
             </Marker>
           ))}
+          {showHubs && hubs
+            .filter(h => h && h.latitude != null && h.longitude != null && Number.isFinite(Number(h.latitude)) && Number.isFinite(Number(h.longitude)))
+            .map(h => {
+              const { idleCount, outCount } = hubVanStats(h);
+              const waitingCount = Array.isArray(h.waiting) ? h.waiting.length : 0;
+              const lateCount = h.lateWaiting != null && Number.isFinite(Number(h.lateWaiting)) ? Number(h.lateWaiting) : 0;
+              return (
+                <Marker
+                  key={`hub-${h.id}`}
+                  position={[Number(h.latitude), Number(h.longitude)]}
+                  icon={hubIcon(h.city || h.name, { showLabel: true, idleCount: visibleTypes.VAN ? idleCount : 0 })}
+                  zIndexOffset={80}
+                >
+                  <Popup>
+                    <strong>{h.name || `${h.city || 'Şehir'} Dağıtım Merkezi`}</strong>
+                    <div style={{ marginTop: '4px' }}>
+                      Bekleyen paket: {waitingCount}{lateCount > 0 ? ` (${lateCount} geciken)` : ''}
+                    </div>
+                    <div>Transit: {idleCount} merkezde · {outCount} yolda</div>
+                    <div style={{ marginTop: '6px' }}>
+                      <Link to="/city">Şehir içi dağıtımı aç</Link>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
           {visibleTypes.DRONE && idleDrones.map(v => (
             <Marker key={v.id} position={[v.latitude, v.longitude]} icon={idleDroneIcon()} opacity={0.8} zIndexOffset={100}>
               <Popup>
@@ -959,8 +1069,16 @@ function LiveMap({ activeRoutes }) {
                   <strong>Kalan: {Math.ceil(incident.remainingH * 60)} dk</strong>
                 </div>}
                 <div>{v.type === 'PLANE' ? 'Pilot' : 'Sürücü'}: {v.driverName}</div>
+                {(v.type === 'TRUCK' || v.type === 'VAN' || !v.type) && v.fuelLiters != null && Number.isFinite(Number(v.fuelLiters)) && (
+                  <div>
+                    Yakıt: {Math.round(Number(v.fuelLiters)).toLocaleString('tr-TR')}
+                    {v.tankCapacityL != null && Number.isFinite(Number(v.tankCapacityL))
+                      ? ` / ${Math.round(Number(v.tankCapacityL)).toLocaleString('tr-TR')}`
+                      : ''} L
+                  </div>
+                )}
                 {v.weather && <div>Hava: {v.weather}</div>}
-                {v.status === 'Transferde' && v.type !== 'PLANE' && v.type !== 'DRONE' && (
+                {v.status === 'Transferde' && (v.type === 'TRUCK' || !v.type) && (
                   <button type="button" className="btn btn-sm btn-danger" style={{ marginTop: '8px' }} onClick={() => reportBreakdown(v.id)}>Arıza bildir</button>
                 )}
                 {v.status === 'Bakımda' && (
@@ -1240,9 +1358,9 @@ function Inventory({ role }) {
                   <label htmlFor="tr-veh">Araç</label>
                   <select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}>
                     <option value="">Seçin</option>
-                    {vehicles.filter(v => (v.status === 'Boşta' || v.status === 'Dinleniyor') && v.type !== 'DRONE').map(v => {
+                    {vehicles.filter(v => (v.status === 'Boşta' || v.status === 'Dinleniyor') && v.type !== 'DRONE' && v.type !== 'VAN').map(v => {
                       const h = hoursByVehicle.get(String(v.id));
-                      const isTruck = v.type !== 'PLANE' && v.type !== 'DRONE';
+                      const isTruck = v.type === 'TRUCK' || !v.type;
                       const isResting = v.status === 'Dinleniyor' || h?.status === 'Dinleniyor' || h?.restType === 'GUNLUK' || h?.restType === 'MOLA';
                       const hourSuffix = isResting
                         ? ' · dinlenmede'
@@ -1436,7 +1554,7 @@ function Alerts() {
       setFuelWarnings(
         list.filter(item =>
           item &&
-          (item.type === 'TRUCK' || !item.type) &&
+          (item.type === 'TRUCK' || item.type === 'VAN' || !item.type) &&
           !item.refueling &&
           item.fuelPct !== null &&
           item.fuelPct !== undefined &&
@@ -1545,7 +1663,7 @@ function Alerts() {
                   dorse sıcaklığı <strong style={{ color: 'var(--crit)' }}>{formatTemp(c.tempC)} °C</strong> · sınır {formatBound(c.minC ?? 2)}–{formatBound(c.maxC ?? 8)} °C
                 </span>
               </div>
-              <Link to="/cargo" className="btn btn-sm">Dorse yüklerinde aç</Link>
+              <Link to="/cargo" className="btn btn-sm">Araç yüklerinde aç</Link>
             </div>
           ))}
         </div>

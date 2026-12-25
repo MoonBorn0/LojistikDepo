@@ -173,7 +173,7 @@ async function planTransfers({ prisma, simNow }, distance) {
   const today = Date.parse(trDay.format(generatedAt));
   const days = Array.from({ length: 28 }, (_, index) => new Date(today - (27 - index) * 86400000).toISOString().slice(0, 10));
   const [products, history] = await Promise.all([
-    prisma.product.findMany({ include: { warehouse: true }, orderBy: { id: 'asc' } }),
+    prisma.product.findMany({ where: { warehouse: { isHub: false } }, include: { warehouse: true }, orderBy: { id: 'asc' } }),
     prisma.demandDaily.findMany({ where: { day: { gte: days[0], lte: days[27] } } })
   ]);
   const series = new Map(products.map(product => {
@@ -252,7 +252,7 @@ function register(ctx) {
         prisma.vehicle.findMany({ where: {
           type: 'TRUCK', status: 'Boşta', restType: null, ...(product.requiresCold ? { refrigerated: true } : {})
         } }),
-        prisma.warehouse.findMany({ where: { id: { not: fromWarehouseId } }, select: { latitude: true, longitude: true } })
+        prisma.warehouse.findMany({ where: { id: { not: fromWarehouseId }, isHub: false }, select: { latitude: true, longitude: true } })
       ]);
       const candidate = trucks.filter(vehicle => (vehicle.capacity || 5000) >= quantity * (product.weight || 2))
         .map(vehicle => ({ vehicle, km: distance(vehicle, product.warehouse) }))

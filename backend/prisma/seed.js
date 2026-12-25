@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const fs = require('fs');
 const path = require('path');
+const { ensureCityFleet } = require('../cityFleet');
 const prisma = new PrismaClient();
 // Satış fiyatları (₺); kârlılık ve ciro hesapları bunları kullanır
 const PRICES = { 'LPT-001': 45000, 'GPU-009': 95000, 'MNT-001': 18000, 'KBD-002': 2500, 'CLD-004': 450, 'AUT-005': 1200, 'PWR-008': 8500 };
@@ -660,7 +661,8 @@ async function main() {
     }
   });
 
-  console.log('✅ Tüm örnek veriler başarıyla oluşturuldu! (7 Depo için 2D Raf Planları, 9 Mağaza Siparişi, Araçlar ve Stoklar)');
+  await ensureCityFleet(prisma);
+  console.log('✅ Tüm örnek veriler başarıyla oluşturuldu! (7 Depo, 7 Dağıtım Merkezi, 2D Raf Planları, 27 Müşteri, Araçlar ve Stoklar)');
 }
 
 main()

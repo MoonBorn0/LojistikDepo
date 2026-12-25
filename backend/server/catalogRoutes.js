@@ -29,7 +29,8 @@ function register(ctx) {
             routes[d.vehicleId] = {
               positions: sampled.map(c => [c[1], c[0]]),
               isFlight: d.isFlight,
-              isDrone: d.vehicle.type === 'DRONE'
+              isDrone: d.vehicle.type === 'DRONE',
+              isVan: d.vehicle.type === 'VAN'
             };
           } catch {
             // parse error
@@ -46,7 +47,7 @@ function register(ctx) {
   app.get('/api/dashboard-stats', async (req, res) => {
     try {
       const [warehouses, logs, vehicles, fuelAgg, salesAgg, movementByProd] = await Promise.all([
-        prisma.warehouse.findMany({ include: { products: true } }),
+        prisma.warehouse.findMany({ where: { isHub: false }, include: { products: true } }),
         prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 15 }),
         prisma.vehicle.findMany(),
         prisma.delivery.aggregate({ _sum: { fuelCost: true } }),
@@ -137,6 +138,7 @@ function register(ctx) {
   app.get('/api/warehouses', async (req, res) => {
     try {
       const warehouses = await prisma.warehouse.findMany({
+        where: { isHub: false },
         include: { products: true, deliveries: activeDeliveriesInclude }
       });
       res.json(warehouses);
@@ -204,6 +206,24 @@ function register(ctx) {
       });
       const anchor = allTripDeliveries.find(d => d.status === 'Yolda' || d.status === 'Sırada') || allTripDeliveries[allTripDeliveries.length - 1];
       const trip = anchor ? allTripDeliveries.filter(d => Math.abs(new Date(d.createdAt).getTime() - new Date(anchor.createdAt).getTime()) <= 10000) : [];
+      // Aynı yere arka arkaya bırakılan siparişler tek duraktır
+      const stopNumbers = new Map();
+      let stopCount = 0;
+      let lastPlace = null;
+      for (const d of trip) {
+        const place = d.customerId ? `m${d.customerId}` : `d${d.warehouseId}`;
+        if (!d.isLoading && place !== lastPlace) { stopCount += 1; lastPlace = place; }
+        stopNumbers.set(d.id, Math.max(1, stopCount));
+      }
+      const mergeStops = list => [...list.reduce((map, item) => {
+        const same = map.get(item.stop);
+        if (!same) return map.set(item.stop, { ...item });
+        for (const key of ['quantity', 'boxCount', 'weightKg']) if (item[key] != null) same[key] = Number(((same[key] || 0) + item[key]).toFixed(1));
+        same.productName = [...new Set(`${same.productName}, ${item.productName}`.split(', '))].join(', ');
+        same.requiresCold = same.requiresCold || item.requiresCold;
+        if (item.status === 'Yolda') same.status = 'Yolda';
+        return map;
+      }, new Map()).values()];
       const deliveries = trip.filter(d => d.status === 'Yolda' || d.status === 'Sırada');
       const customerIds = [...new Set(trip.map(d => d.customerId).filter(Boolean))];
       const customers = customerIds.length ? await prisma.customer.findMany({ where: { id: { in: customerIds } } }) : [];
@@ -221,12 +241,12 @@ function register(ctx) {
       const tripBoxes = tripWithProduct.reduce((sum, d) => sum + Math.ceil(d.quantity / unitsPerBoxFor(d.product)), 0);
       const boxMultiplier = tripBoxes > 80 ? Math.ceil(tripBoxes / 80) : 1;
       const unitsPerBoxById = new Map(tripWithProduct.map(d => [d.id, unitsPerBoxFor(d.product) * boxMultiplier]));
-      const completedStops = trip.filter(d => d.status === 'Tamamlandı').map((d, i) => ({
-        stop: trip.findIndex(x => x.id === d.id) + 1, deliveryId: d.id, warehouseName: customerById.get(d.customerId)?.name || d.warehouse.name, customerName: customerById.get(d.customerId)?.name || null, productName: d.product?.name || 'Ürün',
-        quantity: d.quantity || 0, boxCount: d.product ? Math.ceil((d.quantity || 0) / (unitsPerBoxById.get(d.id) || unitsPerBoxFor(d.product))) : 0, arrivedAt: d.arrivedAt
-      }));
+      const completedStops = mergeStops(trip.filter(d => d.status === 'Tamamlandı').map((d, i) => ({
+        stop: stopNumbers.get(d.id), deliveryId: d.id, warehouseName: customerById.get(d.customerId)?.name || d.warehouse.name, customerName: customerById.get(d.customerId)?.name || null, productName: d.product?.name || 'Ürün',
+        quantity: d.quantity || 0, boxCount: d.product ? Math.ceil((d.quantity || 0) / (unitsPerBoxById.get(d.id) || unitsPerBoxFor(d.product))) : (d.quantity || 0), arrivedAt: d.arrivedAt
+      })));
       const pickupDeliveries = deliveries.filter(d => d.returnRequestId);
-      const activeDeliveries = deliveries.filter(d => !d.returnRequestId && (d.product || d.customerId) && d.quantity > 0);
+      const activeDeliveries = deliveries.filter(d => !d.returnRequestId && !d.isLoading && (d.product || d.customerId || d.orderId) && d.quantity > 0);
       const initialBoxes = activeDeliveries.map(d => ({
         delivery: d,
         product: d.product,
@@ -236,16 +256,19 @@ function register(ctx) {
         unitVolume: Number(d.product?.volume) > 0 ? Number(d.product.volume) : 0.05,
         unitsPerBox: d.product ? unitsPerBoxById.get(d.id) : 1
       }));
+      const cargoBox = vehicle.type === 'VAN'
+        ? { lengthCm: 340, widthCm: 175, heightCm: 185 }
+        : { lengthCm: 1360, widthCm: 245, heightCm: 270 };
+      const maxWeightKg = vehicle.capacity || (vehicle.type === 'VAN' ? 1200 : 5000);
       const base = {
         vehicle: { id: vehicle.id, plate: vehicle.plate, type: vehicle.type, status: vehicle.status },
-        trailer: { lengthCm: 1360, widthCm: 245, heightCm: 270 },
+        trailer: cargoBox,
         stops: [], completedStops, coldChain: coldChainActiveVehicles.has(vehicleId) ? coldChainState.get(vehicleId) : null
       };
-      if (activeDeliveries.length === 0) return res.json({ ...base, stops: pickupDeliveries.map(d => ({ stop: trip.findIndex(x => x.id === d.id) + 1, deliveryId: d.id, isPickup: true, customerName: customerById.get(d.customerId)?.name || null, boxCount: 0, quantity: d.quantity || 0 })), packing: null });
+      if (activeDeliveries.length === 0) return res.json({ ...base, stops: pickupDeliveries.map(d => ({ stop: stopNumbers.get(d.id), deliveryId: d.id, isPickup: true, customerName: customerById.get(d.customerId)?.name || null, boxCount: 0, quantity: d.quantity || 0 })), packing: null });
 
 
       const items = initialBoxes.map((x) => {
-        const stopIndex = trip.findIndex(d => d.id === x.delivery.id);
         const boxCount = Math.ceil(x.delivery.quantity / x.unitsPerBox);
         const volumePerBox = Math.max(0.001, x.unitVolume * x.unitsPerBox);
         const edge = Math.cbrt(volumePerBox * 1000000);
@@ -254,14 +277,14 @@ function register(ctx) {
         const heightCm = Math.max(15, Math.round(edge * 0.8));
         return {
           id: `delivery-${x.delivery.id}`,
-          name: x.product?.name || `${x.customer?.name || 'Müşteri'} siparişi`,
+          name: x.product?.name || `${x.customer?.name || x.delivery.warehouse?.name || 'Müşteri'} siparişi`,
           sku: x.product?.sku || `ORDER-${x.delivery.orderId}`,
           quantity: boxCount,
           lengthCm, widthCm, heightCm,
           weightKg: Math.max(0.1, x.unitWeight * x.unitsPerBox),
           requiresCold: Boolean(x.product?.requiresCold || truckOrderItems(x.order).some(item => item.requiresCold)),
           isFragile: false,
-          destinationStop: stopIndex + 1
+          destinationStop: stopNumbers.get(x.delivery.id)
         };
       });
 
@@ -269,7 +292,7 @@ function register(ctx) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          truck: { lengthCm: 1360, widthCm: 245, heightCm: 270, maxWeightKg: vehicle.capacity || 5000 },
+          truck: { ...cargoBox, maxWeightKg },
           items
         }),
         signal: AbortSignal.timeout(15000)
@@ -281,13 +304,17 @@ function register(ctx) {
       }
       const packing = await packingResponse.json();
       // Yükleme motoru requiresCold alanını geri döndürmüyor; SKU üzerinden yeniden ekle.
-      const coldSkus = new Set(initialBoxes.filter(x => x.product?.requiresCold).map(x => x.product.sku));
+      const coldSkus = new Set(
+        initialBoxes
+          .filter(x => x.product?.requiresCold || truckOrderItems(x.order).some(item => item.requiresCold))
+          .map(x => x.product?.sku || `ORDER-${x.delivery.orderId}`)
+      );
       for (const item of [...(packing.placedItems || []), ...(packing.unplacedItems || [])]) item.requiresCold = coldSkus.has(item.sku);
       res.json({
         ...base,
         completedStops,
-        stops: initialBoxes.map((x) => ({
-          stop: trip.findIndex(d => d.id === x.delivery.id) + 1,
+        stops: mergeStops(initialBoxes.map((x) => ({
+          stop: stopNumbers.get(x.delivery.id),
           deliveryId: x.delivery.id,
           status: x.delivery.status,
           warehouseName: x.customer?.name || x.delivery.warehouse.name,
@@ -297,8 +324,8 @@ function register(ctx) {
           unitsPerBox: x.unitsPerBox,
           boxCount: Math.ceil(x.delivery.quantity / x.unitsPerBox),
           weightKg: Number((x.delivery.quantity * x.unitWeight).toFixed(1)),
-          requiresCold: Boolean(x.product?.requiresCold)
-        })),
+          requiresCold: Boolean(x.product?.requiresCold || truckOrderItems(x.order).some(item => item.requiresCold))
+        }))),
         packing
       });
     } catch (error) {
@@ -318,9 +345,11 @@ function register(ctx) {
         include: { deliveries: { where: { status: { in: ['Yolda', 'Sırada'] } } } },
         orderBy: { plate: 'asc' }
       });
-      const warehouses = await prisma.warehouse.findMany({ select: { id: true, name: true, latitude: true, longitude: true } });
-      const droneWarehouseIds = new Set(drones.map(d => warehouses.map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) })).sort((a, b) => a.km - b.km)[0]?.w.id).filter(Boolean));
-      const weatherByWarehouse = new Map(await Promise.all([...droneWarehouseIds].map(async id => { const w = warehouses.find(x => x.id === id); return [id, await getDroneWeather(w.latitude, w.longitude, id)]; })));
+      const allWarehouses = await prisma.warehouse.findMany({ select: { id: true, name: true, latitude: true, longitude: true, isHub: true } });
+      const warehouses = allWarehouses.filter(w => !w.isHub);
+      const whById = new Map(allWarehouses.map(w => [w.id, w]));
+      const droneWarehouseIds = new Set(drones.map(d => d.homeWarehouseId || allWarehouses.map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) })).sort((a, b) => a.km - b.km)[0]?.w.id).filter(Boolean));
+      const weatherByWarehouse = new Map(await Promise.all([...droneWarehouseIds].map(async id => { const w = whById.get(id); return [id, w ? await getDroneWeather(w.latitude, w.longitude, id) : null]; })));
       const history = await prisma.auditLog.findMany({
         where: { action: 'DRONE_TESLIMAT' },
         orderBy: { id: 'desc' },
@@ -357,19 +386,22 @@ function register(ctx) {
         limits: { maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM },
         drones: drones.map(d => {
           const mission = d.deliveries[0] || null;
-          const home = warehouses
-            .map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) }))
-            .sort((a, b) => a.km - b.km)[0];
+          const home = (d.homeWarehouseId && whById.get(d.homeWarehouseId)) ||
+            allWarehouses
+              .map(w => ({ w, km: calculateHaversineDistance(d.latitude, d.longitude, w.latitude, w.longitude) }))
+              .sort((a, b) => a.km - b.km)[0]?.w || null;
           return {
             id: d.id, plate: d.plate, status: d.status, latitude: d.latitude, longitude: d.longitude,
-            homeWarehouse: mission ? warehouses.find(w => w.id === mission.warehouseId) || null : home?.w || null,
+            homeWarehouse: mission ? whById.get(mission.warehouseId) || null : home,
             batteryPct: Math.round(getDroneBattery(d.id).batteryPct),
             charging: Boolean(ctx.simulationSpeed > 0 && d.status === 'Boşta' && getDroneBattery(d.id).batteryPct < 100),
             mission: mission ? {
               deliveryId: mission.id,
               progressPct: mission.totalSteps ? Math.min(100, Math.round((mission.currentStep / mission.totalSteps) * 100)) : 0,
               distanceKm: mission.distanceKm,
-              phase: mission.currentStep < Math.floor(mission.totalSteps / 2) ? 'Müşteriye gidiyor' : 'Depoya dönüyor'
+              phase: mission.orderId
+                ? (mission.arrivedSimAt ? 'Depoya dönüyor' : 'Müşteriye gidiyor')
+                : (mission.currentStep < Math.floor(mission.totalSteps / 2) ? 'Müşteriye gidiyor' : 'Depoya dönüyor')
             } : null
           };
         }),
@@ -388,6 +420,10 @@ function register(ctx) {
     const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold, category } = req.body;
     try {
       const whId = toPositiveInt(warehouseId, 'depo kimliği (warehouseId)');
+      const targetWh = await prisma.warehouse.findUnique({ where: { id: whId }, select: { id: true, isHub: true } });
+      if (!targetWh || targetWh.isHub) {
+        return sendProblem(res, 400, 'Geçersiz Depo', 'Dağıtım merkezlerine stok eklenemez; yalnızca ana depo seçilebilir.', req);
+      }
       const access = await checkWarehouseAccess(prisma, req.user, whId);
       if (!access.allowed) {
         return sendProblem(res, 403, 'Depo Yetki Kısıtlaması', access.reason, req);

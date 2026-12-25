@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { 
-  Truck, MapPin, CheckCircle2, QrCode, PenTool, RotateCcw, 
+  Truck, Van, MapPin, CheckCircle2, QrCode, PenTool, RotateCcw, 
   Send, ShieldCheck, Clock, Package, AlertTriangle, Smartphone, ChevronRight 
 } from 'lucide-react';
 import { API_URL } from '../config';
@@ -337,7 +337,7 @@ export default function DriverMobileView() {
 
         {/* Araç ve Şoför Durum Rozeti (Sürücüye Atanmış Araç Seçimi) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--surface-2)', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border)' }}>
-          <Truck size={22} color="var(--primary)" />
+          {activeVehicle?.type === 'VAN' ? <Van size={22} color="var(--primary)" /> : <Truck size={22} color="var(--primary)" />}
           <div>
             <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>{activeVehicle?.plate || 'Araç atanmadı'}</div>
             {activeVehicle?.driverName && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -376,7 +376,9 @@ export default function DriverMobileView() {
 
         {!driverHour ? (
           <p className="muted" style={{ fontSize: '0.8125rem' }}>
-            {hoursLoaded ? 'Bu araç için çalışma süresi kaydı bulunmuyor.' : 'Çalışma süresi yükleniyor...'}
+            {activeVehicle?.type === 'VAN'
+              ? 'Çalışma süresi takibi yalnızca kamyonlar için geçerlidir.'
+              : (hoursLoaded ? 'Bu araç için çalışma süresi kaydı bulunmuyor.' : 'Çalışma süresi yükleniyor...')}
           </p>
         ) : (
           <div>
@@ -405,7 +407,7 @@ export default function DriverMobileView() {
                   {restType === 'GUNLUK'
                     ? 'Günlük 9 saat sürüş doldu; 11 saat günlük dinlenme.'
                     : restType === 'YAKIT'
-                      ? 'Kamyon istasyonda yakıt alıyor'
+                      ? 'Araç istasyonda yakıt alıyor'
                       : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
                 </div>
               </div>
@@ -438,7 +440,7 @@ export default function DriverMobileView() {
                     ? (restType === 'GUNLUK'
                       ? 'Günlük dinlenme sürüyor'
                       : restType === 'YAKIT'
-                        ? 'Kamyon istasyonda yakıt alıyor'
+                        ? 'Araç istasyonda yakıt alıyor'
                         : 'Zorunlu mola sürüyor')
                     : `Sonraki zorunlu molaya ${formatHours(remainingContinuousH)} kaldı`}
                 </div>
@@ -549,7 +551,7 @@ export default function DriverMobileView() {
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Sonraki durağı seçebilirsiniz.</p>
                 </div>
               ) : !selectedOrder.canSign ? (
-                <p className="muted">Kamyon müşteriye varınca imza alınabilir.</p>
+                <p className="muted">Araç müşteriye varınca imza alınabilir.</p>
               ) : (
                 <div>
                   {/* 1. ADIM: Barkod / QR Okutma */}

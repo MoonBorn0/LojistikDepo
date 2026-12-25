@@ -23,8 +23,8 @@ function register(ctx) {
   app.get('/api/optimization/wlp', async (req, res) => {
     try {
       const { onlyActive } = req.query;
-      // Varsayılan olarak sadece açık/faal depoları kullanır (böylece olmayan/kapalı depolardan aktarma yapılamaz)
-      const whereClause = onlyActive === 'false' ? {} : { isOpen: true };
+      // Varsayılan olarak sadece açık/faal ana depoları kullanır (dağıtım merkezleri stok barındırmaz)
+      const whereClause = onlyActive === 'false' ? { isHub: false } : { isOpen: true, isHub: false };
       const warehouses = await prisma.warehouse.findMany({ where: whereClause });
       const customers = await prisma.customer.findMany();
 
@@ -352,7 +352,7 @@ function register(ctx) {
       const depotId = req.query.depotId ? parseInt(req.query.depotId) : null;
       const depot = depotId 
         ? await prisma.warehouse.findUnique({ where: { id: depotId } })
-        : await prisma.warehouse.findFirst({ where: { isOpen: true } });
+        : await prisma.warehouse.findFirst({ where: { isOpen: true, isHub: false } });
       const vehicles = await prisma.vehicle.findMany({ where: { type: { notIn: ['DRONE', 'PLANE'] } } }); // CVRP karayolu dağıtımıdır; drone ve uçak hariç
       const customers = await prisma.customer.findMany();
 

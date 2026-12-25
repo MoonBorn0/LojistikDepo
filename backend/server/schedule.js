@@ -71,6 +71,7 @@ function register(ctx) {
             customerId: true,
             status: true,
             isReturn: true,
+            isLoading: true,
             distanceKm: true,
             currentStep: true,
             totalSteps: true,
@@ -132,6 +133,7 @@ function register(ctx) {
 
       const speeds = {
         TRUCK: ctx.VEHICLE_SPEED_KMH?.TRUCK ?? ctx.TRUCK_AVG_SPEED_KMH ?? 70,
+        VAN: ctx.VEHICLE_SPEED_KMH?.VAN ?? ctx.VAN_AVG_SPEED_KMH ?? 40,
         DRONE: ctx.VEHICLE_SPEED_KMH?.DRONE ?? 60,
         PLANE: ctx.VEHICLE_SPEED_KMH?.PLANE ?? 750
       };

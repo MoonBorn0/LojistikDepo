@@ -6,9 +6,9 @@ const { sendProblem } = require('../enterpriseRoutes');
 
 function register(ctx) {
   const {
-    app, prisma, io, TRUCK_AVG_SPEED_KMH, VEHICLE_SPEED_KMH, calculateHaversineDistance, simNow,
-    formatSimTime, simStampLabel, deliveryWindow, nextWindowTime, promiseLabel, customerNotification,
-    driverRuntime, promiseOf
+    app, prisma, io, TRUCK_AVG_SPEED_KMH, VEHICLE_SPEED_KMH, calculateHaversineDistance, isRoadVehicle,
+    simNow, formatSimTime, simStampLabel, deliveryWindow, nextWindowTime, promiseLabel,
+    customerNotification, driverRuntime, promiseOf
   } = ctx;
 
   // Müşteri Siparişleri Listesi
@@ -68,19 +68,30 @@ function register(ctx) {
         include: { vehicle: true, warehouse: true }, orderBy: { id: 'asc' }
       }) : null;
       const deliveries = [...orderLegs, ...(vehicleMission ? [vehicleMission] : [])];
-      const ownTruckStop = deliveries.find(d => d.customerId && d.vehicle?.type === 'TRUCK');
-      const truckTripStops = ownTruckStop ? await prisma.delivery.findMany({
-        where: { vehicleId: ownTruckStop.vehicleId, customerId: { not: null }, createdAt: { gte: new Date(ownTruckStop.createdAt.getTime() - 10000), lte: new Date(ownTruckStop.createdAt.getTime() + 10000) } },
+      const ownRoadStop = deliveries.find(d => d.customerId && isRoadVehicle(d.vehicle));
+      const truckTripStops = ownRoadStop ? await prisma.delivery.findMany({
+        where: { vehicleId: ownRoadStop.vehicleId, customerId: { not: null }, createdAt: { gte: new Date(ownRoadStop.createdAt.getTime() - 10000), lte: new Date(ownRoadStop.createdAt.getTime() + 10000) } },
         orderBy: { id: 'asc' }, select: { id: true, departedSimAt: true }
       }) : [];
       let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
       const originDelivery = deliveries.find(d => d.sourceId) || deliveries[0];
-      const originId = Number(items[0]?.warehouseId || originDelivery?.sourceId || originDelivery?.warehouseId);
+      const fallbackWhId = originDelivery?.warehouse?.isHub ? null : originDelivery?.warehouseId;
+      const originId = Number(items[0]?.warehouseId || originDelivery?.sourceId || fallbackWhId);
       const origin = originId ? await prisma.warehouse.findUnique({ where: { id: originId }, select: { name: true, latitude: true, longitude: true } }) : null;
       const active = deliveries.find(d => d.status === 'Yolda' || d.status === 'Sırada') || deliveries[deliveries.length - 1] || null;
       const activeVehicle = active?.vehicle || (order.assignedVehicleId ? await prisma.vehicle.findUnique({ where: { id: order.assignedVehicleId } }) : null);
-      const transfer = deliveries.some(d => d.orderId && !d.customerId && d.vehicle.type !== 'DRONE');
-      const channel = activeVehicle?.type === 'DRONE' ? 'drone' : transfer ? 'aktarma' : activeVehicle ? 'kamyon' : null;
+      const transferLeg = deliveries.find(d => d.orderId && !d.customerId && d.vehicle.type !== 'DRONE') || null;
+      const transfer = Boolean(transferLeg);
+      const isHubTransfer = Boolean(transferLeg?.warehouse?.isHub);
+      const channel = activeVehicle?.type === 'DRONE'
+        ? 'drone'
+        : activeVehicle?.type === 'VAN'
+          ? 'transit'
+          : transfer
+            ? 'aktarma'
+            : activeVehicle
+              ? 'kamyon'
+              : null;
       let route = null;
       if (active?.routeJson) { try { route = JSON.parse(active.routeJson).map(([lng, lat]) => [lat, lng]); } catch {} }
       const delivered = order.status === 'TESLIM_EDILDI' || Boolean(order.deliveredAt);
@@ -93,7 +104,7 @@ function register(ctx) {
         ? driverRuntime.get(active.vehicleId)?.restRemainingH ?? active.vehicle.restRemainingH : 0);
       const now = simNow();
       const rawEta = new Date(now.getTime() + remainingSimH * 3600000);
-      const eta = delivered || !active ? null : active.customerId && active.vehicle.type === 'TRUCK'
+      const eta = delivered || !active ? null : active.customerId && isRoadVehicle(active.vehicle)
         ? nextWindowTime(rawEta, deliveryWindow(active)) : rawEta;
       const etaMinutes = !eta || ctx.simulationSpeed === 0 ? null : Math.max(1, Math.ceil((eta - now) / 60000 / ctx.simulationSpeed));
       const etaSim = eta ? simStampLabel(eta) : null;
@@ -108,13 +119,17 @@ function register(ctx) {
       // Zaman çizelgesi simülasyon saatiyle: alanlar yoksa (eski kayıtlar) saat gösterilmez
       const ownStop = deliveries.find(d => d.customerId && d.orderId === order.id) || null;
       const firstDeparture = truckTripStops[0]?.departedSimAt || deliveries.find(d => d.departedSimAt)?.departedSimAt || null;
-      const transferAt = deliveries.find(d => d.orderId && !d.customerId && d.vehicle.type !== 'DRONE')?.arrivedSimAt || null;
+      const transferAt = transferLeg?.arrivedSimAt || null;
       const deliveredSimAt = order.deliveredSimAt || ownStop?.arrivedSimAt || null;
       const timeline = [
         { key: 'received', label: 'Sipariş alındı', at: order.simAt, done: true },
         { key: 'preparing', label: 'Hazırlanıyor', at: order.status !== 'BEKLIYOR' ? (deliveries[0]?.createdSimAt || null) : null, done: order.status !== 'BEKLIYOR' },
-        ...(transfer ? [{ key: 'transfer', label: 'Aktarma merkezinde', at: transferAt, done: Boolean(transferAt) || Boolean(active?.orderId) }] : []),
-        ...(deliveries.some(d => d.customerId && d.vehicle.type === 'TRUCK') ? [{ key: 'loaded', label: 'Kamyona yüklendi', at: ownStop?.createdSimAt || null, done: true }] : []),
+        ...(transfer
+          ? [isHubTransfer
+              ? { key: 'hub', label: 'Dağıtım merkezinde', at: transferAt, done: Boolean(transferAt) || Boolean(deliveries.some(d => d.customerId || d.vehicle?.type === 'DRONE')) }
+              : { key: 'transfer', label: 'Aktarma merkezinde', at: transferAt, done: Boolean(transferAt) || Boolean(active?.orderId) }]
+          : []),
+        ...(ownRoadStop ? [{ key: 'loaded', label: ownRoadStop.vehicle.type === 'VAN' ? 'Transite yüklendi' : 'Kamyona yüklendi', at: ownStop?.createdSimAt || null, done: true }] : []),
         { key: 'departed', label: 'Yola çıktı', at: firstDeparture, done: Boolean(firstDeparture) || delivered },
         { key: 'delivered', label: 'Teslim edildi', at: deliveredSimAt, done: delivered }
       ].map(step => ({ ...step, time: step.at ? simStampLabel(step.at) : null }));
@@ -135,8 +150,7 @@ function register(ctx) {
         windowStatus,
         returnRequest: returnRequest ? { returnNumber: returnRequest.returnNumber, status: returnRequest.status, reason: returnRequest.reason, pickedUpAt: returnRequest.pickedUpAt, receivedAt: returnRequest.receivedAt } : null,
         truckRoute: truckTripStops.length ? (() => {
-          const own = deliveries.find(d => d.customerId && d.vehicle.type === 'TRUCK');
-          return { plate: own?.vehicle?.plate || activeVehicle?.plate || null, stopIndex: Math.max(0, truckTripStops.findIndex(d => d.id === own?.id)), totalStops: truckTripStops.length };
+          return { plate: ownRoadStop?.vehicle?.plate || activeVehicle?.plate || null, stopIndex: Math.max(0, truckTripStops.findIndex(d => d.id === ownRoadStop?.id)), totalStops: truckTripStops.length };
         })() : null
       };
     } catch (error) {
@@ -248,7 +262,7 @@ function register(ctx) {
       if (!order) return sendProblem(res, 404, 'Sipariş Bulunamadı', 'Sipariş kaydı mevcut değil.', req);
 
       const delivery = order.assignedVehicleId ? await prisma.delivery.findFirst({
-        where: { orderId, vehicleId: order.assignedVehicleId, customerId: { not: null }, vehicle: { type: 'TRUCK' } },
+        where: { orderId, vehicleId: order.assignedVehicleId, customerId: { not: null }, vehicle: { type: { in: ['TRUCK', 'VAN'] } } },
         include: { vehicle: true }, orderBy: { id: 'desc' }
       }) : null;
       const problem = proofProblem({
