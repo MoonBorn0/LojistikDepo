@@ -5,7 +5,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useM
 import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
-import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
+import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import { SESSION_EXPIRED } from './session';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -1381,7 +1381,7 @@ function Alerts() {
       socket.off('sim_clock', clock);
     };
   }, []);
-  const [alerts, setAlerts] = useState([]);
+  const [alerts, setAlerts] = useState(null);
   const [coldAlarms, setColdAlarms] = useState([]);
   const [driverWarnings, setDriverWarnings] = useState([]);
   const [maintenanceWarnings, setMaintenanceWarnings] = useState([]);
@@ -1678,8 +1678,10 @@ function Alerts() {
           ))}
         </div>
       )}
-      {alerts.length === 0 ? (
-        <div className="panel empty-state">Kritik stokta ürün yok.</div>
+      {alerts === null ? (
+        <div className="panel"><Skeleton rows={5} /></div>
+      ) : alerts.length === 0 ? (
+        <div className="panel"><EmptyState icon={Package} title="Stoklar yeterli">Bir ürün kritik sınırın altına inince burada listelenir.</EmptyState></div>
       ) : (
         <div className="panel" style={{ padding: 0 }}>
           <table className="data-table">

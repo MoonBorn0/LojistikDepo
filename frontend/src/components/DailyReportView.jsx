@@ -1,27 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FileText, RefreshCw } from 'lucide-react';
+import { BarChart3, CheckCircle2, Download, FileText, PackageCheck, RefreshCw, Truck } from 'lucide-react';
 import {
   ResponsiveContainer,
-  ComposedChart,
+  BarChart,
   Bar,
-  Line,
   XAxis,
   YAxis,
   CartesianGrid,
-  Tooltip,
-  Legend
+  Tooltip
 } from 'recharts';
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
 import { API_URL } from '../config';
-import { PageHeader, cssVar, stripEmoji } from './ui';
+import { PageHeader, EmptyState, Skeleton, cssVar, stripEmoji } from './ui';
+import './operasyon.css';
 
 const INCIDENT_META = {
-  GEOFENCE: { label: 'Bölge uyarısı', badgeClass: 'badge badge-info' },
-  ARIZA: { label: 'Arıza', badgeClass: 'badge badge-crit' },
-  YOL_KAPAMA: { label: 'Yol kapanması', badgeClass: 'badge badge-warn' },
-  SOGUK_ZINCIR: { label: 'Soğuk zincir', badgeClass: 'badge badge-crit' },
-  DIGER: { label: 'Diğer', badgeClass: 'badge' }
+  GEOFENCE: { label: 'Bölge uyarısı', badgeClass: 'badge badge-info', tone: 'info' },
+  ARIZA: { label: 'Arıza', badgeClass: 'badge badge-crit', tone: 'crit' },
+  YOL_KAPAMA: { label: 'Yol kapanması', badgeClass: 'badge badge-warn', tone: 'warn' },
+  SOGUK_ZINCIR: { label: 'Soğuk zincir', badgeClass: 'badge badge-crit', tone: 'crit' },
+  DIGER: { label: 'Diğer', badgeClass: 'badge', tone: 'neutral' }
 };
 
 function getIncidentMeta(type) {
@@ -75,10 +74,10 @@ function fmtCompactMoney(value) {
   const n = Number(value);
   const abs = Math.abs(n);
   if (abs >= 1_000_000) {
-    return `₺${(n / 1_000_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}M`;
+    return `₺${(n / 1_000_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}\u00a0mn`;
   }
   if (abs >= 1_000) {
-    return `₺${(n / 1_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}B`;
+    return `₺${(n / 1_000).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}\u00a0bin`;
   }
   return `₺${Math.round(n).toLocaleString('tr-TR')}`;
 }
@@ -594,47 +593,26 @@ function exportPdf(report, fallbackDate) {
   doc.save(`gunluk-rapor-${reportDate}.pdf`);
 }
 
+const CHART_Y_WIDTH = 64;
+const CHART_MARGIN = { top: 6, right: 8, left: 0, bottom: 0 };
+
 function HourlyTooltip({ active, payload, label }) {
   if (!active || !Array.isArray(payload) || payload.length === 0) return null;
 
   return (
-    <div
-      style={{
-        background: 'var(--surface)',
-        border: '1px solid var(--line-strong)',
-        borderRadius: '6px',
-        padding: '10px 12px',
-        boxShadow: 'var(--shadow-pop)',
-        fontSize: '0.8125rem'
-      }}
-    >
-      <div className="mono" style={{ fontWeight: 600, color: 'var(--text-1)', marginBottom: '6px' }}>
-        {label}
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+    <div className="report-tooltip">
+      <div className="mono report-tooltip-label">{label}</div>
+      <div className="report-tooltip-list">
         {payload.map(entry => {
           const isRevenue = entry.dataKey === 'revenue';
           const formatted = isRevenue ? fmtMoney(entry.value) : fmtInt(entry.value);
           return (
-            <div
-              key={entry.dataKey}
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--text-2)' }}>
-                <span
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: isRevenue ? '50%' : '2px',
-                    background: entry.color,
-                    flexShrink: 0
-                  }}
-                />
+            <div key={entry.dataKey} className="report-tooltip-row">
+              <span className="report-tooltip-name">
+                <span className="report-tooltip-swatch" style={{ background: entry.color }} />
                 {entry.name}
               </span>
-              <span className="mono" style={{ fontWeight: 600, color: 'var(--text-1)' }}>
-                {formatted}
-              </span>
+              <span className="mono report-tooltip-val">{formatted}</span>
             </div>
           );
         })}
@@ -643,24 +621,50 @@ function HourlyTooltip({ active, payload, label }) {
   );
 }
 
-function MetricRow({ label, sub, value, valueColor, isLast = false }) {
+function MetricRow({ label, sub, value, isCrit = false, isLast = false }) {
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '12px',
-        padding: '9px 0',
-        borderBottom: isLast ? 'none' : '1px solid var(--line)',
-        fontSize: '0.8125rem'
-      }}
-    >
+    <div className={`report-metric-row${isLast ? ' is-last' : ''}`}>
       <div>
         <span className="muted">{label}</span>
-        {sub && <div style={{ fontSize: '0.75rem', color: 'var(--text-3)', marginTop: '2px' }}>{sub}</div>}
+        {sub && <div className="report-metric-sub">{sub}</div>}
       </div>
-      <span style={{ fontWeight: 600, color: valueColor || 'var(--text-1)', textAlign: 'right', flexShrink: 0 }}>{value}</span>
+      <span className={`report-metric-val${isCrit ? ' is-crit' : ''}`}>{value}</span>
+    </div>
+  );
+}
+
+function ModeStackedRow({ title, totalText, items, total, formatValue }) {
+  return (
+    <div className="report-mode-row">
+      <div className="report-mode-head">
+        <span className="report-mode-label">{title}</span>
+        <span className="report-mode-total">{totalText}</span>
+      </div>
+      <div className="report-stacked-bar" role="img" aria-label={`${title}: ${totalText}`}>
+        {total > 0 &&
+          items.map(item => {
+            const val = isFiniteNum(item.raw) ? Number(item.raw) : 0;
+            if (val <= 0) return null;
+            const share = Math.round((val / total) * 100);
+            return (
+              <div
+                key={item.key}
+                className="report-stacked-seg"
+                style={{ flexGrow: val, flexBasis: 0, background: item.color }}
+                title={`${item.label}: ${formatValue(item.raw)} (%${share})`}
+              />
+            );
+          })}
+      </div>
+      <div className="report-mode-legend">
+        {items.map(item => (
+          <span key={item.key} className="report-legend-item">
+            <span className="report-legend-swatch" style={{ background: item.color }} />
+            <span>{item.label}</span>
+            <span className="report-legend-val">{formatValue(item.raw)}</span>
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -789,14 +793,32 @@ export default function DailyReportView() {
     if (!Array.isArray(report?.hourly)) return [];
     return report.hourly.map((item, idx) => ({
       hourLabel: fmtHour(item?.hour ?? idx),
-      orders: isFiniteNum(item?.orders) ? Number(item.orders) : 0,
-      deliveries: isFiniteNum(item?.deliveries) ? Number(item.deliveries) : 0,
-      revenue: isFiniteNum(item?.revenue) ? Number(item.revenue) : 0
+      orders: isFiniteNum(item?.orders) ? Number(item.orders) : null,
+      deliveries: isFiniteNum(item?.deliveries) ? Number(item.deliveries) : null,
+      revenue: isFiniteNum(item?.revenue) ? Number(item.revenue) : null
     }));
   }, [report?.hourly]);
 
+  const modeTrips = [
+    { key: 'truck', label: 'Kamyon', color: 'var(--mode-truck)', raw: byMode.truck },
+    { key: 'plane', label: 'Uçak', color: 'var(--mode-plane)', raw: byMode.plane },
+    { key: 'drone', label: 'Drone', color: 'var(--mode-drone)', raw: byMode.drone }
+  ];
+  const modeCo2 = [
+    { key: 'truck', label: 'Kamyon', color: 'var(--mode-truck)', raw: co2.truck },
+    { key: 'plane', label: 'Uçak', color: 'var(--mode-plane)', raw: co2.plane },
+    { key: 'drone', label: 'Drone', color: 'var(--mode-drone)', raw: co2.drone }
+  ];
+  const sumPositive = (list) =>
+    list.reduce((acc, item) => acc + (isFiniteNum(item.raw) && Number(item.raw) > 0 ? Number(item.raw) : 0), 0);
+  const modeTripsTotal = sumPositive(modeTrips);
+  const modeCo2Total = sumPositive(modeCo2);
+  const co2Headline = isFiniteNum(co2.total) ? Number(co2.total) : (modeCo2Total > 0 ? modeCo2Total : null);
+  const hasModeData = modeTripsTotal > 0 || modeCo2Total > 0;
+
   const otifWarn = isFiniteNum(deliveries.otifPct) && Number(deliveries.otifPct) < 90;
   const coldAlarmActive = isFiniteNum(coldChain.alarms) && Number(coldChain.alarms) > 0;
+  const breakdownsActive = isFiniteNum(maintenance?.breakdowns) && Number(maintenance.breakdowns) > 0;
 
   return (
     <div>
@@ -811,12 +833,7 @@ export default function DailyReportView() {
               max={today}
               onChange={handleDateChange}
               aria-label="Rapor tarihi"
-              style={{
-                minHeight: '28px',
-                height: '28px',
-                padding: '0 8px',
-                fontSize: '0.75rem'
-              }}
+              className="report-date-input"
             />
             <button
               type="button"
@@ -839,24 +856,33 @@ export default function DailyReportView() {
       />
 
       {loading && (
-        <div className="panel empty-state">Günlük rapor yükleniyor…</div>
+        <div>
+          <div className="kpi-strip op-mb-16">
+            {[0, 1, 2, 3, 4].map(i => (
+              <div className="kpi" key={i}>
+                <Skeleton rows={2} height={18} />
+              </div>
+            ))}
+          </div>
+          <div className="panel op-mb-16">
+            <Skeleton rows={3} height={16} />
+          </div>
+          <div className="panel op-mb-16">
+            <Skeleton rows={5} height={24} />
+          </div>
+          <div className="report-detail-grid">
+            <div className="panel"><Skeleton rows={4} height={16} /></div>
+            <div className="panel"><Skeleton rows={4} height={16} /></div>
+            <div className="panel"><Skeleton rows={4} height={16} /></div>
+          </div>
+        </div>
       )}
 
       {!loading && error && (
-        <div
-          className="panel"
-          style={{
-            borderLeft: '3px solid var(--crit)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
-            flexWrap: 'wrap'
-          }}
-        >
+        <div className="panel report-error-panel">
           <div>
-            <div style={{ fontWeight: 600, color: 'var(--text-1)' }}>Rapor yüklenemedi</div>
-            <div className="muted" style={{ fontSize: '0.8125rem', marginTop: '4px' }}>{error}</div>
+            <div className="report-error-title">Rapor yüklenemedi</div>
+            <div className="report-error-msg">{error}</div>
           </div>
           <button type="button" className="btn btn-sm" onClick={handleRetry}>
             <RefreshCw size={14} /> Tekrar dene
@@ -866,10 +892,7 @@ export default function DailyReportView() {
 
       {!loading && !error && report && (
         <>
-          <div
-            className="kpi-strip"
-            style={{ marginBottom: '16px', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}
-          >
+          <div className="kpi-strip op-mb-16">
             <div className="kpi">
               <div className="kpi-label">Satış</div>
               <div className="kpi-value">{fmtInt(sales.count)}</div>
@@ -893,7 +916,7 @@ export default function DailyReportView() {
 
             <div className="kpi">
               <div className="kpi-label">OTIF</div>
-              <div className="kpi-value" style={{ color: otifWarn ? 'var(--warn)' : undefined }}>
+              <div className={`kpi-value${otifWarn ? ' op-kpi-warn' : ''}`}>
                 {fmtPct(deliveries.otifPct)}
               </div>
               <div className="kpi-note">
@@ -914,7 +937,7 @@ export default function DailyReportView() {
                 {isFiniteNum(deliveries.fuelLiters) ? `${fmtDec(deliveries.fuelLiters, 1)} L` : '—'}
                 {isFiniteNum(deliveries.totalKm) ? ` · ${fmtDec(deliveries.totalKm, 1)} km` : ''}
               </div>
-              {Number(deliveries.returnKm) > 0 && (
+              {isFiniteNum(deliveries.returnKm) && Number(deliveries.returnKm) > 0 && (
                 <div className="kpi-note">boş dönüş: {fmtDec(deliveries.returnKm, 1)} km</div>
               )}
             </div>
@@ -930,250 +953,258 @@ export default function DailyReportView() {
             </div>
           </div>
 
-          <div className="panel" style={{ marginBottom: '16px' }}>
-            <div className="panel-header" style={{ flexWrap: 'wrap' }}>
+          <div className="panel op-mb-16">
+            <div className="panel-header op-wrap-head">
+              <h2>Taşıma türüne göre</h2>
+              {hasModeData && (
+                <span className="panel-sub">{fmtInt(modeTripsTotal)} sefer</span>
+              )}
+            </div>
+            {!hasModeData ? (
+              <EmptyState icon={Truck} title="Bu gün tamamlanan teslimat yok.">
+                Tamamlanan seferler olduğunda teslimat ve CO₂ dağılımı burada gösterilir.
+              </EmptyState>
+            ) : (
+              <div className="report-mode-bars">
+                <ModeStackedRow
+                  title="Teslimat"
+                  totalText={modeTripsTotal > 0 ? `${fmtInt(modeTripsTotal)} sefer` : '—'}
+                  items={modeTrips}
+                  total={modeTripsTotal}
+                  formatValue={fmtInt}
+                />
+                <ModeStackedRow
+                  title="CO₂"
+                  totalText={co2Headline !== null ? `${fmtDec(co2Headline, 1)} kg` : '—'}
+                  items={modeCo2}
+                  total={modeCo2Total}
+                  formatValue={v => (isFiniteNum(v) ? `${fmtDec(v, 1)} kg` : '—')}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="panel op-mb-16">
+            <div className="panel-header op-wrap-head">
               <h2>Saatlik sipariş, teslimat ve ciro</h2>
               <span className="panel-sub">
                 {fmtInt(sales.autoCount)} otomatik · {fmtInt(sales.manualCount)} manuel · {fmtInt(sales.droneCount)} drone
               </span>
             </div>
             {hourlyData.length === 0 ? (
-              <div className="empty-state">Bu gün için saatlik veri yok.</div>
+              <EmptyState icon={BarChart3} title="Saatlik veri yok">
+                Bu gün için saatlik kayıt bulunmuyor.
+              </EmptyState>
             ) : (
-              <div style={{ width: '100%', height: 280, minWidth: 0 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={hourlyData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                    <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" vertical={false} />
-                    <XAxis
-                      dataKey="hourLabel"
-                      stroke={chartTheme.text}
-                      tick={{ fill: chartTheme.text, fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={{ stroke: chartTheme.grid }}
-                      minTickGap={18}
-                    />
-                    <YAxis
-                      yAxisId="left"
-                      allowDecimals={false}
-                      stroke={chartTheme.text}
-                      tick={{ fill: chartTheme.text, fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={36}
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      stroke={chartTheme.text}
-                      tick={{ fill: chartTheme.text, fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={fmtCompactMoney}
-                      width={64}
-                    />
-                    <Tooltip
-                      content={<HourlyTooltip />}
-                      cursor={{ fill: 'var(--surface-2)', opacity: 0.6 }}
-                    />
-                    <Legend
-                      wrapperStyle={{ fontSize: '0.75rem', paddingTop: '8px', color: chartTheme.text }}
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="orders"
-                      name="Sipariş"
-                      fill={chartTheme.orders}
-                      radius={[3, 3, 0, 0]}
-                      maxBarSize={22}
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="deliveries"
-                      name="Teslimat"
-                      fill={chartTheme.deliveries}
-                      radius={[3, 3, 0, 0]}
-                      maxBarSize={22}
-                    />
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey="revenue"
-                      name="Ciro (₺)"
-                      stroke={chartTheme.revenue}
-                      strokeWidth={2}
-                      dot={{ r: 2.5, fill: chartTheme.revenue }}
-                      activeDot={{ r: 4 }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
+              <div>
+                <div className="report-chart-legend" aria-hidden="true">
+                  <span className="report-legend-item">
+                    <span className="report-legend-swatch" style={{ background: chartTheme.orders }} />
+                    <span>Sipariş</span>
+                  </span>
+                  <span className="report-legend-item">
+                    <span className="report-legend-swatch" style={{ background: chartTheme.deliveries }} />
+                    <span>Teslimat</span>
+                  </span>
+                  <span className="report-legend-item">
+                    <span className="report-legend-swatch" style={{ background: chartTheme.revenue }} />
+                    <span>Ciro (₺)</span>
+                  </span>
+                </div>
+
+                <div className="report-chart-stack">
+                  <div className="report-chart-pane">
+                    <ResponsiveContainer width="100%" height={200}>
+                      <BarChart data={hourlyData} syncId="daily-hourly" margin={CHART_MARGIN}>
+                        <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="hourLabel" hide />
+                        <YAxis
+                          allowDecimals={false}
+                          stroke={chartTheme.text}
+                          tick={{ fill: chartTheme.text, fontSize: 12 }}
+                          tickLine={false}
+                          axisLine={false}
+                          width={CHART_Y_WIDTH}
+                        />
+                        <Tooltip
+                          content={<HourlyTooltip />}
+                          cursor={{ fill: 'var(--surface-2)', opacity: 0.6 }}
+                        />
+                        <Bar
+                          dataKey="orders"
+                          name="Sipariş"
+                          fill={chartTheme.orders}
+                          radius={[3, 3, 0, 0]}
+                          maxBarSize={20}
+                        />
+                        <Bar
+                          dataKey="deliveries"
+                          name="Teslimat"
+                          fill={chartTheme.deliveries}
+                          radius={[3, 3, 0, 0]}
+                          maxBarSize={20}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="report-chart-pane">
+                    <div className="report-chart-sublabel">Ciro (₺)</div>
+                    <ResponsiveContainer width="100%" height={110}>
+                      <BarChart data={hourlyData} syncId="daily-hourly" margin={CHART_MARGIN}>
+                        <CartesianGrid stroke={chartTheme.grid} strokeDasharray="3 3" vertical={false} />
+                        <XAxis
+                          dataKey="hourLabel"
+                          stroke={chartTheme.text}
+                          tick={{ fill: chartTheme.text, fontSize: 12 }}
+                          tickLine={false}
+                          axisLine={{ stroke: chartTheme.grid }}
+                          minTickGap={18}
+                        />
+                        <YAxis
+                          stroke={chartTheme.text}
+                          tick={{ fill: chartTheme.text, fontSize: 12 }}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={fmtCompactMoney}
+                          width={CHART_Y_WIDTH}
+                        />
+                        <Tooltip
+                          content={<HourlyTooltip />}
+                          cursor={{ fill: 'var(--surface-2)', opacity: 0.6 }}
+                        />
+                        <Bar
+                          dataKey="revenue"
+                          name="Ciro (₺)"
+                          fill={chartTheme.revenue}
+                          radius={[3, 3, 0, 0]}
+                          maxBarSize={22}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
               </div>
             )}
           </div>
 
-          <div className="grid-2" style={{ marginBottom: '16px', alignItems: 'start' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div className="panel">
-                <div className="panel-header">
-                  <h2>Drone ve soğuk zincir</h2>
-                  {coldAlarmActive && <span className="badge badge-crit">{fmtInt(coldChain.alarms)} alarm</span>}
-                </div>
-
-                <div style={{ marginBottom: '14px' }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--mode-drone)', marginBottom: '4px' }}>
-                    Drone operasyonu
-                  </div>
-                  <MetricRow label="Görev sayısı" value={fmtInt(drone.missions)} />
-                  <MetricRow label="Ortalama batarya kullanımı" value={fmtPct(drone.avgBatteryUsePct)} />
-                  <MetricRow label="Hava nedeniyle bekleme" value={fmtInt(drone.weatherBlocks)} isLast />
-                </div>
-
-                <div style={{ paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '4px' }}>
-                    Soğuk zincir
-                  </div>
-                  <MetricRow
-                    label="Alarm sayısı"
-                    value={fmtInt(coldChain.alarms)}
-                    valueColor={coldAlarmActive ? 'var(--crit)' : undefined}
-                  />
-                  <MetricRow label="En yüksek dorse sıcaklığı" value={fmtTemp(coldChain.maxTempC)} />
-                  <MetricRow label="Soğuk yüklü sefer" value={fmtInt(coldChain.tripsWithColdCargo)} isLast />
-                </div>
+          <div className="report-detail-grid">
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Drone</h2>
               </div>
-
-              {(hasReturns || hasMaintenance || hasFuel) && (
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2>
-                      {hasFuel
-                        ? (hasReturns || hasMaintenance ? 'İadeler, bakım ve yakıt' : 'Yakıt')
-                        : 'İadeler ve bakım'}
-                    </h2>
-                    {isFiniteNum(maintenance?.breakdowns) && Number(maintenance.breakdowns) > 0 && (
-                      <span className="badge badge-warn">{fmtInt(maintenance.breakdowns)} arıza</span>
-                    )}
-                  </div>
-
-                  {hasReturns && (
-                    <div style={{ marginBottom: (hasMaintenance || hasFuel) ? '14px' : 0 }}>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '4px' }}>
-                        İadeler
-                      </div>
-                      <MetricRow label="Açılan iade" value={fmtInt(returns.opened)} />
-                      <MetricRow label="Depoya ulaşan iade" value={fmtInt(returns.received)} isLast />
-                    </div>
-                  )}
-
-                  {hasMaintenance && (
-                    <div
-                      style={{
-                        ...(hasReturns ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined),
-                        ...(hasFuel ? { marginBottom: '14px' } : undefined)
-                      }}
-                    >
-                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--warn)', marginBottom: '4px' }}>
-                        Araç bakımı
-                      </div>
-                      <MetricRow label="Planlı bakım" value={fmtInt(maintenance.services)} />
-                      <MetricRow
-                        label="Arıza"
-                        value={fmtInt(maintenance.breakdowns)}
-                        valueColor={isFiniteNum(maintenance.breakdowns) && Number(maintenance.breakdowns) > 0 ? 'var(--crit)' : undefined}
-                        isLast
-                      />
-                    </div>
-                  )}
-
-                  {hasFuel && (
-                    <div style={(hasReturns || hasMaintenance) ? { paddingTop: '14px', borderTop: '1px solid var(--line)' } : undefined}>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--ok)', marginBottom: '4px' }}>
-                        Yakıt
-                      </div>
-                      <MetricRow
-                        label="Yakıt alma"
-                        sub={`yolda ${fmtInt(fuel.onRoad)} · depoda ${fmtInt(fuel.atDepot)}`}
-                        value={fmtInt(fuel.refuels)}
-                      />
-                      <MetricRow
-                        label="Alınan yakıt"
-                        value={isFiniteNum(fuel.liters) ? `${fmtInt(fuel.liters)} L` : '—'}
-                      />
-                      <MetricRow label="Yakıt alma tutarı" value={fmtMoney(fuel.cost)} isLast />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="panel">
-                <div className="panel-header">
-                  <h2>Tedarik</h2>
-                  <span className="panel-sub">{fmtMoney(procurement.spend)}</span>
-                </div>
-                <MetricRow label="Otomatik açılan PO" value={fmtInt(procurement.autoPoOpened)} />
-                <MetricRow label="Teslim alınan otomatik PO" value={fmtInt(procurement.autoPoReceived)} />
-                <MetricRow label="Manuel açılan PO" value={fmtInt(procurement.manualPoOpened)} />
-                <MetricRow label="Toplam harcama" value={fmtMoney(procurement.spend)} isLast />
-              </div>
+              <MetricRow label="Görev sayısı" value={fmtInt(drone.missions)} />
+              <MetricRow label="Ortalama batarya kullanımı" value={fmtPct(drone.avgBatteryUsePct)} />
+              <MetricRow label="Hava nedeniyle bekleme" value={fmtInt(drone.weatherBlocks)} isLast />
             </div>
 
-            <div className="panel" style={{ padding: 0 }}>
-              <div
-                className="panel-header"
-                style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
-              >
-                <h2>Olaylar</h2>
-                <span className="panel-sub">{fmtInt(incidents.length)} kayıt</span>
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Soğuk zincir</h2>
+                {coldAlarmActive && <span className="badge badge-crit">{fmtInt(coldChain.alarms)} alarm</span>}
               </div>
-              {incidents.length === 0 ? (
-                <div className="empty-state">Bu gün kayda değer olay yok.</div>
-              ) : (
-                <div style={{ maxHeight: '460px', overflowY: 'auto' }}>
-                  {incidents.map((inc, idx) => {
-                    const meta = getIncidentMeta(inc?.type);
-                    return (
-                      <div
-                        key={`${inc?.time || 't'}-${inc?.type || 'x'}-${idx}`}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: '10px',
-                          padding: '12px 16px',
-                          borderBottom: idx === incidents.length - 1 ? 'none' : '1px solid var(--line)',
-                          fontSize: '0.8125rem'
-                        }}
-                      >
-                        <span
-                          className="mono muted"
-                          style={{ fontSize: '0.75rem', paddingTop: '2px', flexShrink: 0, minWidth: '42px' }}
-                        >
-                          {fmtTime(inc?.time)}
-                        </span>
-                        <span className={meta.badgeClass} style={{ flexShrink: 0 }}>
-                          {meta.label}
-                        </span>
-                        <span style={{ color: 'var(--text-1)', lineHeight: 1.45, minWidth: 0 }}>
-                          {stripEmoji(inc?.text) || '—'}
-                        </span>
-                      </div>
-                    );
-                  })}
+              <MetricRow label="Alarm sayısı" value={fmtInt(coldChain.alarms)} isCrit={coldAlarmActive} />
+              <MetricRow label="En yüksek dorse sıcaklığı" value={fmtTemp(coldChain.maxTempC)} />
+              <MetricRow label="Soğuk yüklü sefer" value={fmtInt(coldChain.tripsWithColdCargo)} isLast />
+            </div>
+
+            {hasReturns && (
+              <div className="panel">
+                <div className="panel-header">
+                  <h2>İadeler</h2>
                 </div>
-              )}
+                <MetricRow label="Açılan iade" value={fmtInt(returns.opened)} />
+                <MetricRow label="Depoya ulaşan iade" value={fmtInt(returns.received)} isLast />
+              </div>
+            )}
+
+            {hasMaintenance && (
+              <div className="panel">
+                <div className="panel-header">
+                  <h2>Araç bakımı</h2>
+                  {breakdownsActive && (
+                    <span className="badge badge-warn">{fmtInt(maintenance.breakdowns)} arıza</span>
+                  )}
+                </div>
+                <MetricRow label="Planlı bakım" value={fmtInt(maintenance.services)} />
+                <MetricRow label="Arıza" value={fmtInt(maintenance.breakdowns)} isCrit={breakdownsActive} isLast />
+              </div>
+            )}
+
+            {hasFuel && (
+              <div className="panel">
+                <div className="panel-header">
+                  <h2>Yakıt</h2>
+                </div>
+                <MetricRow
+                  label="Yakıt alma"
+                  sub={`yolda ${fmtInt(fuel.onRoad)} · depoda ${fmtInt(fuel.atDepot)}`}
+                  value={fmtInt(fuel.refuels)}
+                />
+                <MetricRow
+                  label="Alınan yakıt"
+                  value={isFiniteNum(fuel.liters) ? `${fmtInt(fuel.liters)} L` : '—'}
+                />
+                <MetricRow label="Yakıt alma tutarı" value={fmtMoney(fuel.cost)} isLast />
+              </div>
+            )}
+
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Tedarik</h2>
+                <span className="panel-sub">{fmtMoney(procurement.spend)}</span>
+              </div>
+              <MetricRow label="Otomatik açılan PO" value={fmtInt(procurement.autoPoOpened)} />
+              <MetricRow label="Teslim alınan otomatik PO" value={fmtInt(procurement.autoPoReceived)} />
+              <MetricRow label="Manuel açılan PO" value={fmtInt(procurement.manualPoOpened)} />
+              <MetricRow label="Toplam harcama" value={fmtMoney(procurement.spend)} isLast />
             </div>
           </div>
 
-          <div className="panel" style={{ padding: 0 }}>
-            <div
-              className="panel-header"
-              style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
-            >
+          <div className="panel op-panel-flush op-mb-16">
+            <div className="panel-header op-panel-head">
+              <h2>Olaylar</h2>
+              <span className="panel-sub">{fmtInt(incidents.length)} kayıt</span>
+            </div>
+            {incidents.length === 0 ? (
+              <EmptyState icon={CheckCircle2} title="Olay kaydı yok">
+                Bu gün kayda değer olay yok.
+              </EmptyState>
+            ) : (
+              <div className="op-timeline">
+                {incidents.map((inc, idx) => {
+                  const meta = getIncidentMeta(inc?.type);
+                  return (
+                    <div
+                      key={`${inc?.time || 't'}-${inc?.type || 'x'}-${idx}`}
+                      className="op-timeline-item"
+                    >
+                      <span className="mono op-timeline-time">{fmtTime(inc?.time)}</span>
+                      <span className="op-timeline-rail" aria-hidden="true">
+                        <span className={`op-timeline-dot is-${meta.tone}`} />
+                      </span>
+                      <div className="op-timeline-body">
+                        <span className={meta.badgeClass}>{meta.label}</span>
+                        <span className="op-timeline-text">{stripEmoji(inc?.text) || '—'}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="panel op-panel-flush">
+            <div className="panel-header op-panel-head">
               <h2>Kritik stok</h2>
               <span className="panel-sub">{fmtInt(criticalCount)} kalem</span>
             </div>
             {criticalItems.length === 0 ? (
-              <div className="empty-state">Kritik sınırın altında stok kalemi yok.</div>
+              <EmptyState icon={PackageCheck} title="Kritik stok uyarısı yok">
+                Kritik sınırın altında stok kalemi yok.
+              </EmptyState>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
+              <div className="op-table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -1195,13 +1226,7 @@ export default function DailyReportView() {
                           <td>{item?.warehouse || '—'}</td>
                           <td>{item?.product || '—'}</td>
                           <td className="mono">{item?.sku || '—'}</td>
-                          <td
-                            className="num"
-                            style={{
-                              fontWeight: 600,
-                              color: isCritical ? 'var(--crit)' : undefined
-                            }}
-                          >
+                          <td className={`num ${isCritical ? 'report-stock-crit' : 'report-stock-val'}`}>
                             {fmtInt(item?.quantity)}
                           </td>
                           <td className="num muted">{fmtInt(item?.minQuantity)}</td>

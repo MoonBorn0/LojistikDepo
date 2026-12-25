@@ -1,90 +1,91 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { 
-  Layers, Navigation, Zap, Building2, Store, CheckCircle, Package, 
-  Play, Pause, RotateCcw, FastForward, Eye, X, Box, Info 
-} from 'lucide-react';
+import { Box, Check, Navigation, Package, Pause, Play, RotateCcw, Zap } from 'lucide-react';
 import { API_URL } from '../config';
+import { EmptyState, PageHeader, Skeleton } from './ui';
+import { distanceAtStep, getFloorPlan, getRoutePoints, pointAtDistance } from './toplamaGeometri';
+import './toplama.css';
+
+// Durum kodlarında Türkçe harf yok; ekranda düzgün yazılışı gösterilir
+const ORDER_STATUS = { BEKLIYOR: 'Bekliyor', TOPLANIYOR: 'Toplanıyor', YUKLENDI: 'Yüklendi', DAGITIMDA: 'Dağıtımda', TESLIM_EDILDI: 'Teslim edildi', POD_TESLIM_EDILDI: 'İmzalı teslim edildi', IPTAL: 'İptal' };
+const numberOrDash = value => value === null || value === undefined || (typeof value === 'string' && !value.trim()) || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('tr-TR');
+const sentenceCase = value => {
+  const text = String(value ?? '').trim().replace(/I/g, 'İ').toLocaleLowerCase('tr-TR');
+  return text ? text.charAt(0).toLocaleUpperCase('tr-TR') + text.slice(1) : '—';
+};
+const zoneLabel = type => type === 'FAST_MOVING' ? 'Hızlı dönen' : type === 'COLD_STORAGE' ? 'Soğuk zincir' : 'Kuru';
+const zoneTone = type => type === 'FAST_MOVING' ? 'fast' : type === 'COLD_STORAGE' ? 'cold' : 'dry';
+const safeSteps = result => Array.isArray(result?.steps) ? result.steps : [];
 
 export default function WarehousePicker() {
   const [warehouses, setWarehouses] = useState([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState(null);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [orders, setOrders] = useState([]);
-  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [layout, setLayout] = useState(null);
   const [pickingResult, setPickingResult] = useState(null);
   const [loading, setLoading] = useState(false);
-
-  // Canlı Simülasyon Playback Durumları
   const [isSimRunning, setIsSimRunning] = useState(false);
   const [simStepIndex, setSimStepIndex] = useState(0);
-  const [simSpeed, setSimSpeed] = useState(1); // 1x, 2x, 4x
-  const simTimerRef = useRef(null);
-
-  // 3D Dikey Raf Katmanı Modalı
+  const [simSpeed, setSimSpeed] = useState(1);
   const [selectedRackForModal, setSelectedRackForModal] = useState(null);
+  const simTimerRef = useRef(null);
+  const dialogRef = useRef(null);
+  const rackTriggerRef = useRef(null);
+  const listRef = useRef(null);
+  const forkliftRef = useRef(null);
+  const animationRef = useRef(null);
+  const previousStepRef = useRef(0);
 
-  // 1. Depoları ve Müşteri Siparişlerini Çek
   useEffect(() => {
-    fetch(`${API_URL}/api/warehouses`)
-      .then(res => res.json())
-      .then(data => {
-        const active = data.filter(w => w.isOpen);
-        setWarehouses(active);
-        if (active.length > 0) {
-          setSelectedWarehouseId(active[0].id);
-        }
-      })
-      .catch(err => console.error('Depolar çekilemedi:', err));
-
-    fetch(`${API_URL}/api/customer-orders`)
-      .then(res => res.json())
-      .then(data => {
-        setOrders(data);
-        if (data.length > 0) {
-          setSelectedOrderId(data[0].id);
-        }
-      })
-      .catch(err => console.error('Siparişler çekilemedi:', err));
+    fetch(`${API_URL}/api/warehouses`).then(res => res.json()).then(data => {
+      const active = Array.isArray(data) ? data.filter(w => w.isOpen) : [];
+      setWarehouses(active);
+      if (active.length) setSelectedWarehouseId(String(active[0].id));
+    }).catch(() => toast.error('Depolar yüklenemedi.'));
+    fetch(`${API_URL}/api/customer-orders`).then(res => res.json()).then(data => {
+      const list = Array.isArray(data) ? data : [];
+      setOrders(list);
+      if (list.length) setSelectedOrderId(String(list[0].id));
+    }).catch(() => toast.error('Siparişler yüklenemedi.'));
   }, []);
 
-  // 2. Seçili Deponun 2D Raf ve Zonlama Planını Çek
-  useEffect(() => {
-    if (!selectedWarehouseId) return;
-    fetch(`${API_URL}/api/warehouses/${selectedWarehouseId}/layout`)
-      .then(res => res.json())
-      .then(data => {
-        setLayout(data);
-        setPickingResult(null);
-        resetSimulation();
-      })
-      .catch(err => console.error('Depo planı çekilemedi:', err));
-  }, [selectedWarehouseId]);
-
-  // Depo değiştiğinde o depoya ait sipariş varsa seç
-  const handleWarehouseChange = (whId) => {
-    setSelectedWarehouseId(whId);
-    setPickingResult(null);
-    resetSimulation();
-    const matchingOrder = orders.find(o => o.warehouseId === whId);
-    if (matchingOrder) {
-      setSelectedOrderId(matchingOrder.id);
-    }
+  const resetSimulation = () => {
+    setIsSimRunning(false);
+    setSimStepIndex(0);
+    previousStepRef.current = 0;
+    if (simTimerRef.current) clearInterval(simTimerRef.current);
+    if (animationRef.current) cancelAnimationFrame(animationRef.current);
   };
 
-  const handleOrderChange = (orderId) => {
-    setSelectedOrderId(orderId);
+  useEffect(() => {
+    if (!selectedWarehouseId) return;
+    fetch(`${API_URL}/api/warehouses/${selectedWarehouseId}/layout`).then(res => res.json()).then(data => {
+      setLayout(data);
+      setPickingResult(null);
+      resetSimulation();
+    }).catch(() => toast.error('Depo planı yüklenemedi.'));
+  }, [selectedWarehouseId]);
+
+  const selectedOrder = orders.find(order => String(order.id) === String(selectedOrderId));
+  const handleWarehouseChange = value => {
+    setSelectedWarehouseId(value);
     setPickingResult(null);
     resetSimulation();
-    const foundOrder = orders.find(o => o.id === orderId);
-    if (foundOrder && foundOrder.warehouseId && foundOrder.warehouseId !== selectedWarehouseId) {
-      setSelectedWarehouseId(foundOrder.warehouseId);
-    }
+    const match = orders.find(order => String(order.warehouseId) === value);
+    if (match) setSelectedOrderId(String(match.id));
+  };
+  const handleOrderChange = value => {
+    setSelectedOrderId(value);
+    setPickingResult(null);
+    resetSimulation();
+    const found = orders.find(order => String(order.id) === value);
+    if (found?.warehouseId && String(found.warehouseId) !== selectedWarehouseId) setSelectedWarehouseId(String(found.warehouseId));
   };
 
   const runPickerTsp = async () => {
     if (!selectedOrderId) {
-      toast.error('Lütfen optimize edilecek bir mağaza siparişi seçin.');
+      toast.error('Önce bir sipariş seçin.');
       return;
     }
     setLoading(true);
@@ -93,621 +94,183 @@ export default function WarehousePicker() {
       const res = await fetch(`${API_URL}/api/optimization/picking-tsp/${selectedOrderId}`);
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error || 'Toplama rotası optimize edilemedi');
+        toast.error(data.error || 'Toplama rotası oluşturulamadı.');
         return;
       }
       setPickingResult(data.result);
-      if (data.warehouseId && data.warehouseId !== selectedWarehouseId) {
-        setSelectedWarehouseId(data.warehouseId);
-      }
-      toast.success(`2-Opt TSP Toplama Rotası Çıkarıldı! (${data.result.savingPercentage || '%0'} Tasarruf)`);
+      if (data.warehouseId && String(data.warehouseId) !== selectedWarehouseId) setSelectedWarehouseId(String(data.warehouseId));
+      toast.success('Rota hazır');
     } catch {
-      toast.error('Sunucu hatası!');
+      toast.error('Sunucuya ulaşılamadı.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Simülasyon Oynatıcı Kontrolleri
-  const startSimulation = () => {
-    if (!pickingResult || !pickingResult.steps) return;
-    setIsSimRunning(true);
-  };
-
-  const pauseSimulation = () => {
-    setIsSimRunning(false);
-  };
-
-  const resetSimulation = () => {
-    setIsSimRunning(false);
-    setSimStepIndex(0);
-    if (simTimerRef.current) clearInterval(simTimerRef.current);
-  };
+  const steps = safeSteps(pickingResult);
+  useEffect(() => {
+    if (!isSimRunning || !steps.length) return undefined;
+    simTimerRef.current = setInterval(() => {
+      setSimStepIndex(current => {
+        if (current < steps.length - 1) return current + 1;
+        setIsSimRunning(false);
+        toast.success('Toplama tamamlandı');
+        return current;
+      });
+    }, Math.max(250, Math.floor(1100 / simSpeed)));
+    return () => clearInterval(simTimerRef.current);
+  }, [isSimRunning, simSpeed, pickingResult, steps.length]);
 
   useEffect(() => {
-    if (!isSimRunning || !pickingResult || !pickingResult.steps) return;
-
-    const delay = Math.max(250, Math.floor(1100 / simSpeed));
-    simTimerRef.current = setInterval(() => {
-      setSimStepIndex(prev => {
-        if (prev < pickingResult.steps.length - 1) {
-          return prev + 1;
-        } else {
-          setIsSimRunning(false);
-          toast.success('Toplama rotası tamamlandı! Ürünler paketleme masasında hazır.');
-          return prev;
-        }
-      });
-    }, delay);
-
-    return () => clearInterval(simTimerRef.current);
-  }, [isSimRunning, pickingResult, simSpeed]);
-
-  const getZoneColor = (type) => {
-    switch (type) {
-      case 'FAST_MOVING': return 'var(--warn)'; // Sarı/Turuncu (A Blok)
-      case 'COLD_STORAGE': return 'var(--mode-plane)'; // Camgöbeği (C Blok)
-      default: return 'var(--accent)'; // Mavi (B Blok Kuru)
+    const container = listRef.current;
+    const current = container?.querySelector(`[data-step="${simStepIndex}"]`);
+    if (current && container) {
+      const itemTop = current.offsetTop;
+      if (itemTop < container.scrollTop) container.scrollTop = itemTop;
+      else if (itemTop + current.offsetHeight > container.scrollTop + container.clientHeight) container.scrollTop = itemTop + current.offsetHeight - container.clientHeight;
     }
+  }, [simStepIndex]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (selectedRackForModal && dialog && !dialog.open) dialog.showModal();
+    if (!selectedRackForModal && dialog?.open) dialog.close();
+  }, [selectedRackForModal]);
+
+  useEffect(() => {
+    if (selectedRackForModal) rackTriggerRef.current?.focus();
+  }, [selectedRackForModal]);
+
+  const floor = useMemo(() => getFloorPlan(layout?.zones || []), [layout]);
+  const routePoints = useMemo(() => getRoutePoints(steps, floor), [steps, floor]);
+  const routePath = routePoints.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
+  const pathLength = routePoints.reduce((sum, point, index) => index ? sum + Math.abs(point.x - routePoints[index - 1].x) + Math.abs(point.y - routePoints[index - 1].y) : 0, 0);
+  const travelProgress = distanceAtStep(routePoints, simStepIndex);
+
+  useEffect(() => {
+    const node = forkliftRef.current;
+    if (!node || !routePoints.length) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const from = previousStepRef.current;
+    const to = simStepIndex;
+    previousStepRef.current = to;
+    if (animationRef.current) cancelAnimationFrame(animationRef.current);
+    const startDistance = distanceAtStep(routePoints, from);
+    const endDistance = distanceAtStep(routePoints, to);
+    const move = distance => {
+      const point = pointAtDistance(routePoints, distance);
+      node.setAttribute('transform', `translate(${point.x} ${point.y})`);
+    };
+    if (reduced || to <= from) {
+      move(endDistance);
+      return;
+    }
+    const started = performance.now();
+    const frame = now => {
+      const progress = Math.min(1, (now - started) / 350);
+      move(startDistance + (endDistance - startDistance) * progress);
+      if (progress < 1) animationRef.current = requestAnimationFrame(frame);
+    };
+    animationRef.current = requestAnimationFrame(frame);
+    return () => animationRef.current && cancelAnimationFrame(animationRef.current);
+  }, [simStepIndex, routePoints]);
+
+  const openRack = (rack, zone, trigger) => {
+    rackTriggerRef.current = trigger;
+    setSelectedRackForModal({ rack, zone });
   };
-
-  const selectedOrder = orders.find(o => o.id === selectedOrderId);
-  const totalRacks = layout?.zones?.reduce((acc, z) => acc + (z.racks?.length || 0), 0) || 0;
-
-  // Anlık simülasyondaki toplayıcı konumu
-  const currentSimStep = pickingResult?.steps?.[simStepIndex] || null;
-  const avatarX = currentSimStep 
-    ? (currentSimStep.step === 0 || currentSimStep.step === pickingResult.steps.length - 1 ? 95 : (currentSimStep.posX * 32 + 119))
-    : 95;
-  const avatarY = currentSimStep
-    ? (currentSimStep.step === 0 || currentSimStep.step === pickingResult.steps.length - 1 ? 40 : (currentSimStep.posY * 30 + 83))
-    : 40;
+  const activeZones = [...new Map((layout?.zones || []).filter(zone => zone.racks?.length).map(zone => [zone.type || 'OTHER', zone])).values()];
+  const orderedSteps = steps;
+  const savings = typeof pickingResult?.savingPercentage === 'string'
+    ? pickingResult.savingPercentage.replace('.', ',')
+    : pickingResult?.savingPercentage == null ? '—' : `${numberOrDash(pickingResult.savingPercentage)}%`;
+  const visited = new Map();
+  steps.forEach((step, index) => {
+    if (step.rackCode && !visited.has(step.rackCode)) visited.set(step.rackCode, index);
+  });
 
   return (
-    <div>
-      {/* Üst Başlık ve Seçim Çubuğu */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1>Depo içi toplama</h1>
-          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Raf bölgeleri (ABC) üzerinde sipariş için en kısa toplama yolu ve adım adım toplayıcı simülasyonu.</p>
+    <main className="toplama-page">
+      <PageHeader title="Depo içi toplama" description="Depo planında rafları ve sipariş toplama rotasını görüntüleyin." actions={(
+        <div className="toplama-controls">
+          <label className="field">Depo<select value={selectedWarehouseId} onChange={event => handleWarehouseChange(event.target.value)}><option value="">Depo seçin</option>{warehouses.map((warehouse, index) => <option key={`${warehouse.id}-${index}`} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
+          <label className="field">Sipariş<select value={selectedOrderId} onChange={event => handleOrderChange(event.target.value)}><option value="">Sipariş seçin</option>{orders.map((order, index) => <option key={`${order.id}-${index}`} value={order.id}>Sipariş #{order.id} · {order.customer?.name || 'Müşteri'}</option>)}</select></label>
+          <button className="btn btn-primary" onClick={runPickerTsp} disabled={loading || !selectedOrderId}><Zap size={16} />{loading ? 'Hesaplanıyor…' : 'Rotayı çiz'}</button>
         </div>
+      )} />
 
-        {/* Seçici Kontroller */}
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* Depo Seçici */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Building2 size={18} color="var(--primary)" />
-            <select
-              value={selectedWarehouseId || ''}
-              onChange={(e) => handleWarehouseChange(Number(e.target.value))}
-              style={{
-                padding: '9px 14px',
-                borderRadius: '8px',
-                border: '1px solid var(--border)',
-                background: 'var(--surface-light, var(--surface-2))',
-                color: 'var(--text)',
-                fontWeight: 600,
-                fontSize: '0.88rem'
-              }}
-              title="Aktif Depo Seçimi"
-            >
-              {warehouses.map(w => (
-                <option key={w.id} value={w.id} style={{ background: 'var(--surface-2)', color: '#fff' }}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </div>
+      {!orders.length ? <section className="panel"><EmptyState icon={Package} title="Toplanacak sipariş yok">Depoda henüz toplanacak sipariş bulunmuyor.</EmptyState></section> : null}
 
-          {/* Mağaza Sipariş Seçici */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Store size={18} color="var(--primary)" />
-            <select
-              value={selectedOrderId || ''}
-              onChange={(e) => handleOrderChange(Number(e.target.value))}
-              style={{
-                padding: '9px 14px',
-                borderRadius: '8px',
-                border: '1px solid var(--border)',
-                background: 'var(--surface-light, var(--surface-2))',
-                color: 'var(--text)',
-                fontWeight: 600,
-                fontSize: '0.88rem'
-              }}
-              title="Müşteri Siparişi Seçimi"
-            >
-              {orders.map(o => (
-                <option key={o.id} value={o.id} style={{ background: 'var(--surface-2)', color: '#fff' }}>
-                  Sipariş #{o.id} - {o.customer?.name} ({o.totalWeight} kg)
-                </option>
-              ))}
-            </select>
-          </div>
+      {selectedOrder && <section className="panel toplama-order">
+        <div><span className="panel-sub">Müşteri</span><strong>{selectedOrder.customer?.name || '—'}</strong></div>
+        <div><span className="panel-sub">Adres</span><strong>{selectedOrder.customer?.address || '—'}</strong></div>
+        <div><span className="panel-sub">Ağırlık</span><strong>{numberOrDash(selectedOrder.totalWeight)} kg</strong></div>
+        <div><span className="panel-sub">Depo</span><strong>{selectedOrder.warehouseName || layout?.name || '—'}</strong></div>
+        <div><span className="panel-sub">Durum</span><strong>{ORDER_STATUS[selectedOrder.status] || sentenceCase(String(selectedOrder.status || 'Bekliyor').replaceAll('_', ' '))}</strong></div>
+      </section>}
 
-          {/* Optimizasyon Butonu */}
-          <button
-            onClick={runPickerTsp}
-            disabled={loading}
-            className="btn btn-primary"
-          >
-            <Zap size={18} />
-            {loading ? 'Hesaplanıyor...' : '2-Opt TSP Rotası Çiz'}
-          </button>
-        </div>
-      </div>
+      {pickingResult && <section className="kpi-strip toplama-kpis">
+        <div className="kpi"><div className="kpi-label">Yürüme yolu</div><div className="kpi-value">{numberOrDash(pickingResult.optimizedDistanceMeters)} m</div></div>
+        <div className="kpi"><div className="kpi-label">Sırasız gidilseydi</div><div className="kpi-value">{numberOrDash(pickingResult.initialDistanceMeters)} m</div></div>
+        <div className="kpi"><div className="kpi-label">Tasarruf</div><div className="kpi-value">{savings}</div></div>
+        <div className="kpi"><div className="kpi-label">Toplanacak</div><div className="kpi-value">{numberOrDash(pickingResult.totalItems)} kalem</div></div>
+      </section>}
 
-      {/* Seçili Sipariş Detay Şeridi */}
-      {selectedOrder && (
-        <div style={{
-          marginBottom: '20px',
-          padding: '12px 18px',
-          borderRadius: '8px',
-          background: 'var(--surface-light, var(--surface-2))',
-          border: '1px solid var(--border)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Package size={20} color="var(--primary)" />
-            <div>
-              <span style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
-                {selectedOrder.customer?.name}
-              </span>
-              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginLeft: '8px' }}>
-                {selectedOrder.customer?.address || 'Şube'}
-              </span>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '16px', fontSize: '0.85rem' }}>
-            <span>Toplam Ağırlık: <b style={{ color: 'var(--ok)' }}>{selectedOrder.totalWeight} kg</b></span>
-            <span>Beslenen Depo: <b style={{ color: 'var(--primary)' }}>{selectedOrder.warehouseName || layout?.name}</b></span>
-            <span>Durum: <b style={{ color: 'var(--warn)' }}>{selectedOrder.status}</b></span>
-          </div>
-        </div>
-      )}
-
-      {/* KPI Kartları ve Simülasyon Oynatıcı Kontrol Paneli */}
-      {pickingResult && (
-        <div style={{ marginBottom: '20px' }}>
-          {/* KPI Kartları */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '16px' }}>
-            <div className="card" >
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Optimize Yürüme Mesafesi</span>
-              <h2 style={{ margin: '6px 0 0 0' }}>{pickingResult.optimizedDistanceMeters} Metre</h2>
-            </div>
-            <div className="card" >
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>İlk Rastgele Rota Mesafesi</span>
-              <h2 style={{ margin: '6px 0 0 0', color: 'var(--crit)' }}>{pickingResult.initialDistanceMeters} Metre</h2>
-            </div>
-            <div className="card" >
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Yürüme Tasarrufu</span>
-              <h2 style={{ margin: '6px 0 0 0' }}>{pickingResult.savingPercentage}</h2>
-            </div>
-            <div className="card" >
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Toplanacak Ürün Sayısı</span>
-              <h2 style={{ margin: '6px 0 0 0', color: 'var(--warn)' }}>{pickingResult.totalItems} Kalem</h2>
-            </div>
-          </div>
-
-          {/* İNTERAKTİF SİMÜLASYON OYNATICI (PLAYBACK CONTROLS) */}
-          <div style={{
-            background: 'var(--surface-2)',
-            border: '1px solid var(--ok-soft)',
-            borderRadius: '8px',
-            padding: '14px 20px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '14px',
-            boxShadow: 'none'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <span style={{ fontSize: '1.2rem' }}></span>
-              <div>
-                <h4 style={{ margin: 0, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  Depo İçi Forklift / Toplayıcı Canlı Simülasyonu
-                  <span style={{ fontSize: '0.72rem', background: isSimRunning ? 'var(--ok)' : 'var(--text-2)', color: '#fff', padding: '2px 6px', borderRadius: '4px' }}>
-                    {isSimRunning ? 'HAREKET HALİNDE' : (simStepIndex === 0 ? 'HAZIR' : 'DURAKLATILDI')}
-                  </span>
-                </h4>
-                <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Mevcut Adım: <b>{simStepIndex} / {pickingResult.steps.length - 1}</b> • {currentSimStep?.item ? `Toplanan: ${currentSimStep.item.name} (${currentSimStep.rackCode})` : (currentSimStep?.action || 'Paketleme Masası')}
-                </p>
-              </div>
-            </div>
-
-            {/* Oynatıcı Düğmeleri */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {!isSimRunning ? (
-                <button
-                  onClick={startSimulation}
-                  className="btn btn-primary"
-                >
-                  <Play size={16} /> Başlat
-                </button>
-              ) : (
-                <button
-                  onClick={pauseSimulation}
-                  className="btn"
-                >
-                  <Pause size={16} /> Duraklat
-                </button>
-              )}
-
-              <button
-                onClick={resetSimulation}
-                className="btn"
-                title="Simülasyonu Başa Al"
-              >
-                <RotateCcw size={16} /> Başa Al
-              </button>
-
-              {/* Hız Seçici */}
-              <div style={{ display: 'flex', gap: '4px', marginLeft: '6px' }}>
-                {[1, 2, 4].map(s => (
-                  <button
-                    key={s}
-                    onClick={() => setSimSpeed(s)}
-                    style={{
-                      padding: '6px 10px',
-                      background: simSpeed === s ? 'var(--primary)' : 'var(--surface-2)',
-                      color: '#fff',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      fontSize: '0.75rem',
-                      fontWeight: simSpeed === s ? 'bold' : 'normal'
-                    }}
-                  >
-                    {s}x
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 2D Depo Grid Planı & Adım Adım Toplama Listesi */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }}>
-        {/* 2D Plan Görünümü */}
-        <div className="card" style={{ padding: '24px', background: 'var(--surface-light)' }}>
-          <h3 style={{ margin: '0 0 16px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {layout?.name || 'Depo'} - 2D Raf ve Zonlama Planı
-              <span style={{ fontSize: '0.78rem', background: 'var(--violet-soft)', color: 'var(--violet)', padding: '2px 8px', borderRadius: '4px' }}>
-                {totalRacks} Raf Hücresi • Raflara tıklayarak 3D dikey katmanları inceleyebilirsiniz
-              </span>
-            </span>
-            <div style={{ display: 'flex', gap: '12px', fontSize: '0.8rem', fontWeight: 'normal' }}>
-              <span style={{ color: 'var(--warn)' }}>● A Blok (Hızlı Dönen)</span>
-              <span style={{ color: 'var(--accent)' }}>● B Blok (Kuru)</span>
-              <span style={{ color: 'var(--mode-plane)' }}>● C Blok (Soğuk Zincir)</span>
-            </div>
-          </h3>
-
-          <div style={{ position: 'relative', width: '100%', height: '520px', background: 'var(--surface)', borderRadius: '8px', border: '2px solid var(--line-strong)', overflow: 'hidden' }}>
-            {/* Koridor Kılavuz Çizgileri ve Izgara */}
-            <div style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(circle, var(--surface-2) 1px, transparent 1px)', backgroundSize: '24px 24px', pointerEvents: 'none' }} />
-
-            {/* Başlangıç Masası */}
-            <div style={{ position: 'absolute', left: '24px', top: '24px', padding: '8px 12px', background: 'var(--ok)', color: '#fff', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 'bold', zIndex: 10, boxShadow: 'none' }}> GİRİŞ / PAKETLEME (0, 0) </div>
-
-            {/* Koridor İsimleri */}
-            {[1, 2, 3, 4].map(c => (
-              <div key={`corridor-label-${c}`} style={{ position: 'absolute', left: `${c * 32 + 96}px`, top: '26px', color: 'var(--text-2)', fontSize: '0.72rem', fontWeight: 600 }}>
-                Koridor {c}
-              </div>
-            ))}
-
-            {/* Raflar */}
-            {layout?.zones?.map(zone => (
-              zone.racks.map(rack => {
-                const isTarget = pickingResult?.steps?.some(s => s.rackCode === rack.code && s.item);
-                const isCurrentAvatarAtRack = currentSimStep && currentSimStep.rackCode === rack.code;
-
-                return (
-                  <div
-                    key={rack.id}
-                    onClick={() => setSelectedRackForModal({ rack, zone })}
-                    style={{
-                      position: 'absolute',
-                      left: `${rack.posX * 32 + 80}px`,
-                      top: `${rack.posY * 30 + 60}px`,
-                      width: '78px',
-                      height: '46px',
-                      backgroundColor: isCurrentAvatarAtRack ? 'var(--violet)' : (isTarget ? 'var(--ok)' : getZoneColor(zone.type)),
-                      border: isCurrentAvatarAtRack ? '2px solid #fff' : (isTarget ? '2px solid #ffffff' : '1px solid rgba(255,255,255,0.25)'),
-                      borderRadius: '6px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#fff',
-                      fontSize: '0.72rem',
-                      fontWeight: 'bold',
-                      boxShadow: isCurrentAvatarAtRack ? '0 0 20px var(--violet)' : (isTarget ? '0 0 16px var(--ok)' : '0 2px 6px rgba(0,0,0,0.3)'),
-                      cursor: 'pointer',
-                      transition: 'all 0.3s ease',
-                      zIndex: isCurrentAvatarAtRack ? 12 : (isTarget ? 5 : 2)
-                    }}
-                    title={`${rack.code} - ${zone.name} (${rack.posX}m, ${rack.posY}m) - 3D Katmanları görmek için tıklayın`}
-                  >
-                    <span>{rack.code}</span>
-                    <span style={{ fontSize: '0.62rem', opacity: 0.85 }}>({rack.posX}m, {rack.posY}m)</span>
-                  </div>
-                );
-              })
-            ))}
-
-            {/* SVG Yol Çizgisi (Toplama Rotası) */}
-            {pickingResult && (
-              <svg style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 6 }}>
-                <polyline
-                  points={pickingResult.steps.map(s => {
-                    const x = s.step === 0 || s.step === pickingResult.steps.length - 1 ? 95 : (s.posX * 32 + 119);
-                    const y = s.step === 0 || s.step === pickingResult.steps.length - 1 ? 40 : (s.posY * 30 + 83);
-                    return `${x},${y}`;
-                  }).join(' ')}
-                  fill="none"
-                  stroke="#10b981"
-                  strokeWidth="3.5"
-                  strokeDasharray="6, 6"
-                />
-              </svg>
-            )}
-
-            {/* CANLI HAREKET EDEN FORKLİFT / TOPLAYICI AVATARI */}
-            {pickingResult && currentSimStep && (
-              <div
-                style={{
-                  position: 'absolute',
-                  left: `${avatarX - 18}px`,
-                  top: `${avatarY - 18}px`,
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: '50%',
-                  background: 'var(--surface-2)',
-                  border: '2px solid #ffffff',
-                  boxShadow: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '18px',
-                  zIndex: 20,
-                  transition: 'all 0.35s cubic-bezier(0.4, 0, 0.2, 1)',
-                  pointerEvents: 'none'
-                }}
-              > </div>
-            )}
-          </div>
-        </div>
-
-        {/* Adım Adım Toplama Sıralaması */}
-        <div className="card" style={{ overflowY: 'auto', maxHeight: '600px' }}>
-          <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Navigation size={20} color="var(--primary)" /> Toplama Listesi
-            </span>
-            {pickingResult && (
-              <span style={{ fontSize: '0.75rem', color: 'var(--ok)', fontWeight: 'bold' }}>
-                {simStepIndex} / {pickingResult.steps.length - 1} Tamamlandı
-              </span>
-            )}
-          </h3>
-
-          {!pickingResult ? (
-            <div style={{ color: 'var(--text-muted)', lineHeight: 1.6, fontSize: '0.9rem' }}>
-              <p>Toplama rotasını hesaplamak için yukarıdan bir mağaza siparişi seçip <b>"2-Opt TSP Rotası Çiz"</b> butonuna basınız.</p>
-              <div style={{ marginTop: '16px', padding: '12px', background: 'var(--surface-2)', borderRadius: '8px', border: '1px dashed var(--border)' }}> Sistem toplayıcının depo içindeki yürüme rotasını Manhattan koridor mesafelerine göre 2-Opt yerel arama algoritmasıyla optimize eder. </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {pickingResult.steps.map((st, i) => {
-                const isCompleted = i <= simStepIndex;
-                const isCurrent = i === simStepIndex;
-
-                return (
-                  <div
-                    key={i}
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      background: isCurrent 
-                        ? 'var(--accent-soft)' 
-                        : (isCompleted ? 'var(--ok-soft)' : 'var(--surface-light)'),
-                      border: isCurrent 
-                        ? '2px solid var(--primary)' 
-                        : (isCompleted ? '1px solid var(--ok)' : '1px solid var(--border)'),
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '12px',
-                      transition: 'all 0.2s ease'
-                    }}
-                  >
-                    <div style={{
-                      width: '28px',
-                      height: '28px',
-                      borderRadius: '50%',
-                      background: isCompleted ? 'var(--ok)' : 'var(--primary)',
-                      color: '#fff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.85rem',
-                      fontWeight: 'bold'
-                    }}>
-                      {isCompleted ? '✓' : st.step}
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: isCompleted ? 'var(--ok)' : 'var(--text)' }}>
-                        {st.item ? st.item.name : st.action}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                        Raf: <b>{st.rackCode}</b> {st.item ? `• ${st.item.qty} Adet` : ''}
-                      </div>
-                    </div>
-                  </div>
-                );
+      <div className="toplama-layout">
+        <section className="panel toplama-plan-panel">
+          <header className="panel-header toplama-plan-header">
+            <div><h2>{layout?.name || 'Depo planı'}</h2><p className="panel-sub">{floor.racks.length} raf · üstten görünüm</p></div>
+            {pickingResult && <div className="toplama-playback">
+              <button className="btn btn-sm" onClick={() => setIsSimRunning(running => !running)} aria-label={isSimRunning ? 'Duraklat' : 'Oynat'}>{isSimRunning ? <Pause size={15} /> : <Play size={15} />}</button>
+              <button className="btn btn-sm" onClick={resetSimulation}><RotateCcw size={14} /> Başa al</button>
+              <div className="segmented">{[1, 2, 4].map(speed => <button key={speed} className={simSpeed === speed ? 'is-active' : ''} onClick={() => setSimSpeed(speed)}>{speed}x</button>)}</div>
+              <span className="toplama-step-count">{Math.min(simStepIndex + 1, steps.length)} / {steps.length} adım</span>
+            </div>}
+          </header>
+          {!layout ? <Skeleton rows={5} height={32} /> : <div className="toplama-svg-scroll">
+            <svg className="toplama-floor" viewBox={`0 0 ${floor.width} ${floor.height}`} role="img" aria-label="Depo raf planı">
+              <defs><pattern id="toplama-grid" width={floor.scale} height={floor.scale} patternUnits="userSpaceOnUse"><path d={`M ${floor.scale} 0 L 0 0 0 ${floor.scale}`} fill="none" stroke="var(--line)" strokeWidth="1" /></pattern></defs>
+              <rect className="toplama-wall" x="1" y="1" width={floor.width - 2} height={floor.height - 2} rx="5" />
+              <rect x="2" y="2" width={floor.width - 4} height={floor.height - 4} fill="url(#toplama-grid)" />
+              {floor.columns.map((column, index) => <text key={column} className="toplama-aisle-label" x={floor.toX(column)} y={floor.padding - 8} textAnchor="middle">Koridor {index + 1}</text>)}
+              {floor.racks.map(({ rack, zone, key, x, y, width, height }) => {
+                const stepIndex = visited.get(rack.code);
+                const done = stepIndex !== undefined && stepIndex < simStepIndex;
+                return <g key={key} className={`toplama-rack toplama-rack-${zoneTone(zone.type)}`} role="button" tabIndex="0" aria-label={`Raf ${rack.code}, ${zoneLabel(zone.type)}, ${(rack.products || []).length} ürün`} onClick={event => openRack(rack, zone, event.currentTarget)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRack(rack, zone, event.currentTarget); } }}>
+                  <rect className="toplama-rack-body" x={x} y={y} width={width} height={height} rx="3" />
+                  <path className="toplama-shelf-line" d={`M ${x + 5} ${y + height / 3} H ${x + width - 5} M ${x + 5} ${y + height * 2 / 3} H ${x + width - 5}`} />
+                  <text className="toplama-rack-code" x={x + width / 2} y={y + height / 2 + 4} textAnchor="middle">{rack.code}</text>
+                  {stepIndex !== undefined && <g className="toplama-rack-badge" transform={`translate(${x + width - 5} ${y + 5})`}><circle r="10" /><text textAnchor="middle" y="4">{done ? '✓' : stepIndex + 1}</text></g>}
+                </g>;
               })}
-            </div>
-          )}
-        </div>
+              <g className="toplama-desk" transform={`translate(${floor.desk.x} ${floor.desk.y})`}><rect x="-39" y="-13" width="78" height="26" rx="4" /><text textAnchor="middle" y="4">Paketleme</text></g>
+              {routePoints.length > 1 && <>
+                <path d={routePath} className="toplama-route-rest" />
+                <path d={routePath} className="toplama-route-done" strokeDasharray={`${travelProgress} ${pathLength}`} />
+                <g ref={forkliftRef} className="toplama-forklift" transform={`translate(${routePoints[0].x} ${routePoints[0].y})`} aria-label="Toplayıcı konumu"><circle r="12" /><path d="M-5 -5h7v7h-7z M2 -3h4v5H2 M6 -5v12 M-7 7h14" /></g>
+              </>}
+            </svg>
+          </div>}
+          <div className="toplama-legend">{activeZones.map(zone => <span key={zone.type || 'OTHER'} className={`toplama-legend-item toplama-rack-${zoneTone(zone.type)}`}><i />{zoneLabel(zone.type)}</span>)}</div>
+        </section>
+
+        <section className="panel toplama-list-panel">
+          <header className="panel-header"><div><h2><Navigation size={17} /> Toplama listesi</h2>{pickingResult && <p className="panel-sub">{simStepIndex} / {Math.max(steps.length - 1, 0)} tamamlandı</p>}</div></header>
+          {!pickingResult ? <EmptyState icon={Navigation} title="Henüz rota yok">Bir sipariş seçip Rotayı çiz'e basın.</EmptyState> : <div className="toplama-step-list" ref={listRef}>
+            {orderedSteps.map((step, index) => <div className={`toplama-step ${index === simStepIndex ? 'is-current' : ''} ${index < simStepIndex ? 'is-done' : ''}`} key={index} data-step={index}>
+              <span className="toplama-step-dot">{index < simStepIndex ? <Check size={13} /> : index + 1}</span>
+              <div><strong>{step.item?.name || (index === 0 ? 'Başlangıç' : 'Paketlemeye dönüş')}</strong><span>{step.item && step.rackCode ? `Raf ${step.rackCode}` : 'Paketleme masası'}{step.item?.qty != null ? ` · ${numberOrDash(step.item.qty)} adet` : ''}</span></div>
+            </div>)}
+          </div>}
+        </section>
       </div>
 
-      {/* 3D DİKEY RAF KATMANLARI (Z-LAYERS) İNCELEME MODALI */}
-      {selectedRackForModal && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0,0,0,0.75)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: '20px'
-        }}>
-          <div style={{
-            background: 'var(--bg-card, var(--surface))',
-            border: '1px solid var(--primary)',
-            borderRadius: '8px',
-            maxWidth: '650px',
-            width: '100%',
-            padding: '24px',
-            boxShadow: 'none',
-            position: 'relative'
-          }}>
-            <button
-              onClick={() => setSelectedRackForModal(null)}
-              style={{
-                position: 'absolute',
-                top: '16px',
-                right: '16px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-muted)',
-                cursor: 'pointer'
-              }}
-            >
-              <X size={22} />
-            </button>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-              <Box size={24} color="var(--primary)" />
-              <h2 style={{ margin: 0 }}>
-                Raf 3D Katmanları: {selectedRackForModal.rack.code}
-              </h2>
-            </div>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '20px' }}>
-              Bölüm: <b>{selectedRackForModal.zone.name}</b> • Koordinat: ({selectedRackForModal.rack.posX}m, {selectedRackForModal.rack.posY}m)
-            </p>
-
-            {/* 3 Dikey Katman Görseli (Z1, Z2, Z3) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}>
-              {/* Kat 3 - Üst Kat */}
-              <div style={{
-                background: 'var(--surface-2)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--violet)', fontWeight: 'bold' }}>KAT 3 (Z = 2.4 Metre)</span>
-                  <h4 style={{ margin: '4px 0 0 0' }}>Üst Raf Seviyesi - Güvenlik & Rezerv Stok</h4>
-                </div>
-                <span style={{ fontSize: '0.8rem', background: 'var(--ok-soft)', color: 'var(--ok)', padding: '3px 8px', borderRadius: '4px' }}>
-                  Hafif Koliler & Paletsiz
-                </span>
-              </div>
-
-              {/* Kat 2 - Orta Kat (Birincil Toplama) */}
-              <div style={{
-                background: 'var(--accent-soft)',
-                border: '1px solid var(--primary)',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 'bold' }}>KAT 2 (Z = 1.2 Metre) - ALTIN ZON</span>
-                  <h4 style={{ margin: '4px 0 0 0' }}>Ergonomik Toplama Katı (Hızlı Dönüş)</h4>
-                </div>
-                <span style={{ fontSize: '0.8rem', background: 'var(--accent-soft)', color: 'var(--primary)', padding: '3px 8px', borderRadius: '4px' }}>
-                  2-Opt TSP Odak Katı
-                </span>
-              </div>
-
-              {/* Kat 1 - Zemin Kat */}
-              <div style={{
-                background: 'var(--surface-2)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-2)', fontWeight: 'bold' }}>KAT 1 (Z = 0.0 Metre - Zemin)</span>
-                  <h4 style={{ margin: '4px 0 0 0' }}>Ağır Palet ve Taban Yükü</h4>
-                </div>
-                <span style={{ fontSize: '0.8rem', background: 'var(--surface-2)', color: 'var(--text-1)', padding: '3px 8px', borderRadius: '4px' }}>
-                  Transpalet / Forklift
-                </span>
-              </div>
-            </div>
-
-            {/* Raftaki Ürünler */}
-            <h4 style={{ margin: '0 0 10px 0', color: 'var(--text)' }}>Bu Rafta Depolanan Ürünler:</h4>
-            {selectedRackForModal.rack.products && selectedRackForModal.rack.products.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {selectedRackForModal.rack.products.map(p => (
-                  <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'var(--surface-2)', borderRadius: '6px' }}>
-                    <div>
-                      <span style={{ fontWeight: 'bold' }}>{p.name}</span>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '8px' }}>SKU: {p.sku}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--ok)' }}>Stok: {p.quantity} Adet</span>
-                      <span style={{ fontSize: '0.75rem', background: 'var(--accent-soft)', color: 'var(--accent)', padding: '2px 6px', borderRadius: '4px' }}>
-                        ABC: {p.abcClass || 'B'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Bu raf hücresine henüz atanmış ürün bulunmamaktadır.</p>
-            )}
-
-            <div style={{ marginTop: '20px', textAlign: 'right' }}>
-              <button
-                onClick={() => setSelectedRackForModal(null)}
-                style={{
-                  padding: '8px 18px',
-                  background: 'var(--primary)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold'
-                }}
-              >
-                Kapat
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+      <dialog className="toplama-dialog" ref={dialogRef} onCancel={event => { event.preventDefault(); setSelectedRackForModal(null); }} onClick={event => { if (event.target === dialogRef.current) setSelectedRackForModal(null); }}>
+        {selectedRackForModal && <>
+          <header className="panel-header"><div><h2><Box size={18} /> Raf {selectedRackForModal.rack.code}</h2><p className="panel-sub">{zoneLabel(selectedRackForModal.zone.type)}</p></div><button className="btn btn-sm" aria-label="Kapat" onClick={() => setSelectedRackForModal(null)}>×</button></header>
+          <div className="toplama-table-wrap"><table className="data-table"><thead><tr><th>Ürün</th><th>SKU</th><th>Stok</th><th>ABC</th></tr></thead><tbody>{(selectedRackForModal.rack.products || []).map((product, index) => <tr key={`${product.id ?? product.sku ?? product.name ?? 'product'}-${index}`}><td>{product.name || '—'}</td><td>{product.sku || '—'}</td><td>{numberOrDash(product.quantity)}</td><td>{product.abcClass || '—'}</td></tr>)}</tbody></table></div>
+        </>}
+      </dialog>
+    </main>
   );
 }

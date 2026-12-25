@@ -1,52 +1,120 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import toast from 'react-hot-toast';
-import { Building2, ShieldCheck, Layers, Info, CheckCircle2 } from 'lucide-react';
+import { Building2, ShieldCheck, Layers } from 'lucide-react';
 import { API_URL } from '../config';
-import { warehouseIcon } from './ui';
+import {
+  PageHeader,
+  EmptyState,
+  Skeleton,
+  cssVar,
+  warehouseIcon,
+  MAP_TILES,
+  stripEmoji
+} from './ui';
+import './planlama.css';
 
-const createWlpWarehouseIcon = (isOpen, name) => warehouseIcon(name, { tone: isOpen ? 'var(--ok)' : 'var(--text-3)' });
+const createWlpWarehouseIcon = (isOpen, name) =>
+  warehouseIcon(name, { tone: isOpen ? 'var(--ok)' : 'var(--text-3)' });
 
-const customerIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-  iconSize: [20, 32],
-  iconAnchor: [10, 32],
-  popupAnchor: [1, -30],
-  shadowSize: [32, 32]
+const customerDotIcon = L.divIcon({
+  html: '<div class="plan-customer-dot"></div>',
+  className: 'custom-icon',
+  iconSize: [12, 12],
+  iconAnchor: [6, 6],
+  popupAnchor: [0, -7]
 });
+
+function toNum(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+const fmtInt = (v) => {
+  const n = toNum(v);
+  return n === null ? '—' : Math.round(n).toLocaleString('tr-TR');
+};
+
+const fmtTL = (v) => {
+  const n = toNum(v);
+  return n === null ? '—' : `₺${Math.round(n).toLocaleString('tr-TR')}`;
+};
+
+const fmtKg = (v) => {
+  const n = toNum(v);
+  return n === null ? '—' : `${Math.round(n).toLocaleString('tr-TR')} kg`;
+};
+
+const fmtKm = (v) => {
+  const n = toNum(v);
+  return n === null ? '—' : `${Math.round(n).toLocaleString('tr-TR')} km`;
+};
+
+function useThemeKey() {
+  const [theme, setTheme] = useState(
+    () => document.documentElement.getAttribute('data-theme') || 'dark'
+  );
+  useEffect(() => {
+    const el = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setTheme(el.getAttribute('data-theme') || 'dark');
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
 
 export default function WlpPlanner() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [resultPoolCount, setResultPoolCount] = useState(null);
   const [rawWarehouses, setRawWarehouses] = useState([]);
   const [onlyActive, setOnlyActive] = useState(true);
+  const themeKey = useThemeKey();
 
   useEffect(() => {
-    fetch(`${API_URL}/api/warehouses`)
-      .then(res => res.json())
-      .then(data => setRawWarehouses(data))
-      .catch(err => console.error(err));
+    const controller = new AbortController();
+    fetch(`${API_URL}/api/warehouses`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setRawWarehouses(data);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') console.error(err);
+      });
+    return () => controller.abort();
   }, []);
+
+  const displayedWarehouses = useMemo(
+    () => (onlyActive ? rawWarehouses.filter((w) => w.isOpen) : rawWarehouses),
+    [onlyActive, rawWarehouses]
+  );
+
+  const activeCount = useMemo(
+    () => rawWarehouses.filter((w) => w.isOpen).length,
+    [rawWarehouses]
+  );
 
   const runWlp = async (activeMode = onlyActive) => {
     setLoading(true);
+    const poolSize = activeMode
+      ? rawWarehouses.filter((w) => w.isOpen).length
+      : rawWarehouses.length;
     try {
       const res = await fetch(`${API_URL}/api/optimization/wlp?onlyActive=${activeMode}`);
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error || 'WLP hesaplanamadı');
+        toast.error('Hesaplanamadı');
         return;
       }
       setResult(data);
-      toast.success(
-        activeMode 
-          ? 'WLP Optimizasyonu: Sadece faal/fiziki depolar arasında başarıyla çözüldü!' 
-          : 'WLP Optimizasyonu: Tüm aday lokasyonlar dahil çözüldü!'
-      );
+      setResultPoolCount(poolSize);
+      toast.success('Hesap tamamlandı');
     } catch {
-      toast.error('Sunucu bağlantı hatası!');
+      toast.error('Hesaplanamadı');
     } finally {
       setLoading(false);
     }
@@ -54,251 +122,288 @@ export default function WlpPlanner() {
 
   const handleModeChange = (mode) => {
     setOnlyActive(mode);
-    setResult(null);
   };
 
-  const displayedWarehouses = onlyActive 
-    ? rawWarehouses.filter(w => w.isOpen) 
-    : rawWarehouses;
+  const openedIds = useMemo(
+    () => new Set(result?.openedWarehouses?.map((w) => w.id) || []),
+    [result]
+  );
 
-  const openedIds = new Set(result?.openedWarehouses?.map(w => w.id) || []);
+  const groupedAssignments = useMemo(() => {
+    const list = Array.isArray(result?.assignments) ? result.assignments : [];
+    const map = new Map();
+    for (const a of list) {
+      const key = a.warehouseName || '—';
+      if (!map.has(key)) {
+        map.set(key, { depot: key, rows: [], totalKg: 0, hasKg: false });
+      }
+      const group = map.get(key);
+      group.rows.push(a);
+      const kg = toNum(a.deliveredAmount);
+      if (kg !== null) {
+        group.totalKg += kg;
+        group.hasKg = true;
+      }
+    }
+    return Array.from(map.values());
+  }, [result]);
+
+  const lineColor = useMemo(() => cssVar('--accent') || '#3db07f', [themeKey]);
+  const openedCount = toNum(result?.openedWarehouseCount);
+  const poolTotal = toNum(resultPoolCount ?? displayedWarehouses.length);
+  const isUpdating = Boolean(result && loading);
 
   return (
     <div>
-      {/* Başlık ve Kontroller */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1>Depo yeri seçimi</h1>
-          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Açılış ve işletme maliyetiyle müşteriye taşıma mesafesini dengeleyerek hangi depoların açık kalacağını hesaplar.</p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {/* Mod Seçici Toggle */}
-          <div style={{ 
-            display: 'inline-flex', 
-            background: 'var(--surface-light, var(--surface-2))', 
-            padding: '4px', 
-            borderRadius: '8px', 
-            border: '1px solid var(--border)' 
-          }}>
+      <PageHeader
+        title="Depo yeri seçimi"
+        description="Açılış ve işletme maliyetiyle müşteriye taşıma mesafesini dengeleyerek hangi depoların açık kalacağını hesaplar."
+        actions={
+          <>
+            <div className="segmented plan-segmented" role="group" aria-label="Depo kapsamı">
+              <button
+                type="button"
+                className={onlyActive ? 'is-active' : ''}
+                onClick={() => handleModeChange(true)}
+              >
+                <ShieldCheck size={16} /> Faal depolar
+              </button>
+              <button
+                type="button"
+                className={!onlyActive ? 'is-active' : ''}
+                onClick={() => handleModeChange(false)}
+              >
+                <Layers size={16} /> Aday yerler dahil
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => handleModeChange(true)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 14px',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                borderRadius: '7px',
-                border: 'none',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                background: onlyActive ? 'var(--ok)' : 'transparent',
-                color: onlyActive ? '#ffffff' : 'var(--text-muted)',
-                boxShadow: onlyActive ? '0 2px 8px var(--ok-soft)' : 'none'
-              }}
+              className="btn btn-primary"
+              onClick={() => runWlp(onlyActive)}
+              disabled={loading}
             >
-              <ShieldCheck size={16} /> Sadece Faal Depolar (Önerilen)
+              {loading ? 'Hesaplanıyor…' : 'Hesapla'}
             </button>
-            <button
-              type="button"
-              onClick={() => handleModeChange(false)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 14px',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                borderRadius: '7px',
-                border: 'none',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                background: !onlyActive ? 'var(--violet)' : 'transparent',
-                color: !onlyActive ? '#ffffff' : 'var(--text-muted)',
-                boxShadow: !onlyActive ? '0 2px 8px var(--violet-soft)' : 'none'
-              }}
-            >
-              <Layers size={16} /> Tüm Depolar & Adaylar
-            </button>
-          </div>
+          </>
+        }
+      />
 
-          <button
-            onClick={() => runWlp(onlyActive)}
-            disabled={loading}
-            style={{
-              padding: '11px 22px',
-              background: loading ? 'var(--text-muted)' : 'var(--primary)',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: 'bold',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              fontSize: '0.95rem',
-              boxShadow: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px'
-            }}
-          >
-            {loading ? 'Model çözülüyor...' : 'Optimizasyonu çalıştır'}
-          </button>
+      <p className="panel-sub plan-mode-note">
+        {onlyActive
+          ? `Yalnızca açık olan ${activeCount} depo hesaba girer.`
+          : 'Henüz kurulmamış aday yerler de hesaba girer.'}
+      </p>
+
+      {!result && loading && (
+        <div className="panel plan-kpi-skeleton" aria-busy="true">
+          <Skeleton rows={2} height={20} />
         </div>
-      </div>
-
-      {/* Bilgilendirme Bannerı */}
-      <div style={{
-        marginBottom: '20px',
-        padding: '10px 16px',
-        borderRadius: '8px',
-        background: onlyActive ? 'var(--ok-soft)' : 'var(--violet-soft)',
-        border: `1px solid ${onlyActive ? 'var(--ok-soft)' : 'var(--violet-soft)'}`,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        fontSize: '0.88rem'
-      }}>
-        <span style={{ color: onlyActive ? 'var(--ok)' : 'var(--violet)', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
-          {onlyActive ? (
-            <>
-              <CheckCircle2 size={18} />
-              <b>Güvenli Mod Devrede:</b> Optimizasyon yalnızca envanter ve fiziki altyapısı bulunan gerçek faal depoları ({displayedWarehouses.length} Depo) kullanır. Olmayan/aday depolardan aktarma yapılması kesinlikle engellenmiştir.
-            </>
-          ) : (
-            <>
-              <Info size={18} />
-              <b>Aday Simülasyon Modu:</b> Henüz kurulmamış potansiyel aday lokasyonlar da maliyet fizibilitesine dahil edilir.
-            </>
-          )}
-        </span>
-        <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-          Kullanılabilir Depo Havuzu: <b style={{ color: 'var(--text)' }}>{displayedWarehouses.length} Depo</b>
-        </span>
-      </div>
+      )}
 
       {result && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '24px' }}>
-          <div className="card" >
-            <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Açılması Önerilen Depolar</span>
-            <h2 style={{ margin: '8px 0 0 0' }}>{result.openedWarehouseCount} / {displayedWarehouses.length} Depo</h2>
+        <div
+          className={`kpi-strip plan-kpi-strip${isUpdating ? ' plan-is-updating' : ''}`}
+          aria-busy={isUpdating || undefined}
+        >
+          <div className="kpi">
+            <div className="kpi-label">Açık kalması önerilen</div>
+            <div className="kpi-value">
+              {openedCount !== null
+                ? `${fmtInt(openedCount)} / ${fmtInt(poolTotal)}`
+                : '—'}
+            </div>
+            <div className="kpi-note">depo</div>
           </div>
-          <div className="card" >
-            <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Toplam Minimum Maliyet</span>
-            <h2 style={{ margin: '8px 0 0 0' }}>₺{result.totalCost.toLocaleString('tr-TR')}</h2>
+          <div className="kpi">
+            <div className="kpi-label">Toplam maliyet</div>
+            <div className="kpi-value">{fmtTL(result.totalCost)}</div>
           </div>
-          <div className="card" >
-            <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Sabit Depo Açma Maliyeti</span>
-            <h2 style={{ margin: '8px 0 0 0', color: 'var(--warn)' }}>₺{result.totalFixedCost.toLocaleString('tr-TR')}</h2>
+          <div className="kpi">
+            <div className="kpi-label">Sabit gider</div>
+            <div className="kpi-value">{fmtTL(result.totalFixedCost)}</div>
           </div>
-          <div className="card" >
-            <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Toplam Taşıma Maliyeti</span>
-            <h2 style={{ margin: '8px 0 0 0' }}>₺{result.totalTransportCost.toLocaleString('tr-TR')}</h2>
+          <div className="kpi">
+            <div className="kpi-label">Taşıma gideri</div>
+            <div className="kpi-value">{fmtTL(result.totalTransportCost)}</div>
           </div>
         </div>
       )}
 
-      {/* Harita ve Dağıtım Görünümü */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }}>
-        <div className="card card-map" style={{ padding: 0, overflow: 'hidden', height: '580px' }}>
-          <MapContainer center={[39.3, 33.0]} zoom={6} style={{ height: '100%', width: '100%' }}>
-            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-            
-            {/* Depolar */}
-            {displayedWarehouses.map(w => {
-              const isSelected = result ? openedIds.has(w.id) : w.isOpen;
-              const totalStock = w.products?.reduce((s, p) => s + (p.quantity || 0), 0) || 0;
-              const productTypes = w.products?.length || 0;
+      <div className="plan-map-layout">
+        <div className="panel card-map plan-map-panel">
+          <MapContainer center={[39.3, 33.0]} zoom={6} attributionControl={false}>
+            <TileLayer url={MAP_TILES} />
+
+            {displayedWarehouses.map((w) => {
+              const lat = toNum(w.latitude);
+              const lon = toNum(w.longitude);
+              if (lat === null || lon === null) return null;
+
+              const isSelected = result ? openedIds.has(w.id) : Boolean(w.isOpen);
+              const fixedNum = toNum(w.fixedCost);
+              const dailyFixed = fixedNum !== null ? fixedNum / 30 : null;
+              const products = Array.isArray(w.products) ? w.products : null;
+              let stockTotal = null;
+              if (products) {
+                if (products.length === 0) {
+                  stockTotal = 0;
+                } else {
+                  let sum = 0;
+                  let hasValid = false;
+                  for (const p of products) {
+                    const q = toNum(p?.quantity);
+                    if (q !== null) {
+                      sum += q;
+                      hasValid = true;
+                    }
+                  }
+                  if (hasValid) stockTotal = sum;
+                }
+              }
 
               return (
-                <Marker key={`wh-${w.id}`} position={[w.latitude, w.longitude]} icon={createWlpWarehouseIcon(isSelected, w.name)}>
+                <Marker
+                  key={`wh-${w.id}`}
+                  position={[lat, lon]}
+                  icon={createWlpWarehouseIcon(isSelected, w.name)}
+                >
                   <Popup>
-                    <div style={{ minWidth: '220px', lineHeight: 1.5 }}>
-                      <div style={{ fontWeight: 'bold', fontSize: '1rem', color: 'var(--surface)', marginBottom: '4px' }}>
-                        {w.name}
+                    <div className="plan-popup">
+                      <div className="plan-popup-title">{w.name}</div>
+                      <div>
+                        <span className={`badge ${w.isOpen ? 'badge-ok' : 'badge-warn'}`}>
+                          {w.isOpen ? 'Faal depo' : 'Aday yer'}
+                        </span>
                       </div>
-                      <div style={{ 
-                        display: 'inline-block',
-                        padding: '2px 8px',
-                        borderRadius: '4px',
-                        fontSize: '0.75rem',
-                        fontWeight: 'bold',
-                        marginBottom: '8px',
-                        background: w.isOpen ? 'var(--ok-soft)' : 'var(--crit-soft)',
-                        color: w.isOpen ? 'var(--ok)' : 'var(--crit)'
-                      }}>
-                        {w.isOpen ? 'FAAL / FİZİKİ DEPO' : 'ADAY LOKASYON (Fiziki Depo Yok)'}
-                      </div>
-                      
-                      <div style={{ fontSize: '0.85rem', color: 'var(--line-strong)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div><b>WLP Önerisi:</b> {isSelected ? 'AÇILMALI / AKTİF' : 'PASİF / KAPALI'}</div>
-                        <div><b>Sabit İşletme:</b> ₺{Math.round((w.fixedCost || 24000) / 30).toLocaleString('tr-TR')} / gün</div>
-                        <div><b>Kapasite:</b> {(w.capacity || 15000).toLocaleString('tr-TR')} kg</div>
-                        <div><b>Ürün Çeşidi:</b> {productTypes} Çeşit Ürün</div>
-                        <div><b>Toplam Stok:</b> {totalStock.toLocaleString('tr-TR')} Adet</div>
-                      </div>
+                      <dl className="plan-popup-dl">
+                        <dt>Öneri</dt>
+                        <dd>{isSelected ? 'Açık kalmalı' : 'Kapalı'}</dd>
+                        <dt>Günlük sabit gider</dt>
+                        <dd>{fmtTL(dailyFixed)}</dd>
+                        <dt>Kapasite</dt>
+                        <dd>{fmtKg(w.capacity)}</dd>
+                        <dt>Ürün çeşidi</dt>
+                        <dd>{products ? fmtInt(products.length) : '—'}</dd>
+                        <dt>Toplam stok</dt>
+                        <dd>{stockTotal !== null ? `${fmtInt(stockTotal)} adet` : '—'}</dd>
+                      </dl>
                     </div>
                   </Popup>
                 </Marker>
               );
             })}
 
-            {/* Müşteri Atama Çizgileri */}
-            {result?.assignments?.map((a, idx) => (
-              <React.Fragment key={`line-${idx}`}>
-                <Marker position={[a.customerLat, a.customerLon]} icon={customerIcon}>
-                  <Popup>
-                    <div style={{ minWidth: '180px' }}>
-                      <b style={{ color: 'var(--surface)' }}>{a.customerName}</b><br />
-                      <span style={{ fontSize: '0.85rem', color: 'var(--line-strong)' }}>
-                        <b>Atanan Depo:</b> {a.warehouseName}<br />
-                        <b>Talep / Teslimat:</b> {a.deliveredAmount} kg<br />
-                        <b>Mesafe:</b> {a.distanceKm} km
-                      </span>
-                    </div>
-                  </Popup>
-                </Marker>
-                <Polyline
-                  positions={[[a.customerLat, a.customerLon], [a.warehouseLat, a.warehouseLon]]}
-                  color="#10b981"
-                  dashArray="6, 8"
-                  weight={3}
-                />
-              </React.Fragment>
-            ))}
+            {result?.assignments?.map((a, idx) => {
+              const cLat = toNum(a.customerLat);
+              const cLon = toNum(a.customerLon);
+              const wLat = toNum(a.warehouseLat);
+              const wLon = toNum(a.warehouseLon);
+              if (cLat === null || cLon === null) return null;
+
+              return (
+                <React.Fragment key={`assign-${idx}`}>
+                  <Marker position={[cLat, cLon]} icon={customerDotIcon}>
+                    <Popup>
+                      <div className="plan-popup">
+                        <div className="plan-popup-title">{a.customerName || '—'}</div>
+                        <dl className="plan-popup-dl">
+                          <dt>Depo</dt>
+                          <dd>{a.warehouseName || '—'}</dd>
+                          <dt>Yük</dt>
+                          <dd>{fmtKg(a.deliveredAmount)}</dd>
+                          <dt>Mesafe</dt>
+                          <dd>{fmtKm(a.distanceKm)}</dd>
+                        </dl>
+                      </div>
+                    </Popup>
+                  </Marker>
+                  {wLat !== null && wLon !== null && (
+                    <Polyline
+                      positions={[
+                        [cLat, cLon],
+                        [wLat, wLon]
+                      ]}
+                      pathOptions={{ color: lineColor, dashArray: '6, 8', weight: 2.5, opacity: 0.85 }}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
           </MapContainer>
         </div>
 
-        {/* Sonuç ve Tavsiye Paneli */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div className="card">
-            <h3 style={{ margin: '0 0 12px 0' }}> Yapay Zeka Karar Raporu</h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: '1.5' }}>
-              {result ? result.aiRecommendation : 'Henüz optimizasyon çalıştırılmadı. Sağ üstteki butona basarak MILP çözücüsünü devreye alabilirsiniz.'}
-            </p>
-          </div>
+        <div className="plan-side">
+          {!result && !loading && (
+            <div className="panel">
+              <EmptyState
+                icon={Building2}
+                title="Henüz hesaplanmadı"
+              >
+                Hangi depoların açık kalması gerektiğini ve müşteri eşleşmelerini görmek için Hesapla düğmesine basın.
+              </EmptyState>
+            </div>
+          )}
 
-          <div className="card" style={{ flex: 1, overflowY: 'auto', maxHeight: '380px' }}>
-            <h3 style={{ margin: '0 0 12px 0' }}>Müşteri ➔ Depo Eşleşmeleri</h3>
-            {!result ? (
-              <p style={{ color: 'var(--text-muted)' }}>Optimizasyon sonucunda her müşterinin hangi depodan besleneceği burada listelenecektir.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {result.assignments.map((a, i) => (
-                  <div key={i} style={{ padding: '10px', background: 'var(--surface-light)', borderRadius: '8px', border: '1px solid var(--border)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                      <span>{a.customerName}</span>
-                      <span style={{ color: 'var(--ok)' }}>{a.deliveredAmount} kg</span>
-                    </div>
-                    <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                      Beslenen Depo: <b>{a.warehouseName}</b> ({a.distanceKm} km)
-                    </div>
-                  </div>
-                ))}
+          {!result && loading && (
+            <div className="panel" aria-busy="true">
+              <Skeleton rows={5} height={18} />
+            </div>
+          )}
+
+          {result && (
+            <div
+              className={`plan-side${isUpdating ? ' plan-is-updating' : ''}`}
+              aria-busy={isUpdating || undefined}
+            >
+              <div className="panel">
+                <div className="panel-header">
+                  <h2>Öneri</h2>
+                </div>
+                <p className="plan-rec-text">
+                  {stripEmoji(result.aiRecommendation) || '—'}
+                </p>
               </div>
-            )}
-          </div>
+
+              <div className="panel plan-list-panel">
+                <div className="panel-header">
+                  <h2>Hangi müşteri hangi depodan</h2>
+                  <span className="panel-sub">
+                    {fmtInt(result.assignments?.length)} eşleşme
+                  </span>
+                </div>
+
+                {groupedAssignments.length === 0 ? (
+                  <p className="panel-sub">Eşleşme bulunamadı.</p>
+                ) : (
+                  <div className="plan-depot-groups">
+                    {groupedAssignments.map((group) => (
+                      <div key={group.depot} className="plan-depot-group">
+                        <div className="plan-depot-head">
+                          <span className="plan-depot-name">{group.depot}</span>
+                          <span className="plan-depot-meta">
+                            {group.rows.length} müşteri · {group.hasKg ? fmtKg(group.totalKg) : '—'}
+                          </span>
+                        </div>
+                        <ul className="plan-assign-list">
+                          {group.rows.map((a, idx) => (
+                            <li key={`${group.depot}-${idx}`} className="plan-assign-row">
+                              <div className="plan-assign-main">
+                                <span className="plan-assign-customer">{a.customerName || '—'}</span>
+                              </div>
+                              <div className="plan-assign-metrics">
+                                <span className="plan-assign-km">{fmtKm(a.distanceKm)}</span>
+                                <span className="plan-assign-kg">{fmtKg(a.deliveredAmount)}</span>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

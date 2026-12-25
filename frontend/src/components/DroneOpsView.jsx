@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip } from 'react-leaflet';
+import { Clock, Inbox, Plane, Zap } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import {
   PageHeader,
+  EmptyState,
+  Skeleton,
   Plate,
   cssVar,
   vehicleIcon,
@@ -15,6 +18,7 @@ import {
   MAP_TILES,
   stripEmoji
 } from './ui';
+import './operasyon.css';
 
 const DEFAULT_OVERVIEW = {
   limits: { maxPayloadKg: 5, maxRangeKm: 15 },
@@ -65,10 +69,24 @@ function formatRelativeTime(value) {
   return `${diffDay} gün önce`;
 }
 
+function isFiniteNum(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+}
+
 function formatMetric(value) {
-  const n = Number(value);
-  if (value == null || !Number.isFinite(n)) return '—';
-  return n.toFixed(1).replace(/\.0$/, '');
+  if (!isFiniteNum(value)) return '—';
+  return Number(value).toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+}
+
+function formatDecimal(value) {
+  if (!isFiniteNum(value)) return '—';
+  return Number(value).toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+function droneRank(drone) {
+  if (isFlying(drone)) return 0;
+  if (isMaintenance(drone)) return 2;
+  return 1;
 }
 
 function statusBadge(drone) {
@@ -77,8 +95,42 @@ function statusBadge(drone) {
   return <span className="badge badge-ok">Depoda</span>;
 }
 
+const ROTOR_POSITIONS = [
+  { x: 18, y: 18, ccw: false },
+  { x: 66, y: 18, ccw: true },
+  { x: 18, y: 66, ccw: true },
+  { x: 66, y: 66, ccw: false }
+];
+
+function DroneIllustration() {
+  return (
+    <svg className="op-drone-svg" viewBox="0 0 84 84" fill="none" aria-hidden="true">
+      <line x1="20" y1="20" x2="64" y2="64" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+      <line x1="64" y1="20" x2="20" y2="64" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+      <rect x="33" y="30" width="18" height="24" rx="5" fill="var(--surface)" stroke="currentColor" strokeWidth="2.5" />
+      <circle cx="42" cy="36" r="2.2" fill="currentColor" />
+      {ROTOR_POSITIONS.map((pos, idx) => (
+        <g key={idx} transform={`translate(${pos.x} ${pos.y})`}>
+          <circle cx="0" cy="0" r="13" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.2" />
+          <g className={`op-drone-rotor${pos.ccw ? ' is-ccw' : ''}`}>
+            <rect x="-12.5" y="-1.75" width="25" height="3.5" rx="1.75" fill="currentColor" fillOpacity="0.88" />
+          </g>
+          <circle cx="0" cy="0" r="3" fill="var(--surface)" stroke="currentColor" strokeWidth="2" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+const AUTOMATION_ITEMS = [
+  { key: 'autoSales', label: 'Otomatik satış' },
+  { key: 'autoDispatch', label: 'Otomatik drone dağıtımı' },
+  { key: 'autoProcurement', label: 'Otomatik tedarik' }
+];
+
 export default function DroneOpsView({ activeRoutes }) {
   const [overview, setOverview] = useState(DEFAULT_OVERVIEW);
+  const [loaded, setLoaded] = useState(false);
   const [routes, setRoutes] = useState({});
   const [noFlyZones, setNoFlyZones] = useState([]);
   const [automationBusy, setAutomationBusy] = useState(false);
@@ -100,6 +152,7 @@ export default function DroneOpsView({ activeRoutes }) {
           queue: Array.isArray(data.queue) ? data.queue : [],
           automation: data.automation ? { ...prev.automation, ...data.automation } : prev.automation
         }));
+        setLoaded(true);
       });
       getJson('/api/active-routes').then(data => {
         if (!cancelled && data && typeof data === 'object') {
@@ -287,13 +340,16 @@ export default function DroneOpsView({ activeRoutes }) {
     }
   };
 
-  const sortedDrones = [...drones].sort((a, b) =>
-    String(a.plate || '').localeCompare(String(b.plate || ''), 'tr')
-  );
+  const sortedDrones = [...drones].sort((a, b) => {
+    const rankDiff = droneRank(a) - droneRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return String(a.plate || '').localeCompare(String(b.plate || ''), 'tr');
+  });
   const flyingDrones = sortedDrones.filter(isFlying);
   const maintenanceDrones = sortedDrones.filter(isMaintenance);
   const idleDrones = sortedDrones.filter(d => !isFlying(d) && !isMaintenance(d));
   const todayDeliveries = history.filter(item => isToday(item.createdAt)).length;
+  const chargingCount = drones.filter(d => d.charging).length;
 
   // Bağlı depoları tekilleştirerek her depo için tek menzil dairesi çiz
   const rangeWarehouses = Array.from(
@@ -327,42 +383,62 @@ export default function DroneOpsView({ activeRoutes }) {
       <PageHeader
         title="Drone operasyonu"
         description={`Şehir içi drone teslimatları: ${maxPayloadKg} kg'a kadar, depoya ${maxRangeKm} km içindeki müşterilere.`}
-        actions={<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button type="button" className={`btn btn-sm ${automation.autoSales ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoSales')}>Otomatik satış</button>
-          <button type="button" className={`btn btn-sm ${automation.autoDispatch ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoDispatch')}>Otomatik drone dağıtımı</button>
-          <button type="button" className={`btn btn-sm ${automation.autoProcurement ? 'is-active' : ''}`} disabled={!isAdmin || automationBusy} onClick={() => toggleAutomation('autoProcurement')}>Otomatik tedarik</button>
-        </div>}
+        actions={
+          <div className="op-switches">
+            {AUTOMATION_ITEMS.map(({ key, label }) => {
+              const checked = Boolean(automation[key]);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="switch"
+                  aria-checked={checked}
+                  className={`op-switch${checked ? ' is-on' : ''}`}
+                  disabled={!isAdmin || automationBusy}
+                  onClick={() => toggleAutomation(key)}
+                >
+                  <span className="op-switch-track" aria-hidden="true">
+                    <span className="op-switch-knob" />
+                  </span>
+                  <span className="op-switch-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        }
       />
 
-      <div className="kpi-strip" style={{ marginBottom: '16px' }}>
+      <div className="kpi-strip op-mb-16">
         <div className="kpi">
           <div className="kpi-label">Toplam drone</div>
-          <div className="kpi-value">{drones.length}</div>
-          <div className="kpi-note">{maxRangeKm} km menzil · {maxPayloadKg} kg limit</div>
+          <div className="kpi-value">{loaded ? drones.length : '—'}</div>
+          <div className="kpi-note">{loaded ? `${maxRangeKm} km menzil · ${maxPayloadKg} kg limit` : '—'}</div>
         </div>
         <div className="kpi">
           <div className="kpi-label">Uçuşta</div>
-          <div className="kpi-value" style={{ color: flyingDrones.length ? 'var(--mode-drone)' : undefined }}>
-            {flyingDrones.length}
+          <div className={`kpi-value${loaded && flyingDrones.length ? ' op-kpi-accent' : ''}`}>
+            {loaded ? flyingDrones.length : '—'}
           </div>
           <div className="kpi-note">aktif teslimat görevi</div>
         </div>
         <div className="kpi">
           <div className="kpi-label">Depoda bekleyen</div>
-          <div className="kpi-value">{idleDrones.length}</div>
+          <div className="kpi-value">{loaded ? idleDrones.length : '—'}</div>
           <div className="kpi-note">
-            {[maintenanceDrones.length ? `${maintenanceDrones.length} bakımda` : null, `${drones.filter(d => d.charging).length} şarjda`].filter(Boolean).join(' · ')}
+            {loaded
+              ? [maintenanceDrones.length ? `${maintenanceDrones.length} bakımda` : null, `${chargingCount} şarjda`].filter(Boolean).join(' · ')
+              : '—'}
           </div>
         </div>
         <div className="kpi">
           <div className="kpi-label">Bugünkü teslimat</div>
-          <div className="kpi-value">{todayDeliveries}</div>
-          <div className="kpi-note">toplam {history.length} kayıt</div>
+          <div className="kpi-value">{loaded ? todayDeliveries : '—'}</div>
+          <div className="kpi-note">{loaded ? `toplam ${history.length} kayıt` : '—'}</div>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '16px', marginBottom: '16px' }}>
-        <div className="panel card-map" style={{ height: '480px', position: 'relative' }}>
+      <div className="op-map-row">
+        <div className="panel card-map op-map-box">
           <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={true} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
             {rangeWarehouses.map(w => (
@@ -432,61 +508,42 @@ export default function DroneOpsView({ activeRoutes }) {
               </Marker>
             ))}
           </MapContainer>
-          <div
-            style={{
-              position: 'absolute',
-              left: '12px',
-              bottom: '12px',
-              zIndex: 1000,
-              display: 'flex',
-              gap: '12px',
-              padding: '8px 10px',
-              background: 'var(--surface)',
-              border: '1px solid var(--line)',
-              borderRadius: '6px',
-              fontSize: '0.75rem'
-            }}
-          >
+          <div className="op-map-legend">
             <span className="mode mode-drone">Drone rotası ve {maxRangeKm} km menzil</span>
             {noFlyZones.length > 0 && (
-              <span className="mode" style={{ color: 'var(--crit)' }}>
+              <span className="mode op-legend-crit">
                 Uçuşa yasak bölge ({noFlyZones.length})
               </span>
             )}
           </div>
         </div>
 
-        <div className="panel" style={{ padding: 0, height: '480px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div
-            className="panel-header"
-            style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)', flexShrink: 0 }}
-          >
+        <div className="panel op-panel-flush op-history-panel">
+          <div className="panel-header op-panel-head">
             <h2>Son teslimatlar</h2>
-            <span className="panel-sub">{history.length} kayıt</span>
+            <span className="panel-sub">{loaded ? `${history.length} kayıt` : '—'}</span>
           </div>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
-            {history.length === 0 ? (
-              <div className="empty-state">
-                <p style={{ marginBottom: '12px' }}>
-                  Henüz drone teslimatı yok. Canlı haritadaki Demo senaryosu drone uçuşlarını da başlatır.
-                </p>
-                <Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>
+          <div className="op-history-list">
+            {!loaded ? (
+              <div className="op-panel-body">
+                <Skeleton rows={6} height={18} />
               </div>
+            ) : history.length === 0 ? (
+              <EmptyState
+                icon={Clock}
+                title="Henüz drone teslimatı yok"
+                action={<Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>}
+              >
+                Canlı haritadaki demo senaryosu drone uçuşlarını da başlatır.
+              </EmptyState>
             ) : (
               <div>
                 {history.map(item => (
-                  <div
-                    key={item.id}
-                    style={{
-                      padding: '12px 16px',
-                      borderBottom: '1px solid var(--line)',
-                      fontSize: '0.8125rem'
-                    }}
-                  >
-                    <div style={{ color: 'var(--text-1)', lineHeight: 1.45 }}>
+                  <div key={item.id} className="op-history-item">
+                    <div className="op-history-text">
                       {stripEmoji(item.details)}
                     </div>
-                    <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
+                    <div className="op-history-time">
                       {formatRelativeTime(item.createdAt)}
                     </div>
                   </div>
@@ -498,167 +555,207 @@ export default function DroneOpsView({ activeRoutes }) {
       </div>
 
       {weatherWarehouses.length > 0 && (
-        <div className="panel" style={{ padding: 0, marginBottom: '16px' }}>
-          <div
-            className="panel-header"
-            style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
-          >
+        <div className="panel op-panel-flush op-mb-16">
+          <div className="panel-header op-panel-head">
             <h2>Depo hava durumu</h2>
             <span className="panel-sub">{weatherWarehouses.length} depo</span>
           </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Depo</th>
-                <th className="num">Rüzgâr</th>
-                <th className="num">Hamle</th>
-                <th className="num">Yağış</th>
-                <th>Durum</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {weatherWarehouses.map(w => {
-                const wx = w.weather;
-                const overridden = Boolean(wx.overridden);
-                return (
-                  <tr key={`wx-${w.id}`}>
-                    <td>{w.name}</td>
-                    <td className="num">{formatMetric(wx.windKmh)} km/s</td>
-                    <td className="num">{formatMetric(wx.gustKmh)} km/s</td>
-                    <td className="num">{formatMetric(wx.precipitationMm)} mm</td>
-                    <td>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        {wx.flyable ? (
-                          <span className="badge badge-ok">Uçuşa uygun</span>
-                        ) : (
-                          <span className="badge badge-crit">
-                            Uçuş yok{wx.reason ? ` · ${wx.reason}` : ''}
-                          </span>
-                        )}
-                        {overridden && (
-                          <span className="muted" style={{ fontSize: '0.75rem' }}>simülasyon</span>
-                        )}
-                      </div>
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${overridden ? 'is-active' : ''}`}
-                        disabled={!isAdmin || weatherBusyId === w.id}
-                        onClick={() => toggleWeatherOverride(w)}
-                      >
-                        {overridden ? 'Fırtınayı kaldır' : 'Fırtına simüle et'}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="op-weather-grid">
+            {weatherWarehouses.map(w => {
+              const wx = w.weather;
+              const overridden = Boolean(wx.overridden);
+              const windText = formatMetric(wx.windKmh);
+              const gustText = formatMetric(wx.gustKmh);
+              const precipText = formatMetric(wx.precipitationMm);
+              return (
+                <div key={`wx-${w.id}`} className={`op-weather-tile${wx.flyable ? '' : ' is-blocked'}`}>
+                  <div className="op-weather-head">
+                    <span className="op-weather-name">{w.name}</span>
+                    {wx.flyable ? (
+                      <span className="badge badge-ok op-weather-badge">Uçuşa uygun</span>
+                    ) : (
+                      <span className="badge badge-crit op-weather-badge">
+                        Uçuş yok{wx.reason ? ` · ${wx.reason}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="op-weather-wind">
+                      {windText}
+                      {windText !== '—' && <span className="op-weather-wind-unit">km/sa</span>}
+                    </div>
+                    <div className="op-weather-sub">
+                      hamle {gustText} · yağış {precipText}{precipText !== '—' ? ' mm' : ''}
+                    </div>
+                  </div>
+                  <div className="op-weather-foot">
+                    <span className="op-weather-sim">{overridden ? 'simülasyon' : ''}</span>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${overridden ? 'is-active' : ''}`}
+                      disabled={!isAdmin || weatherBusyId === w.id}
+                      onClick={() => toggleWeatherOverride(w)}
+                    >
+                      {overridden ? 'Fırtınayı kaldır' : 'Fırtına simüle et'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      <div className="panel" style={{ padding: 0 }}>
-        <div
-          className="panel-header"
-          style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}
-        >
+      <div className="panel op-panel-flush">
+        <div className="panel-header op-panel-head">
           <h2>Drone filosu</h2>
-          <span className="panel-sub">{sortedDrones.length} drone</span>
+          <span className="panel-sub">{loaded ? `${sortedDrones.length} drone` : '—'}</span>
         </div>
-        {sortedDrones.length === 0 ? (
-          <div className="empty-state">Kayıtlı drone bulunamadı.</div>
+        {!loaded ? (
+          <div className="op-panel-body">
+            <Skeleton rows={4} height={24} />
+          </div>
+        ) : sortedDrones.length === 0 ? (
+          <EmptyState icon={Plane} title="Kayıtlı drone bulunamadı">
+            Sistemde tanımlı drone olduğunda filo kartları burada görünür.
+          </EmptyState>
         ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Plaka</th>
-                <th>Bağlı depo</th>
-                <th>Durum</th>
-                <th>Görev</th>
-                <th>Batarya</th>
-                <th>İlerleme</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedDrones.map(d => {
-                const pct =
-                  d.mission && d.mission.progressPct != null
-                    ? Math.max(0, Math.min(100, Math.round(Number(d.mission.progressPct))))
-                    : null;
-                return (
-                  <tr key={d.id}>
-                    <td><Plate value={d.plate} /></td>
-                    <td>{d.homeWarehouse?.name || <span className="muted">—</span>}</td>
-                    <td>{statusBadge(d)}</td>
-                    <td>
-                      {d.mission?.phase ? (
-                        <>
-                          {d.mission.phase}
-                          {d.mission.distanceKm != null && (
-                            <span className="muted"> · {Number(d.mission.distanceKm).toFixed(1)} km</span>
-                          )}
-                        </>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td style={{ minWidth: '125px' }}>
-                      {(() => {
-                        const battery = Math.max(0, Math.min(100, Math.round(Number(d.batteryPct ?? 100))));
-                        const color = battery < 15 ? 'var(--crit)' : battery < 30 ? 'var(--warn)' : 'var(--mode-drone)';
-                        return <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                          <div style={{ flex: 1, height: '4px', background: 'var(--surface-3)', borderRadius: '2px', overflow: 'hidden' }}>
-                            <div style={{ width: `${battery}%`, height: '100%', background: color }} />
-                          </div>
-                          <span className="muted" style={{ width: '30px', textAlign: 'right' }}>%{battery}</span>
-                          {d.charging && <span className="muted" style={{ fontSize: '0.7rem' }}>şarjda</span>}
-                        </div>;
-                      })()}
-                    </td>
-                    <td style={{ minWidth: '160px' }}>
-                      {pct === null ? (
-                        <span className="muted">—</span>
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div
-                            style={{
-                              flex: 1,
-                              height: '4px',
-                              background: 'var(--surface-3)',
-                              borderRadius: '2px',
-                              overflow: 'hidden'
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: `${pct}%`,
-                                height: '100%',
-                                background: 'var(--mode-drone)'
-                              }}
+          <div className="op-drone-grid">
+            {sortedDrones.map(d => {
+              const flying = isFlying(d);
+              const maintenance = isMaintenance(d);
+              const hasBattery = isFiniteNum(d.batteryPct);
+              const battery = hasBattery ? Math.max(0, Math.min(100, Math.round(Number(d.batteryPct)))) : null;
+              const filledCells = battery === null || battery === 0 ? 0 : Math.max(1, Math.round(battery / 10));
+              const cellClass =
+                battery === null
+                  ? ''
+                  : battery < 15
+                    ? 'is-crit'
+                    : battery < 30
+                      ? 'is-warn'
+                      : 'is-ok';
+
+              const hasMission = Boolean(d.mission);
+              const pct =
+                hasMission && isFiniteNum(d.mission.progressPct)
+                  ? Math.max(0, Math.min(100, Math.round(Number(d.mission.progressPct))))
+                  : null;
+              const missionParts = [];
+              if (d.mission?.phase) missionParts.push(d.mission.phase);
+              if (hasMission && isFiniteNum(d.mission.distanceKm)) {
+                missionParts.push(`${formatDecimal(d.mission.distanceKm)} km`);
+              }
+              if (pct !== null) missionParts.push(`%${pct}`);
+
+              const cardStateClass = flying
+                ? ' is-flying'
+                : maintenance
+                  ? ' is-maintenance'
+                  : '';
+
+              return (
+                <div key={d.id} className={`op-drone-card${cardStateClass}`}>
+                  <div className="op-drone-top">
+                    <Plate value={d.plate} />
+                    {statusBadge(d)}
+                  </div>
+
+                  <div className="op-drone-visual">
+                    <DroneIllustration />
+                    <div className="op-battery">
+                      <div className="op-battery-head">
+                        <span className="op-battery-pct">{battery === null ? '—' : `%${battery}`}</span>
+                        {d.charging && (
+                          <span className="op-battery-charge">
+                            <Zap size={12} aria-hidden="true" /> şarjda
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="op-battery-shell"
+                        role="meter"
+                        aria-label="Batarya düzeyi"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={battery ?? undefined}
+                        aria-valuetext={battery === null ? 'Bilinmiyor' : `%${battery}${d.charging ? ', şarjda' : ''}`}
+                      >
+                        <div className="op-battery-cells">
+                          {Array.from({ length: 10 }, (_, idx) => (
+                            <span
+                              key={idx}
+                              className={`op-battery-cell${idx < filledCells ? ` ${cellClass}` : ''}`}
                             />
-                          </div>
-                          <span className="muted" style={{ width: '36px', textAlign: 'right' }}>%{pct}</span>
+                          ))}
                         </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        <span className="op-battery-cap" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="op-drone-meta">
+                    <div className="op-drone-depot">
+                      {d.homeWarehouse?.name || '—'}
+                    </div>
+                    {hasMission ? (
+                      <div className="op-route">
+                        <div className="op-route-line-wrap" aria-hidden="true">
+                          <span className="op-route-dot" />
+                          <span className="op-route-track">
+                            {pct !== null && (
+                              <span
+                                className="op-route-carrier"
+                                style={{ transform: `translateX(${/dön/i.test(d.mission.phase || '') ? 100 - pct : pct}%)` }}
+                              >
+                                <span className="op-route-marker" />
+                              </span>
+                            )}
+                          </span>
+                          <span className="op-route-dot is-end" />
+                        </div>
+                        <div className="op-route-caption">
+                          {missionParts.length > 0 ? missionParts.join(' · ') : 'Görevde'}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="op-drone-idle-note">Görev bekliyor</div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 
-      <div className="panel" style={{ padding: 0, marginTop: '16px' }}>
-        <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)' }}>
-          <h2>Drone bekleyen siparişler</h2><span className="panel-sub">{queue.length} sipariş</span>
+      <div className="panel op-panel-flush op-mt-16">
+        <div className="panel-header op-panel-head">
+          <h2>Drone bekleyen siparişler</h2>
+          <span className="panel-sub">{loaded ? `${queue.length} sipariş` : '—'}</span>
         </div>
-        {queue.length === 0 ? <div className="empty-state">Kuyruk boş; uygun siparişler doğrudan drone'a atanıyor.</div> : (
-          <div>{queue.map(item => <div key={item.orderId} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr .6fr 1fr 1.5fr', gap: '12px', padding: '12px 16px', borderBottom: '1px solid var(--line)', fontSize: '0.8125rem', alignItems: 'center' }}>
-            <span className="mono">{item.orderNumber || `#${item.orderId}`}</span><span>{item.customerName}</span><span>{Number(item.totalWeight || 0).toFixed(1)} kg</span><span className="muted">{formatRelativeTime(item.waitingSince)}</span><span className="muted">{item.reason}</span>
-          </div>)}</div>
+        {!loaded ? (
+          <div className="op-panel-body">
+            <Skeleton rows={3} height={18} />
+          </div>
+        ) : queue.length === 0 ? (
+          <EmptyState icon={Inbox} title="Bekleyen sipariş yok">
+            Uygun siparişler doğrudan drone&apos;a atanıyor.
+          </EmptyState>
+        ) : (
+          <div>
+            {queue.map(item => (
+              <div key={item.orderId} className="op-queue-row">
+                <span className="mono op-queue-order">{item.orderNumber || `#${item.orderId}`}</span>
+                <span className="op-queue-customer">{item.customerName || '—'}</span>
+                <span className="op-queue-weight">
+                  {isFiniteNum(item.totalWeight) ? `${formatDecimal(item.totalWeight)} kg` : '—'}
+                </span>
+                <span className="op-queue-time">{formatRelativeTime(item.waitingSince)}</span>
+                <span className="op-queue-reason">{item.reason || '—'}</span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>

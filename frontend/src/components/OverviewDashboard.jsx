@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap } from 'react-leaflet';
-import { Map as MapIcon } from 'lucide-react';
+import { Map as MapIcon, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { PageHeader, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
+import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
 import { CountUp, OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
@@ -178,7 +178,7 @@ export default function OverviewDashboard({ activeRoutes }) {
   const salesNoteText = hasSalesToday
     ? `₺${Math.round(Number(salesToday.revenue || 0)).toLocaleString('tr-TR')} · ${Number(salesToday.droneCount || 0).toLocaleString('tr-TR')} drone ile`
     : '—';
-  const formatOtifPct = (n) => '%' + n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const deliveriesToday = Array.isArray(salesToday?.hourly) ? salesToday.hourly.reduce((sum, h) => sum + Number(h.deliveries || 0), 0) : null;
   const attentionItems = [
     ...broken.map(v => ({ key: `vehicle-${v.id}`, tone: 'warn', content: <><Plate value={v.plate} /> <span className="muted">· Bakımda</span></>, to: '/map' })),
     ...(closures.length ? [{ key: 'closures', tone: 'crit', content: <>{closures.length} kapalı yol</>, to: '/map' }] : []),
@@ -333,7 +333,7 @@ export default function OverviewDashboard({ activeRoutes }) {
             <h2>Yoldaki araçlar</h2>
             <span className="panel-sub">{moving.length} sefer</span>
           </div>
-          {trips.length === 0 ? <div className="empty-state">Şu an yolda araç yok.</div> : (
+          {trips.length === 0 ? <EmptyState icon={Truck} title="Yolda araç yok">Yola çıkan her araç burada görünür.</EmptyState> : (
             <div>
               {trips.map(({ v, to, pct }) => {
                 const isSelected = selectedId === v.id;
@@ -396,7 +396,7 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
           <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
           <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={otifNum} format={formatOtifPct} /></div><div className="ship-label-cap">OTIF</div><div className="ship-label-note">hedef {otif?.slaTarget ?? '—'}{otif?.overdueOpenCount > 0 && ` · ${otif.overdueOpenCount} gecikmiş açık`}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={deliveriesToday} /></div><div className="ship-label-cap">Bugünkü teslimat</div><div className="ship-label-note">bu saate kadar tamamlanan</div></div>
           <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={salesCountVal} /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
         </div>
         <div className="ship-label-attention">

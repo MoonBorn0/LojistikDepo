@@ -13,6 +13,42 @@ export function PageHeader({ title, description, actions }) {
   );
 }
 
+export function EmptyState({ icon: Icon, title, action, children, className = '' }) {
+  return (
+    <div className={`empty-state${className ? ` ${className}` : ''}`}>
+      {Icon && (
+        <div className="empty-sign" aria-hidden="true">
+          <Icon size={24} strokeWidth={2} />
+        </div>
+      )}
+      {title && <div className="empty-state-title">{title}</div>}
+      {children && <p className="empty-state-text">{children}</p>}
+      {action && <div className="empty-state-action">{action}</div>}
+    </div>
+  );
+}
+
+export function Skeleton({ rows = 3, height = 18, className = '' }) {
+  const count = Math.max(1, Number.isFinite(Number(rows)) ? Math.round(Number(rows)) : 3);
+  const blockHeight = Number.isFinite(Number(height)) ? Number(height) : 18;
+  return (
+    <div className={`skeleton-group${className ? ` ${className}` : ''}`} role="status">
+      <span className="sr-only">Yükleniyor</span>
+      {Array.from({ length: count }, (_, i) => {
+        const isLast = count > 1 && i === count - 1;
+        return (
+          <span
+            key={i}
+            className={`skeleton-block${isLast ? ' is-short' : ''}`}
+            style={{ height: `${blockHeight}px` }}
+            aria-hidden="true"
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function Plate({ value }) {
   return <span className="plate"><span>{value}</span></span>;
 }

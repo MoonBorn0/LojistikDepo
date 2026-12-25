@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { PageHeader, Plate } from './ui';
+import { Container, Truck } from 'lucide-react';
+import { PageHeader, EmptyState, Skeleton, Plate } from './ui';
 
 const palette = ['#3b8bf5', '#2eb872', '#f0a030', '#9d8cf2', '#e0659a', '#22b8cf'];
 const UNLOAD_ANIM_MS = 1200;
@@ -817,9 +818,7 @@ export default function CargoView() {
             </div>
           </div>
           {vehicles.length === 0 ? (
-            <div className="empty-state">
-              Şu an yükü olan kamyon yok. <Link to="/map">Canlı harita</Link> üzerindeki Demo senaryosu duraklı bir sefer başlatır.
-            </div>
+            <EmptyState icon={Truck} title="Yüklü kamyon yok" action={<Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>}>Haritadaki demo senaryosu duraklı bir sefer başlatır.</EmptyState>
           ) : (
             <div style={{ padding: 8 }}>
               {vehicles.map(v => {
@@ -889,7 +888,7 @@ export default function CargoView() {
 
         <main>
           {!selectedVehicle ? null : loading ? (
-            <div className="panel empty-state">Dorse planı yükleniyor…</div>
+            <div className="panel"><Skeleton rows={4} height={44} /></div>
           ) : error ? (
             <div className="panel empty-state">{error}</div>
           ) : allUnloaded ? (
@@ -923,7 +922,7 @@ export default function CargoView() {
               </section>
             </>
           ) : noStopsAtAll ? (
-            <div className="panel empty-state">Bu araç için aktif dorse yükü bulunmuyor.</div>
+            <div className="panel"><EmptyState icon={Container} title="Dorsede kayıtlı yük yok">Bu araç yolda ama seferine yük tanımlanmamış.</EmptyState></div>
           ) : plan && (
             <>
               <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
