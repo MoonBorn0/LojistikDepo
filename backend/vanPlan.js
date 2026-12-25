@@ -119,6 +119,28 @@ function sortVanCandidates(candidates, now) {
 }
 
 // 3+ sipariş, en eski adayın grup bekleme süresini aşması veya 2 saat içinde / gecikmiş söz varsa çıkar.
+// Müşteri bugün kabul saatinde yakalanabilir mi? Kapanmış ya da uzun süre açılmayacak kapıda transit beklemez.
+function canServeNow(customer, now, { leadMin = 30, earlyMin = 60 } = {}) {
+  const window = effectiveWindow(customer);
+  const nowMs = toValidMs(now);
+  if (!window || nowMs === null) return false;
+  const minute = trMinuteOfDay(nowMs);
+  return minute + leadMin < window.windowEnd && minute + earlyMin >= window.windowStart;
+}
+
+// Planlanan varış aynı takvim gününe (TR) düşmüyorsa durak ertesi güne sarkmıştır
+function isNextDay(arrival, now) {
+  const a = toValidMs(arrival);
+  const n = toValidMs(now);
+  return a === null || n === null || Math.floor((a + TR_OFFSET_MS) / DAY_MS) > Math.floor((n + TR_OFFSET_MS) / DAY_MS);
+}
+
+// Drone'a uygun bekleyen paketlerden drone'ların hemen yetişemeyeceği kısım: hava uçuşa kapalıysa hepsi, değilse boştaki drone sayısını aşanlar
+function droneOverflow(waiting, idleDrones, flyable, now) {
+  const sorted = sortVanCandidates(waiting, now);
+  return flyable ? sorted.slice(Math.max(0, idleDrones)) : sorted;
+}
+
 function shouldDispatchVan(candidates, now, { minOrders = 3, groupWaitSimH = 0.75, urgentDueH = 2 } = {}) {
   if (!Array.isArray(candidates) || candidates.length === 0) return false;
   if (candidates.length >= minOrders) return true;
@@ -261,7 +283,9 @@ function computePromise({ customer, channel, at, isIntercity = false, distanceKm
     day += DAY_MS;
   }
 
-  return new Date(day + Math.max(window.windowStart * MINUTE_MS, Math.min(window.windowEnd * MINUTE_MS, target)));
+  // Söz kapının açıldığı an olamaz; drone'a da açılıştan sonra 2 saat tanınır
+  const earliest = (window.windowStart + (drone ? 120 : 0)) * MINUTE_MS;
+  return new Date(day + Math.min(window.windowEnd * MINUTE_MS, Math.max(earliest, target)));
 }
 
 // Otomatik müşteri siparişi aralığı: 9 müşteride 15 dk, 27 müşteride 5 dk, en az 3 dk.
@@ -278,6 +302,9 @@ module.exports = {
   isDroneToVanReady,
   isOrderVanEligible,
   sortVanCandidates,
+  canServeNow,
+  isNextDay,
+  droneOverflow,
   shouldDispatchVan,
   selectVanAndCandidates,
   findDropIndex,

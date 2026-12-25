@@ -9,6 +9,9 @@ const {
   shouldDispatchVan,
   selectVanAndCandidates,
   findDropIndex,
+  canServeNow,
+  isNextDay,
+  droneOverflow,
   computePromise,
   scaledAutoSaleIntervalMin
 } = require('../vanPlan');
@@ -194,4 +197,32 @@ test('Müşteri depoyla aynı noktadaysa paket kalkış noktasında bırakılmı
   const depo = [29, 40];
   const rota = [depo, [29.05, 40.02], [29.1, 40.05], [29.05, 40.02], depo];
   assert.equal(findDropIndex(rota, { latitude: 40, longitude: 29 }), rota.length - 1);
+});
+
+test('Transit yalnızca bugün yakalanabilecek kabul saatine çıkar', () => {
+  const sabah = { windowStart: 540, windowEnd: 720 };
+  assert.equal(canServeNow(sabah, tr('2026-05-10', '10:00')), true);
+  assert.equal(canServeNow(sabah, tr('2026-05-10', '11:40')), false); // 20 dk kaldı
+  assert.equal(canServeNow(sabah, tr('2026-05-10', '14:00')), false);
+  const ogleden = { windowStart: 900, windowEnd: 1080 };
+  assert.equal(canServeNow(ogleden, tr('2026-05-10', '10:00')), false); // 5 saat kapıda beklemesin
+  assert.equal(canServeNow(ogleden, tr('2026-05-10', '14:05')), true);
+  assert.equal(isNextDay(tr('2026-05-11', '09:00'), tr('2026-05-10', '16:00')), true);
+  assert.equal(isNextDay(tr('2026-05-10', '17:30'), tr('2026-05-10', '16:00')), false);
+});
+
+test('Drone sözü kapının açıldığı ana verilmez, en az 2 saat tanır', () => {
+  const soz = (windowStart, windowEnd, at) => computePromise({ customer: { windowStart, windowEnd }, channel: 'DRONE', at, isIntercity: false }).toISOString();
+  assert.equal(soz(720, 900, tr('2026-05-10', '02:00')), tr('2026-05-10', '14:00').toISOString());
+  assert.equal(soz(900, 960, tr('2026-05-10', '10:00')), tr('2026-05-10', '16:00').toISOString()); // pencere sonunu aşmaz
+  assert.equal(soz(540, 1080, tr('2026-05-10', '02:00')), tr('2026-05-10', '11:00').toISOString());
+});
+
+test('Fırtınada bütün hafif paketler, açık havada yalnızca drone sayısını aşanlar transite geçer', () => {
+  const now = tr('2026-05-10', '09:00');
+  const paket = (id, saat) => ({ id, promisedSimAt: tr('2026-05-10', saat) });
+  const bekleyen = [paket(1, '15:00'), paket(2, '11:00'), paket(3, '12:00')];
+  assert.deepEqual(droneOverflow(bekleyen, 2, true, now).map(x => x.id), [1]);
+  assert.deepEqual(droneOverflow(bekleyen, 5, true, now), []);
+  assert.equal(droneOverflow(bekleyen, 5, false, now).length, 3);
 });

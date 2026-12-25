@@ -1,6 +1,7 @@
 // Araçları her saniye ilerleten simülasyon döngüsü
 
 const { findDropIndex } = require('../vanPlan');
+const { initialDepotMinQuantity } = require('../lineHaulPlan');
 
 function register(ctx) {
   const {
@@ -348,7 +349,7 @@ function register(ctx) {
                       category: productToTransfer.category,
                       requiresCold: productToTransfer.requiresCold,
                       quantity: delivery.quantity,
-                      minQuantity: productToTransfer.minQuantity,
+                      minQuantity: initialDepotMinQuantity(productToTransfer.minQuantity, delivery.quantity),
                       unitPrice: productToTransfer.unitPrice || 150,
                       lotNumber: productToTransfer.lotNumber,
                       expiryDate: productToTransfer.expiryDate,

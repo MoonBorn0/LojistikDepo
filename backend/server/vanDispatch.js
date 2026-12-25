@@ -6,6 +6,9 @@ const {
   isOrderVanEligible,
   sortVanCandidates,
   shouldDispatchVan,
+  canServeNow,
+  isNextDay,
+  droneOverflow,
   selectVanAndCandidates
 } = require('../vanPlan');
 
@@ -158,6 +161,7 @@ function register(ctx) {
       const returnCustomerById = new Map(returnCustomers.map(c => [c.id, c]));
 
       const candidatesByHub = new Map(hubs.map(h => [h.id, []]));
+      const droneWaitingByHub = new Map(hubs.map(h => [h.id, []]));
 
       for (const order of openOrders) {
         if (order.assignedVehicleId || activeOrderIds.has(order.id)) continue;
@@ -211,16 +215,26 @@ function register(ctx) {
           maxDroneRangeKm: DRONE_MAX_RANGE_KM,
           droneToVanWaitH: DRONE_TO_VAN_WAIT_SIM_H
         });
-        if (!eligible) continue;
-
-        candidatesByHub.get(customerHub.id).push({
+        const candidate = {
           ...order,
           customer: { ...order.customer, ...window },
           at,
           availableAt,
           requiresCold: cold
-        });
+        };
+        if (eligible) candidatesByHub.get(customerHub.id).push(candidate);
+        else if (canServeNow(order.customer, now)) droneWaitingByHub.get(customerHub.id).push(candidate);
       }
+
+      // Fırtınada ya da sabah yığılmasında transit, drone'un yarım saatlik önceliğini beklemez
+      const idleDrones = await prisma.vehicle.findMany({ where: { type: 'DRONE', status: 'Boşta' }, select: { latitude: true, longitude: true } });
+      await Promise.all(hubs.map(async hub => {
+        const waiting = droneWaitingByHub.get(hub.id);
+        if (!waiting.length) return;
+        const weather = await ctx.getDroneWeather(hub.latitude, hub.longitude, hub.id);
+        const count = idleDrones.filter(drone => nearestHub(drone, hubs, calculateHaversineDistance)?.id === hub.id).length;
+        candidatesByHub.get(hub.id).push(...droneOverflow(waiting, count, weather.flyable, now));
+      }));
 
       for (const reqRow of pendingReturns) {
         const customer = returnCustomerById.get(reqRow.customerId);
@@ -251,8 +265,9 @@ function register(ctx) {
       }
 
       // Şehirler birbirini beklemez; birindeki hata diğerlerinin seferini durdurmaz
-      const dispatchHub = async (hub) => {
-        const candidates = candidatesByHub.get(hub.id) || [];
+      const dispatchHub = async (hub, skipCustomers = new Set()) => {
+        const candidates = (candidatesByHub.get(hub.id) || [])
+          .filter(c => !skipCustomers.has(c.customerId) && canServeNow(c.customer, now));
         if (!candidates.length) return;
         if (!shouldDispatchVan(candidates, now, { minOrders: 3, groupWaitSimH: VAN_GROUP_WAIT_SIM_H, urgentDueH: 2 })) return;
 
@@ -338,6 +353,9 @@ function register(ctx) {
           plannedAt = sameStop ? arrival : new Date(arrival.getTime() + 10 * 60000);
           return { ...item, plannedArrivalAt: arrival };
         });
+        // Bugüne yetişmeyen durak seferden çıkarılır; yoksa transit geceyi kapıda geçirip arkasındaki paketleri bekletir
+        const overnight = plannedCustomerLegs.filter(item => isNextDay(item.plannedArrivalAt, departure)).map(item => item.order.customerId);
+        if (overnight.length) return dispatchHub(hub, new Set([...skipCustomers, ...overnight]));
 
         const totalDistance = [
           ...preLegs.map(p => p.leg.distanceKm),
@@ -746,6 +764,7 @@ function register(ctx) {
           let reason;
           if (!deliveryHoursNow) reason = 'Teslimat saati bekleniyor';
           else if (plan === 'DRONE') reason = 'Drone bekleniyor';
+          else if (!canServeNow(order.customer, now)) reason = 'Müşterinin kabul saati bekleniyor';
           else if (cold && !hubVans.some(v => v.status === 'Boşta' && v.refrigerated)) reason = 'Frigorifik transit bekleniyor';
           else if (!hubVans.some(v => v.status === 'Boşta')) reason = 'Boşta transit bekleniyor';
           else if (droneTimedOut) reason = 'Drone süresi doldu, transite aktarıldı';
