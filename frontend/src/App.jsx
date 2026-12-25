@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive } from 'lucide-react';
+import { Package, Truck, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
 import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
@@ -21,6 +21,8 @@ const CargoView = React.lazy(() => import('./components/CargoView'));
 const DroneOpsView = React.lazy(() => import('./components/DroneOpsView'));
 const TrackOrderView = React.lazy(() => import('./components/TrackOrderView'));
 const DailyReportView = React.lazy(() => import('./components/DailyReportView'));
+const ScheduleView = React.lazy(() => import('./components/ScheduleView'));
+const ProfitView = React.lazy(() => import('./components/ProfitView'));
 const BackupsView = React.lazy(() => import('./components/BackupsView'));
 const TransferSuggestions = React.lazy(() => import('./components/TransferSuggestions'));
 
@@ -51,8 +53,10 @@ const NAV = [
     { to: '/map', label: 'Canlı harita', icon: MapIcon },
     { to: '/cargo', label: 'Dorse yükleri', icon: Container },
     { to: '/drones', label: 'Drone operasyonu', icon: Plane },
+    { to: '/schedule', label: 'Sefer çizelgesi', icon: CalendarClock },
     { to: '/alerts', label: 'Uyarılar', icon: Bell },
     { to: '/report', label: 'Günlük rapor', icon: FileText },
+    { to: '/profit', label: 'Kârlılık', icon: Coins, adminOnly: true },
     { to: '/backups', label: 'Yedekler', icon: Archive, adminOnly: true }
   ] },
   { title: 'Envanter ve siparişler', items: [
@@ -386,6 +390,8 @@ function App() {
                 <Route path="/map" element={<LiveMap activeRoutes={activeRoutes} />} />
                 <Route path="/cargo" element={<CargoView />} />
                 <Route path="/track" element={<TrackOrderView />} />
+                <Route path="/schedule" element={<ScheduleView />} />
+                <Route path="/profit" element={<ProfitView />} />
                 <Route path="/report" element={<DailyReportView />} />
                 <Route path="/backups" element={<BackupsView />} />
                 <Route path="/track/:orderNumber" element={<TrackOrderView />} />

@@ -1,0 +1,173 @@
+.public-track {
+  min-height: 100vh;
+  color: var(--text-1);
+  background: var(--bg);
+}
+
+.public-track-bar {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  padding: 0 max(20px, calc((100vw - 960px) / 2));
+  color: #fff;
+  background: var(--sign);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.public-track-body {
+  width: min(100% - 32px, 960px);
+  margin: 0 auto;
+  padding: 36px 0 56px;
+}
+
+.public-track-body h1 {
+  margin: 0;
+  font-size: clamp(1.7rem, 5vw, 2.5rem);
+}
+
+.public-track-estimate {
+  margin: 12px 0 30px;
+  font-size: clamp(1.3rem, 4vw, 2rem);
+  font-weight: 650;
+}
+
+.public-track-progress {
+  position: relative;
+  margin: 0 4px 25px;
+  padding-top: 8px;
+}
+
+.public-track-progress-line {
+  display: block;
+  height: 7px;
+  border-radius: 8px;
+  background: var(--surface-3);
+}
+
+.public-track-progress-line > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sign);
+}
+
+.public-track-progress-vehicle {
+  position: absolute;
+  top: -5px;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--sign-ink);
+  background: var(--sign);
+}
+
+.public-track-progress-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 0.88rem;
+}
+
+.public-track-map {
+  height: min(52vw, 390px);
+  min-height: 230px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.public-track-map .leaflet-container {
+  width: 100%;
+  height: 100%;
+  background: var(--surface-2);
+}
+
+.public-track-customer-marker {
+  width: 16px;
+  height: 16px;
+  background: var(--accent);
+}
+
+.public-track-window,
+.public-track-stops {
+  margin: 15px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.public-track-timeline {
+  margin: 26px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.public-track-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--text-2);
+}
+
+.public-track-timeline li:not(:last-child)::after {
+  position: absolute;
+  top: 29px;
+  bottom: -19px;
+  left: 7px;
+  width: 2px;
+  background: var(--line-strong);
+  content: '';
+}
+
+.public-track-timeline li.is-done { color: var(--text-1); }
+
+.public-track-timeline-dot {
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.public-track-timeline .is-done .public-track-timeline-dot {
+  border-color: var(--sign);
+  background: var(--sign);
+}
+
+.public-track-timeline time { color: var(--text-2); }
+.public-track-error { margin: 0; padding: 10px 16px; color: var(--warn); background: var(--surface); }
+.public-track-loading { width: min(100% - 32px, 960px); height: 280px; margin: 28px auto; border-radius: 10px; background: var(--surface-2); }
+
+.track-share-dialog {
+  width: min(100% - 28px, 480px);
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  color: var(--text-1);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.track-share-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.track-share-content { display: grid; gap: 14px; padding: 22px; }
+.track-share-content h2 { margin: 0; font-size: 1.25rem; }
+.track-share-qr { width: min(100%, 280px); aspect-ratio: 1; justify-self: center; background: #fff; }
+.track-share-label { color: var(--text-2); }
+.track-share-link { width: 100%; min-width: 0; }
+.track-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.track-share-note { margin: 0; color: var(--text-2); font-size: 0.9rem; }
+
+@media (max-width: 480px) {
+  .public-track-body { padding-top: 26px; }
+  .public-track-timeline li { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; font-size: 0.9rem; }
+  .track-share-content { padding: 18px; }
+}

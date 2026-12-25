@@ -1,5 +1,17 @@
 // Yapay zekâ servisini kullanan optimizasyon uçları
 
+const { ensureRacks, buildPickItems, parseOrderItems } = require('./picking');
+
+function buildOrdersBySku(items) {
+  const ordersBySku = {};
+  for (const item of items) {
+    if (!item.sku) continue;
+    const prev = ordersBySku[item.sku] || [];
+    ordersBySku[item.sku] = [...new Set([...prev, ...item.orderNumbers])];
+  }
+  return ordersBySku;
+}
+
 function register(ctx) {
   const { app, prisma, AI_SERVICE_URL, authenticateToken } = ctx;
 
@@ -63,7 +75,11 @@ function register(ctx) {
   // FAZ 3: Depo İçi Sipariş Toplama (2-Opt TSP)
   app.get('/api/optimization/picking-tsp/:orderId', async (req, res) => {
     try {
-      const orderId = parseInt(req.params.orderId);
+      const orderId = parseInt(req.params.orderId, 10);
+      if (!Number.isInteger(orderId) || orderId <= 0) {
+        return res.status(400).json({ error: 'Geçersiz sipariş kimliği.' });
+      }
+
       const order = await prisma.customerOrder.findUnique({
         where: { id: orderId },
         include: { customer: true }
@@ -71,23 +87,99 @@ function register(ctx) {
 
       if (!order) return res.status(404).json({ error: 'Sipariş bulunamadı.' });
 
-      let items = [];
-      if (order.itemsJson) {
-        items = JSON.parse(order.itemsJson);
-      } else {
-        const productsWithRack = await prisma.product.findMany({
-          where: { rackId: { not: null } },
-          include: { rack: true },
-          take: 5
+      const rawItems = parseOrderItems(order.itemsJson);
+      if (rawItems.length === 0) {
+        return res.status(422).json({ error: 'Siparişte ürün yok.' });
+      }
+
+      const productIds = [
+        ...new Set(
+          rawItems
+            .map(it =>
+              it?.productId !== null && it?.productId !== undefined && it?.productId !== ''
+                ? Number(it.productId)
+                : NaN
+            )
+            .filter(id => Number.isInteger(id) && id > 0)
+        )
+      ];
+      const legacySkus = [
+        ...new Set(
+          rawItems
+            .filter(
+              it =>
+                it &&
+                (it.productId === null || it.productId === undefined || it.productId === '') &&
+                it.sku
+            )
+            .map(it => String(it.sku))
+        )
+      ];
+
+      const warehouseIds = new Set(
+        rawItems
+          .map(it => Number(it?.warehouseId))
+          .filter(id => Number.isInteger(id) && id > 0)
+      );
+
+      if (productIds.length > 0 || (warehouseIds.size === 0 && legacySkus.length > 0)) {
+        const preliminary = await prisma.product.findMany({
+          where: {
+            OR: [
+              ...(productIds.length ? [{ id: { in: productIds } }] : []),
+              ...(warehouseIds.size === 0 && legacySkus.length ? [{ sku: { in: legacySkus } }] : [])
+            ]
+          },
+          select: { warehouseId: true }
         });
-        items = productsWithRack.map(p => ({
-          sku: p.sku,
-          name: p.name,
-          rackCode: p.rack.code,
-          posX: p.rack.posX,
-          posY: p.rack.posY,
-          qty: 1
-        }));
+        for (const p of preliminary) {
+          if (Number.isInteger(p.warehouseId) && p.warehouseId > 0) {
+            warehouseIds.add(p.warehouseId);
+          }
+        }
+      }
+
+      for (const whId of warehouseIds) {
+        await ensureRacks(prisma, whId);
+      }
+
+      const products =
+        productIds.length > 0 || legacySkus.length > 0
+          ? await prisma.product.findMany({
+              where: {
+                OR: [
+                  ...(productIds.length ? [{ id: { in: productIds } }] : []),
+                  ...(legacySkus.length ? [{ sku: { in: legacySkus } }] : [])
+                ]
+              },
+              include: {
+                rack: {
+                  include: {
+                    zone: {
+                      include: { warehouse: true }
+                    }
+                  }
+                }
+              }
+            })
+          : [];
+
+      const productsById = new Map(products.map(p => [p.id, p]));
+      const productsBySku = new Map();
+      const skuCounts = new Map();
+      for (const p of products) {
+        productsBySku.set(`${p.sku}::${p.warehouseId}`, p);
+        skuCounts.set(p.sku, (skuCounts.get(p.sku) || 0) + 1);
+      }
+      for (const p of products) {
+        if (skuCounts.get(p.sku) === 1) {
+          productsBySku.set(p.sku, p);
+        }
+      }
+
+      const { items, missing } = buildPickItems([order], productsById, productsBySku);
+      if (items.length === 0) {
+        return res.status(422).json({ error: 'Bu siparişteki ürünlerin rafı tanımlı değil.' });
       }
 
       const payload = {
@@ -95,10 +187,10 @@ function register(ctx) {
         items: items.map(it => ({
           sku: it.sku,
           name: it.name,
-          rackCode: it.rackCode || 'R-01',
-          posX: it.posX || 2.0,
-          posY: it.posY || 2.0,
-          qty: it.qty || 1
+          rackCode: it.rackCode,
+          posX: it.posX,
+          posY: it.posY,
+          qty: it.qty
         }))
       };
 
@@ -116,25 +208,140 @@ function register(ctx) {
 
       const result = await aiRes.json();
 
-      let warehouseId = null;
-      let warehouseName = null;
-      if (items.length > 0 && items[0].warehouseId) {
-        warehouseId = items[0].warehouseId;
-        warehouseName = items[0].warehouseName;
-      } else if (items.length > 0 && items[0].rackCode) {
-        const rack = await prisma.rack.findFirst({
-          where: { code: items[0].rackCode },
-          include: { zone: { include: { warehouse: true } } }
-        });
-        if (rack?.zone?.warehouse) {
-          warehouseId = rack.zone.warehouse.id;
-          warehouseName = rack.zone.warehouse.name;
+      const firstProduct = productsById.get(items[0].productId);
+      const rackWarehouse = firstProduct?.rack?.zone?.warehouse || null;
+      const rawWhId = Number(rawItems[0]?.warehouseId);
+      const warehouseId =
+        rackWarehouse?.id ?? (Number.isInteger(rawWhId) && rawWhId > 0 ? rawWhId : null);
+      const warehouseName = rackWarehouse?.name ?? rawItems[0]?.warehouseName ?? null;
+      const ordersBySku = buildOrdersBySku(items);
+
+      res.json({ order, result, warehouseId, warehouseName, missing, ordersBySku });
+    } catch (error) {
+      console.error('Picking TSP Hatası:', error.message);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // FAZ 3: Depo Bazlı Toplu Sipariş Toplama (Dalga / Wave TSP)
+  app.get('/api/optimization/picking-wave/:warehouseId', async (req, res) => {
+    try {
+      const whId = parseInt(req.params.warehouseId, 10);
+      if (!Number.isInteger(whId) || whId <= 0) {
+        return res.status(400).json({ error: 'Geçersiz depo kimliği.' });
+      }
+
+      const warehouse = await prisma.warehouse.findUnique({ where: { id: whId } });
+      if (!warehouse) {
+        return res.status(404).json({ error: 'Depo bulunamadı.' });
+      }
+
+      await ensureRacks(prisma, whId);
+
+      const pendingOrders = await prisma.customerOrder.findMany({
+        where: { status: 'BEKLIYOR' },
+        include: { customer: true },
+        orderBy: { id: 'asc' }
+      });
+
+      const waveOrders = pendingOrders.filter(order => {
+        const raw = parseOrderItems(order.itemsJson);
+        return raw.length > 0 && Number(raw[0]?.warehouseId) === whId;
+      });
+
+      if (waveOrders.length === 0) {
+        return res.status(404).json({ error: 'Bu depoda toplanacak sipariş yok.' });
+      }
+
+      const referencedIds = [
+        ...new Set(
+          waveOrders
+            .flatMap(order => parseOrderItems(order.itemsJson))
+            .map(it =>
+              it?.productId !== null && it?.productId !== undefined && it?.productId !== ''
+                ? Number(it.productId)
+                : NaN
+            )
+            .filter(id => Number.isInteger(id) && id > 0)
+        )
+      ];
+
+      const products = await prisma.product.findMany({
+        where: {
+          OR: [
+            { warehouseId: whId },
+            ...(referencedIds.length ? [{ id: { in: referencedIds } }] : [])
+          ]
+        },
+        include: {
+          rack: {
+            include: {
+              zone: {
+                include: { warehouse: true }
+              }
+            }
+          }
+        }
+      });
+
+      const productsById = new Map(products.map(p => [p.id, p]));
+      const productsBySku = new Map();
+      for (const p of products) {
+        productsBySku.set(`${p.sku}::${p.warehouseId}`, p);
+        if (p.warehouseId === whId) {
+          productsBySku.set(p.sku, p);
         }
       }
 
-      res.json({ order, result, warehouseId, warehouseName });
+      const { items, missing } = buildPickItems(waveOrders, productsById, productsBySku);
+      if (items.length === 0) {
+        if (missing.length > 0) {
+          return res.status(422).json({ error: 'Bu siparişteki ürünlerin rafı tanımlı değil.' });
+        }
+        return res.status(404).json({ error: 'Bu depoda toplanacak sipariş yok.' });
+      }
+
+      const payload = {
+        startPoint: { posX: 0.0, posY: 0.0 },
+        items: items.map(it => ({
+          sku: it.sku,
+          name: it.name,
+          rackCode: it.rackCode,
+          posX: it.posX,
+          posY: it.posY,
+          qty: it.qty
+        }))
+      };
+
+      const aiRes = await fetch(AI_SERVICE_URL + '/api/optimize/picking-tsp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000)
+      });
+
+      if (!aiRes.ok) {
+        const err = await aiRes.json();
+        return res.status(500).json({ error: err.detail || 'Toplama TSP optimizasyonu yapılamadı.' });
+      }
+
+      const result = await aiRes.json();
+      const ordersBySku = buildOrdersBySku(items);
+
+      res.json({
+        orders: waveOrders.map(order => ({
+          id: order.id,
+          orderNumber: order.orderNumber,
+          customerName: order.customer?.name || null
+        })),
+        result,
+        warehouseId: warehouse.id,
+        warehouseName: warehouse.name,
+        missing,
+        ordersBySku
+      });
     } catch (error) {
-      console.error('Picking TSP Hatası:', error.message);
+      console.error('Picking Wave Hatası:', error.message);
       res.status(500).json({ error: error.message });
     }
   });
@@ -170,7 +377,9 @@ function register(ctx) {
           name: c.name,
           latitude: c.latitude,
           longitude: c.longitude,
-          demand: c.demand || 50.0
+          demand: c.demand || 50.0,
+          timeWindowStart: c.windowStart ?? null,
+          timeWindowEnd: c.windowEnd ?? null
         }))
       };
 

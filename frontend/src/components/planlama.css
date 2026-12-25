@@ -23,6 +23,9 @@
 .plan-kpi-strip .kpi-value {
   overflow-wrap: anywhere;
 }
+.plan-kpi-strip .kpi-value.is-crit {
+  color: var(--crit);
+}
 .plan-kpi-skeleton {
   margin-bottom: 16px;
 }
@@ -340,6 +343,24 @@
 }
 
 /* Araç rota kartları */
+.plan-stop-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.plan-stop-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .plan-route-card {
   display: flex;
   flex-direction: column;
@@ -483,6 +504,12 @@
   place-items: center;
   line-height: 1;
 }
+.plan-stop-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .plan-stop-name {
   min-width: 0;
   color: var(--text-1);
@@ -497,6 +524,16 @@
   color: var(--text-2);
   font-weight: 400;
 }
+.plan-stop-window {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.plan-stop-window.is-late {
+  color: var(--crit);
+  font-weight: 500;
+}
 .plan-stop-time {
   display: inline-flex;
   align-items: center;
@@ -505,6 +542,10 @@
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.plan-stop-icon {
+  display: inline-flex;
+  align-items: center;
 }
 .plan-stop-ok {
   color: var(--ok);

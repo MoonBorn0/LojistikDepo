@@ -1,0 +1,559 @@
+/* =========================================================
+   Sefer çizelgesi sayfa stilleri
+   ========================================================= */
+
+.sched-root {
+  --sched-left-w: 196px;
+  --sched-right-w: 152px;
+  --sched-bar-ink: #0c1419;
+}
+
+[data-theme='light'] .sched-root {
+  --sched-bar-ink: #ffffff;
+}
+
+.sched-mb-16 { margin-bottom: 16px; }
+
+.sched-date-input {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 0.8125rem;
+}
+
+/* ---------- Hata kutusu ---------- */
+.sched-error-panel {
+  border-left: 3px solid var(--crit);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sched-error-title { font-weight: 600; color: var(--text-1); }
+.sched-error-msg { font-size: 0.8125rem; color: var(--text-2); margin-top: 4px; }
+
+/* ---------- KPI şeridi ---------- */
+.sched-kpi-first {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+/* ---------- Ana çizelge paneli ---------- */
+.sched-panel {
+  padding: 0;
+  overflow: hidden;
+}
+
+.sched-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sched-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.sched-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sched-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.sched-swatch-truck { background: var(--mode-truck); }
+.sched-swatch-plane { background: var(--mode-plane); }
+.sched-swatch-drone { background: var(--mode-drone); }
+.sched-swatch-return {
+  background: transparent;
+  border: 1.5px solid var(--mode-truck);
+}
+.sched-swatch-planned {
+  border: 1px solid var(--mode-truck);
+  background-color: color-mix(in srgb, var(--mode-truck) 18%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--mode-truck) 0px,
+    var(--mode-truck) 1.5px,
+    transparent 1.5px,
+    transparent 4px
+  );
+}
+.sched-swatch-rest {
+  height: 5px;
+  background: var(--text-3);
+}
+.sched-swatch-fuel {
+  height: 5px;
+  background: var(--warn);
+}
+.sched-swatch-maint {
+  height: 5px;
+  background: var(--crit);
+}
+
+/* ---------- Yatay kaydırma alanı ---------- */
+.sched-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sched-canvas {
+  min-width: 900px;
+  width: 100%;
+}
+
+/* ---------- Eksen başlık satırı ---------- */
+.sched-axis-row {
+  display: grid;
+  grid-template-columns: var(--sched-left-w) minmax(0, 1fr) var(--sched-right-w);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.sched-axis-left {
+  position: sticky;
+  left: 0;
+  z-index: 7;
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-end;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.sched-axis-track {
+  position: relative;
+  height: 50px;
+}
+
+.sched-axis-right {
+  border-left: 1px solid var(--line);
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.sched-band-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--text-2) 7%, transparent);
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 18px;
+  overflow: hidden;
+}
+
+.sched-band-caption {
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.sched-tick {
+  position: absolute;
+  bottom: 4px;
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  line-height: 1;
+  user-select: none;
+}
+
+.sched-now-tag {
+  position: absolute;
+  top: 2px;
+  z-index: 4;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--surface-2);
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- Araç satırları ---------- */
+.sched-rows {
+  position: relative;
+}
+
+.sched-row {
+  display: grid;
+  grid-template-columns: var(--sched-left-w) minmax(0, 1fr) var(--sched-right-w);
+  border-bottom: 1px solid var(--line);
+  min-height: 58px;
+}
+
+.sched-row:last-child {
+  border-bottom: none;
+}
+
+.sched-row:hover .sched-track,
+.sched-row:hover .sched-right {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+.sched-left {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sched-left-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-driver {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-state {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-3);
+  line-height: 1.2;
+}
+.sched-state.is-road { color: var(--accent); }
+.sched-state.is-warn { color: var(--warn); }
+.sched-state.is-crit { color: var(--crit); }
+
+.sched-track {
+  position: relative;
+  min-height: 58px;
+  overflow: hidden;
+}
+
+.sched-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--text-2) 7%, transparent);
+  pointer-events: none;
+}
+
+.sched-gridline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--line) 75%, transparent);
+  pointer-events: none;
+}
+
+.sched-now-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ---------- Çizelge çubukları (düğmeler) ---------- */
+.sched-bar {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 26px;
+  min-width: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--bar-color);
+  background: var(--bar-color);
+  color: var(--sched-bar-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  z-index: 1;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sched-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  width: 100%;
+}
+
+.sched-bar.is-planned {
+  background-color: color-mix(in srgb, var(--bar-color) 16%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--bar-color) 50%, transparent) 0px,
+    color-mix(in srgb, var(--bar-color) 50%, transparent) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+  color: var(--text-1);
+}
+
+.sched-bar.is-return {
+  background-color: transparent;
+  border: 1.5px solid var(--bar-color);
+  color: var(--bar-color);
+}
+
+.sched-bar.is-return.is-planned {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--bar-color) 36%, transparent) 0px,
+    color-mix(in srgb, var(--bar-color) 36%, transparent) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+  color: var(--text-1);
+}
+
+.sched-bar.is-thin {
+  height: 10px;
+  padding: 0;
+  border-radius: 2px;
+  z-index: 3;
+  border: 1px solid var(--surface);
+  overflow: visible;
+}
+
+/* İnce çubuklar için tıklama/üzerine gelme alanını genişlet */
+.sched-bar.is-thin::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: -6px;
+  bottom: -6px;
+}
+
+.sched-bar.is-rest {
+  background: var(--text-3);
+}
+.sched-bar.is-rest.is-planned {
+  background-color: color-mix(in srgb, var(--text-3) 28%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--text-3) 0px,
+    var(--text-3) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+  border-color: var(--text-3);
+}
+
+.sched-bar.is-fuel {
+  background: var(--warn);
+}
+.sched-bar.is-fuel.is-planned {
+  background-color: color-mix(in srgb, var(--warn) 28%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--warn) 0px,
+    var(--warn) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+  border-color: var(--warn);
+}
+
+.sched-bar.is-maint {
+  background: var(--crit);
+}
+.sched-bar.is-maint.is-planned {
+  background-color: color-mix(in srgb, var(--crit) 28%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--crit) 0px,
+    var(--crit) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+  border-color: var(--crit);
+}
+
+.sched-bar:hover,
+.sched-bar.is-selected {
+  outline: 2px solid var(--text-1);
+  outline-offset: 1px;
+  z-index: 4;
+}
+
+.sched-bar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  z-index: 5;
+}
+
+/* ---------- Sağ özet sütunu ---------- */
+.sched-right {
+  border-left: 1px solid var(--line);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  min-width: 0;
+}
+
+.sched-util {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.sched-free {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ---------- Sabit alt detay satırı ---------- */
+.sched-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  color: var(--text-1);
+}
+
+.sched-detail-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.sched-detail-empty {
+  color: var(--text-3);
+}
+
+/* ---------- Duyarlı kırılımlar ---------- */
+@media (max-width: 860px) {
+  .sched-root {
+    --sched-left-w: 120px;
+    --sched-right-w: 126px;
+  }
+
+  .sched-tick-minor,
+  .sched-gridline-minor {
+    display: none;
+  }
+
+  .sched-left {
+    padding: 8px;
+  }
+
+  .sched-left .plate {
+    height: 20px;
+    font-size: 0.6875rem;
+  }
+
+  .sched-left .plate::before {
+    width: 12px;
+  }
+
+  .sched-left .plate > span {
+    padding: 0 4px;
+  }
+
+  .sched-axis-left,
+  .sched-axis-right,
+  .sched-right {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 520px) {
+  .sched-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sched-kpi-strip .kpi {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .sched-kpi-strip .kpi:nth-child(2n) {
+    border-right: none;
+  }
+
+  .sched-kpi-strip .kpi:nth-last-child(-n+2) {
+    border-bottom: none;
+  }
+
+  .sched-kpi-strip .kpi-value {
+    font-size: 1.375rem;
+  }
+
+  .sched-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .sched-segmented button {
+    padding: 0 8px;
+    font-size: 0.75rem;
+  }
+}

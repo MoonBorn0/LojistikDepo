@@ -1,6 +1,7 @@
 .toplama-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .toplama-controls { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
-.toplama-controls .field { min-width: 150px; }
+.toplama-controls .field { min-width: 150px; max-width: 100%; }
+.toplama-controls select { max-width: 100%; }
 .toplama-order { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; align-items: center; }
 .toplama-order > div { display: grid; gap: 4px; min-width: 0; }
 .toplama-order strong { overflow-wrap: anywhere; }
@@ -9,19 +10,35 @@
 .toplama-layout > .panel { min-width: 0; }
 .toplama-plan-panel { overflow: hidden; }
 .toplama-plan-header { align-items: center; gap: 12px; flex-wrap: wrap; }
+.toplama-plan-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .toplama-plan-header h2, .toplama-list-panel h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
 .toplama-plan-header .panel-sub, .toplama-list-panel .panel-sub { margin: 3px 0 0; }
 .toplama-playback { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .toplama-playback .btn { gap: 5px; }
 .toplama-step-count { color: var(--text-2); font-size: 0.75rem; white-space: nowrap; }
+.toplama-missing-note { margin: 10px 0 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: 6px; background: var(--warn-soft); color: var(--warn); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .toplama-svg-scroll { max-height: 560px; overflow: auto; margin-top: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
 .toplama-floor { display: block; width: 100%; height: auto; max-height: 560px; min-width: 0; }
 .toplama-wall { fill: var(--surface); stroke: var(--line-strong); stroke-width: 2; }
 .toplama-aisle-label { fill: var(--text-2); font: 600 12px 'Overpass', sans-serif; }
 .toplama-rack { cursor: pointer; outline: none; }
+.toplama-rack.is-dimmed { opacity: 0.45; }
+.toplama-rack-target-ring { fill: none; stroke: var(--accent); stroke-width: 2.5; pointer-events: none; }
+.toplama-rack.is-target .toplama-rack-body { stroke: var(--accent); stroke-width: 2.5; }
 .toplama-rack-body { fill: color-mix(in srgb, var(--container-green) 12%, var(--surface)); stroke: var(--container-green); stroke-width: 2; }
 .toplama-rack-fast .toplama-rack-body { fill: color-mix(in srgb, var(--warn) 12%, var(--surface)); stroke: var(--warn); }
 .toplama-rack-cold .toplama-rack-body { fill: color-mix(in srgb, var(--mode-plane) 12%, var(--surface)); stroke: var(--mode-plane); }
+.toplama-rack-heat .toplama-rack-body { stroke: color-mix(in srgb, var(--container-rust) 45%, var(--line-strong)); }
+.toplama-rack-picks { font: 500 10px 'Overpass', sans-serif; pointer-events: none; }
+.toplama-rack-heat-low .toplama-rack-code, .toplama-rack-heat-low .toplama-rack-picks { fill: var(--text-1); }
+.toplama-rack-heat-mid .toplama-rack-code, .toplama-rack-heat-mid .toplama-rack-picks { fill: #ffffff; }
+.toplama-rack-heat-high .toplama-rack-code, .toplama-rack-heat-high .toplama-rack-picks { fill: #000000; }
+[data-theme='light'] .toplama-rack-heat-mid .toplama-rack-code,
+[data-theme='light'] .toplama-rack-heat-mid .toplama-rack-picks { fill: #000000; }
+.toplama-rack-move-ring { fill: none; stroke: var(--accent); stroke-width: 3; pointer-events: none; }
+.toplama-rack-move-ring.is-from { stroke-dasharray: 5 3; }
+.toplama-rack.is-move-from .toplama-rack-body,
+.toplama-rack.is-move-to .toplama-rack-body { stroke: var(--accent); stroke-width: 2.5; }
 .toplama-shelf-line { fill: none; stroke: var(--line-strong); stroke-width: 1; }
 .toplama-rack-code { fill: var(--text-1); font: 600 11px 'Overpass', sans-serif; pointer-events: none; }
 .toplama-rack:focus-visible .toplama-rack-body { stroke: var(--accent); stroke-width: 3; }
@@ -39,6 +56,23 @@
 .toplama-legend-item i { width: 10px; height: 10px; border-radius: 2px; background: var(--container-green); }
 .toplama-legend-item.toplama-rack-fast i { background: var(--warn); }
 .toplama-legend-item.toplama-rack-cold i { background: var(--mode-plane); }
+.toplama-heat-legend { align-items: center; justify-content: space-between; gap: 8px 14px; }
+.toplama-heat-scale { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 0.75rem; }
+.toplama-heat-swatches { display: inline-flex; align-items: center; gap: 2px; }
+.toplama-heat-swatches i { display: block; width: 14px; height: 10px; border-radius: 2px; border: 1px solid color-mix(in srgb, var(--container-rust) 35%, var(--line)); }
+.toplama-heat-summary { color: var(--text-2); font-size: 0.75rem; }
+.toplama-heat-panel { gap: 4px; }
+.toplama-heat-header { flex-wrap: wrap; gap: 8px 12px; }
+.toplama-heat-header .segmented button { height: 28px; padding: 0 9px; font-size: 0.75rem; }
+.toplama-heat-error { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--crit) 40%, var(--line)); border-radius: 6px; background: var(--crit-soft); color: var(--text-1); font-size: 0.8125rem; }
+.toplama-heat-list { list-style: none; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; padding: 2px 2px 4px; }
+.toplama-heat-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); min-width: 0; }
+.toplama-heat-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+.toplama-heat-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.toplama-heat-name { color: var(--text-1); font-size: 0.875rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.toplama-heat-route { color: var(--text-1); font-size: 0.75rem; font-weight: 600; overflow-wrap: anywhere; }
+.toplama-heat-meta { color: var(--text-2); font-size: 0.8125rem; line-height: 1.4; overflow-wrap: break-word; }
+.toplama-heat-swap { color: var(--text-2); font-size: 0.75rem; line-height: 1.4; overflow-wrap: break-word; }
 .toplama-list-panel { display: flex; flex-direction: column; max-height: 620px; }
 .toplama-list-panel > .panel-header { flex: 0 0 auto; }
 .toplama-step-list { position: relative; overflow-y: auto; min-height: 160px; max-height: 530px; padding: 10px 3px 4px 0; }
@@ -48,10 +82,16 @@
 .toplama-step strong { color: var(--text-1); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .toplama-step > div span { font-size: 0.75rem; color: var(--text-2); }
 .toplama-step-dot { z-index: 1; display: grid; place-items: center; width: 23px; height: 23px; flex: 0 0 23px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--text-2); font-size: 0.6875rem; }
+.toplama-step-dot.is-terminal { border: none; background: transparent; }
+.toplama-step-dot.is-terminal::after { width: 9px; height: 9px; border: 2px solid var(--line-strong); border-radius: 50%; background: var(--surface); content: ''; }
 .toplama-step.is-current { border-radius: 5px; background: var(--accent-soft); }
 .toplama-step.is-current .toplama-step-dot { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.toplama-step.is-current .toplama-step-dot.is-terminal { background: transparent; }
+.toplama-step.is-current .toplama-step-dot.is-terminal::after { border-color: var(--accent); background: var(--accent); }
 .toplama-step.is-done { opacity: 0.65; }
 .toplama-step.is-done .toplama-step-dot { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.toplama-step.is-done .toplama-step-dot.is-terminal { background: transparent; }
+.toplama-step.is-done .toplama-step-dot.is-terminal::after { border-color: var(--ok); background: var(--ok); }
 .toplama-dialog { margin: auto; width: min(680px, calc(100vw - 32px)); max-height: min(80vh, 720px); padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text-1); }
 .toplama-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .toplama-dialog .panel-header { margin-bottom: 16px; }
@@ -61,7 +101,8 @@
 @media (max-width: 700px) {
   .toplama-order { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toplama-controls { align-items: stretch; width: 100%; }
-  .toplama-controls .field { flex: 1 1 140px; }
+  .toplama-controls .field { flex: 1 1 140px; min-width: 0; }
+  .toplama-controls select { width: 100%; }
   .toplama-controls > .btn { flex: 1 0 100%; }
   .toplama-svg-scroll { max-height: 560px; }
   .toplama-floor { width: auto; min-width: 560px; max-height: none; }
@@ -70,5 +111,6 @@
 @media (hover: hover) {
   .toplama-rack:hover .toplama-rack-body { stroke-width: 3; }
   .toplama-step:hover { background: var(--surface-2); }
+  .toplama-heat-item:hover { border-color: var(--accent); }
 }
 @media (prefers-reduced-motion: reduce) { .toplama-step { scroll-behavior: auto; } }

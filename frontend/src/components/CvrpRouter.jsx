@@ -71,6 +71,38 @@ const fmtLiters = (v) => {
   return n === null ? '—' : `${Math.round(n).toLocaleString('tr-TR')} L`;
 };
 
+function fmtMinutesOfDay(value) {
+  const n = toNum(value);
+  if (n === null) return null;
+  const total = Math.max(0, Math.round(n));
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function formatStopWindow(stop) {
+  const start = fmtMinutesOfDay(stop?.windowStart);
+  const end = fmtMinutesOfDay(stop?.windowEnd);
+  if (start && end) return `${start}–${end}`;
+  if (typeof stop?.timeWindow === 'string' && stop.timeWindow.includes('-')) {
+    const parts = stop.timeWindow.split('-').map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 2) return `${parts[0]}–${parts[1]}`;
+  }
+  return null;
+}
+
+function fmtLateDuration(value) {
+  const n = toNum(value);
+  if (n === null) return null;
+  const mins = Math.round(n);
+  if (mins <= 0) return null;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours > 0 && rem > 0) return `${hours} sa ${rem} dk geç`;
+  if (hours > 0) return `${hours} sa geç`;
+  return `${mins} dk geç`;
+}
+
 function parseUtilizationPct(raw, totalLoad, capacity) {
   const load = toNum(totalLoad);
   const cap = toNum(capacity);
@@ -244,6 +276,23 @@ export default function CvrpRouter() {
   const treesNeeded = toNum(result?.treesOffsetNeeded);
   const isUpdating = Boolean(result && loading);
 
+  const lateStopCount = useMemo(() => {
+    if (!Array.isArray(result?.routes)) return 0;
+    let count = 0;
+    for (const route of result.routes) {
+      const stops = Array.isArray(route?.stops) ? route.stops : [];
+      stops.forEach((st, idx) => {
+        const isDepot = idx === 0 || idx === stops.length - 1;
+        if (isDepot) return;
+        const lateMin = toNum(st?.lateMinutes);
+        if (st?.onTime === false || (lateMin !== null && lateMin > 0)) {
+          count += 1;
+        }
+      });
+    }
+    return count;
+  }, [result]);
+
   return (
     <div>
       <PageHeader
@@ -323,6 +372,12 @@ export default function CvrpRouter() {
             <div className="kpi">
               <div className="kpi-label">Yakıt</div>
               <div className="kpi-value">{fmtLiters(result.totalFuelLiters)}</div>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Geç varış</div>
+              <div className={`kpi-value${lateStopCount > 0 ? ' is-crit' : ''}`}>
+                {fmtInt(lateStopCount)}
+              </div>
             </div>
           </div>
 
@@ -481,6 +536,17 @@ export default function CvrpRouter() {
               className={`plan-side${isUpdating ? ' plan-is-updating' : ''}`}
               aria-busy={isUpdating || undefined}
             >
+              <div className="plan-stop-legend" aria-label="Varış durumu açıklaması">
+                <span className="plan-stop-legend-item">
+                  <CheckCircle2 size={15} className="plan-stop-ok" aria-hidden="true" />
+                  Kabul saati içinde varış
+                </span>
+                <span className="plan-stop-legend-item">
+                  <AlertCircle size={15} className="plan-stop-late" aria-hidden="true" />
+                  Kabul saatinden sonra varış
+                </span>
+              </div>
+
               {(result.routes || []).map((r, i) => {
                 const cardColor = ROUTE_COLORS[i % ROUTE_COLORS.length];
                 const loadPct = parseUtilizationPct(r.capacityUtilization, r.totalLoad, r.capacity);
@@ -548,6 +614,15 @@ export default function CvrpRouter() {
                       {stops.map((st, idx) => {
                         const isDepot = idx === 0 || idx === stops.length - 1;
                         const stopDemand = toNum(st.demand);
+                        const lateMin = toNum(st.lateMinutes);
+                        const isLate =
+                          !isDepot && (st.onTime === false || (lateMin !== null && lateMin > 0));
+                        const windowText = !isDepot ? formatStopWindow(st) : null;
+                        const lateText = isLate ? fmtLateDuration(lateMin) : null;
+                        const lateTitle = lateText
+                          ? `Kabul saatinden sonra varış (${lateText})`
+                          : 'Kabul saatinden sonra varış';
+
                         return (
                           <li
                             key={`st-${idx}`}
@@ -557,27 +632,52 @@ export default function CvrpRouter() {
                             <span className="plan-stop-dot" aria-hidden="true">
                               {idx}
                             </span>
-                            <span className={`plan-stop-name${isDepot ? ' is-depot' : ''}`}>
-                              {st.name || '—'}
-                              {stopDemand !== null && stopDemand > 0 && (
-                                <span className="plan-stop-demand"> ({fmtKg(stopDemand)})</span>
-                              )}
-                            </span>
+                            <div className="plan-stop-main">
+                              <span className={`plan-stop-name${isDepot ? ' is-depot' : ''}`}>
+                                {st.name || '—'}
+                                {stopDemand !== null && stopDemand > 0 && (
+                                  <span className="plan-stop-demand"> ({fmtKg(stopDemand)})</span>
+                                )}
+                              </span>
+                              {!isDepot &&
+                                (isLate ? (
+                                  <span className="plan-stop-window is-late">
+                                    {windowText && lateText
+                                      ? `Kabul saati ${windowText}, ${lateText}`
+                                      : windowText
+                                        ? `Kabul saati ${windowText}, geç`
+                                        : lateText || 'Kabul saatinden sonra varış'}
+                                  </span>
+                                ) : windowText ? (
+                                  <span className="plan-stop-window">
+                                    Kabul saati {windowText}
+                                  </span>
+                                ) : null)}
+                            </div>
                             <span className="plan-stop-time">
                               <span>{st.estimatedArrival || '—'}</span>
                               {st.onTime === true && (
-                                <CheckCircle2
-                                  size={16}
-                                  className="plan-stop-ok"
-                                  aria-label="Zaman aralığında"
-                                />
+                                <span
+                                  className="plan-stop-icon"
+                                  title="Kabul saati içinde varış"
+                                >
+                                  <CheckCircle2
+                                    size={16}
+                                    className="plan-stop-ok"
+                                    aria-label="Zaman aralığında"
+                                    title="Kabul saati içinde varış"
+                                  />
+                                </span>
                               )}
                               {st.onTime === false && (
-                                <AlertCircle
-                                  size={16}
-                                  className="plan-stop-late"
-                                  aria-label="Zaman aralığı dışında"
-                                />
+                                <span className="plan-stop-icon" title={lateTitle}>
+                                  <AlertCircle
+                                    size={16}
+                                    className="plan-stop-late"
+                                    aria-label="Zaman aralığı dışında"
+                                    title={lateTitle}
+                                  />
+                                </span>
                               )}
                             </span>
                           </li>

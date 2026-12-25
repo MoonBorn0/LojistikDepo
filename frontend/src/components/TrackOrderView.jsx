@@ -4,6 +4,7 @@ import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, Polyline, Tooltip, useMap } from 'react-leaflet';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
+import TrackShare from './TrackShare';
 import { socket } from '../socket';
 import {
   PageHeader,
@@ -487,6 +488,7 @@ export default function TrackOrderView() {
       <PageHeader
         title="Sipariş takibi"
         description="Sipariş numarasıyla teslimatı canlı izleyin."
+        actions={order?.orderNumber ? <TrackShare orderNumber={order.orderNumber} /> : null}
       />
 
       <div className="panel" style={{ marginBottom: '16px' }}>

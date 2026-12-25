@@ -554,59 +554,7 @@ export default function DroneOpsView({ activeRoutes }) {
         </div>
       </div>
 
-      {weatherWarehouses.length > 0 && (
-        <div className="panel op-panel-flush op-mb-16">
-          <div className="panel-header op-panel-head">
-            <h2>Depo hava durumu</h2>
-            <span className="panel-sub">{weatherWarehouses.length} depo</span>
-          </div>
-          <div className="op-weather-grid">
-            {weatherWarehouses.map(w => {
-              const wx = w.weather;
-              const overridden = Boolean(wx.overridden);
-              const windText = formatMetric(wx.windKmh);
-              const gustText = formatMetric(wx.gustKmh);
-              const precipText = formatMetric(wx.precipitationMm);
-              return (
-                <div key={`wx-${w.id}`} className={`op-weather-tile${wx.flyable ? '' : ' is-blocked'}`}>
-                  <div className="op-weather-head">
-                    <span className="op-weather-name">{w.name}</span>
-                    {wx.flyable ? (
-                      <span className="badge badge-ok op-weather-badge">Uçuşa uygun</span>
-                    ) : (
-                      <span className="badge badge-crit op-weather-badge">
-                        Uçuş yok{wx.reason ? ` · ${wx.reason}` : ''}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <div className="op-weather-wind">
-                      {windText}
-                      {windText !== '—' && <span className="op-weather-wind-unit">km/sa</span>}
-                    </div>
-                    <div className="op-weather-sub">
-                      hamle {gustText} · yağış {precipText}{precipText !== '—' ? ' mm' : ''}
-                    </div>
-                  </div>
-                  <div className="op-weather-foot">
-                    <span className="op-weather-sim">{overridden ? 'simülasyon' : ''}</span>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${overridden ? 'is-active' : ''}`}
-                      disabled={!isAdmin || weatherBusyId === w.id}
-                      onClick={() => toggleWeatherOverride(w)}
-                    >
-                      {overridden ? 'Fırtınayı kaldır' : 'Fırtına simüle et'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className="panel op-panel-flush">
+      <div className="panel op-panel-flush op-mb-16">
         <div className="panel-header op-panel-head">
           <h2>Drone filosu</h2>
           <span className="panel-sub">{loaded ? `${sortedDrones.length} drone` : '—'}</span>
@@ -728,6 +676,58 @@ export default function DroneOpsView({ activeRoutes }) {
           </div>
         )}
       </div>
+
+      {weatherWarehouses.length > 0 && (
+        <div className="panel op-panel-flush op-mb-16">
+          <div className="panel-header op-panel-head">
+            <h2>Depo hava durumu</h2>
+            <span className="panel-sub">{weatherWarehouses.length} depo</span>
+          </div>
+          <div className="op-weather-grid">
+            {weatherWarehouses.map(w => {
+              const wx = w.weather;
+              const overridden = Boolean(wx.overridden);
+              const windText = formatMetric(wx.windKmh);
+              const gustText = formatMetric(wx.gustKmh);
+              const precipText = formatMetric(wx.precipitationMm);
+              return (
+                <div key={`wx-${w.id}`} className={`op-weather-tile${wx.flyable ? '' : ' is-blocked'}`}>
+                  <div className="op-weather-head">
+                    <span className="op-weather-name">{w.name}</span>
+                    {wx.flyable ? (
+                      <span className="badge badge-ok op-weather-badge">Uçuşa uygun</span>
+                    ) : (
+                      <span className="badge badge-crit op-weather-badge">
+                        Uçuş yok{wx.reason ? ` · ${wx.reason}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="op-weather-wind">
+                      {windText}
+                      {windText !== '—' && <span className="op-weather-wind-unit">km/sa</span>}
+                    </div>
+                    <div className="op-weather-sub">
+                      hamle {gustText} · yağış {precipText}{precipText !== '—' ? ' mm' : ''}
+                    </div>
+                  </div>
+                  <div className="op-weather-foot">
+                    <span className="op-weather-sim">{overridden ? 'simülasyon' : ''}</span>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${overridden ? 'is-active' : ''}`}
+                      disabled={!isAdmin || weatherBusyId === w.id}
+                      onClick={() => toggleWeatherOverride(w)}
+                    >
+                      {overridden ? 'Fırtınayı kaldır' : 'Fırtına simüle et'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="panel op-panel-flush op-mt-16">
         <div className="panel-header op-panel-head">

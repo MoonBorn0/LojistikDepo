@@ -62,6 +62,7 @@ app.use(express.json());
 require('./server/constants').register(ctx);
 require('./server/geo').register(ctx);
 require('./server/auth').register(ctx);
+require('./server/publicTrack').registerPublic(ctx); // müşteri bağlantısı: oturum istemez, imzalı anahtar ister
 app.use('/api', ctx.requireSession);
 require('./server/simClock').register(ctx);
 require('./server/deliveryPromise').register(ctx);
@@ -77,6 +78,9 @@ require('./server/catalogRoutes').register(ctx);
 require('./server/optimizationRoutes').register(ctx);
 require('./server/dailyReport').register(ctx);
 require('./server/orderRoutes').register(ctx);
+require('./server/schedule').register(ctx);
+require('./server/profit').register(ctx);
+require('./server/rackHeat').register(ctx);
 require('./server/automation').register(ctx);
 require('./server/worker').register(ctx);
 

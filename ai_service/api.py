@@ -240,8 +240,10 @@ def route_total_distance(route, start_pt):
     return dist
 
 def solve_tsp_2opt(items: List[PickingItem], start_pt: Dict[str, float]):
+    original_distance = route_total_distance(items, start_pt)
     if len(items) <= 1:
-        return items, route_total_distance(items, start_pt), route_total_distance(items, start_pt)
+        rounded = round(original_distance, 2)
+        return list(items), rounded, rounded
 
     # 1. Greedy (En Yakın Komşu) ile başlangıç rotası
     unvisited = list(items)
@@ -260,9 +262,13 @@ def solve_tsp_2opt(items: List[PickingItem], start_pt: Dict[str, float]):
         greedy_route.append(chosen)
         current_pt = {"posX": chosen.posX, "posY": chosen.posY}
 
-    initial_distance = route_total_distance(greedy_route, start_pt)
-    best_route = list(greedy_route)
-    best_distance = initial_distance
+    greedy_distance = route_total_distance(greedy_route, start_pt)
+    if greedy_distance <= original_distance:
+        best_route = list(greedy_route)
+        best_distance = greedy_distance
+    else:
+        best_route = list(items)
+        best_distance = original_distance
 
     # 2. 2-Opt Yerel İyileştirme (Local Search)
     improved = True
@@ -285,7 +291,11 @@ def solve_tsp_2opt(items: List[PickingItem], start_pt: Dict[str, float]):
             if improved:
                 break
 
-    return best_route, round(initial_distance, 2), round(best_distance, 2)
+    if best_distance > original_distance:
+        best_route = list(items)
+        best_distance = original_distance
+
+    return best_route, round(original_distance, 2), round(best_distance, 2)
 
 @app.post("/api/optimize/picking-tsp")
 def optimize_picking(req: PickingTspRequest):
@@ -551,6 +561,7 @@ def optimize_vrp(req: VrpRequest):
             w_start = loc.get("windowStart", depot_start) if node_index != 0 else depot_start
             w_end = loc.get("windowEnd", depot_end) if node_index != 0 else depot_end
             on_time = (arrival_min <= w_end)
+            late_minutes = max(0, int(arrival_min - w_end)) if node_index != 0 else 0
 
             route_stops.append({
                 "id": loc["id"],
@@ -560,6 +571,9 @@ def optimize_vrp(req: VrpRequest):
                 "demand": demands[node_index],
                 "estimatedArrival": mins_to_time_str(arrival_min),
                 "timeWindow": f"{mins_to_time_str(w_start)} - {mins_to_time_str(w_end)}",
+                "windowStart": w_start if node_index != 0 else None,
+                "windowEnd": w_end if node_index != 0 else None,
+                "lateMinutes": late_minutes,
                 "onTime": on_time,
                 "serviceTimeMinutes": loc.get("service", 0) if node_index != 0 else 0
             })
@@ -593,6 +607,9 @@ def optimize_vrp(req: VrpRequest):
             "demand": 0,
             "estimatedArrival": mins_to_time_str(end_time_min),
             "timeWindow": f"{mins_to_time_str(depot_start)} - {mins_to_time_str(depot_end)}",
+            "windowStart": None,
+            "windowEnd": None,
+            "lateMinutes": 0,
             "onTime": True,
             "serviceTimeMinutes": 0
         })

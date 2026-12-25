@@ -487,7 +487,11 @@ function register(ctx) {
   // FAZ 3: Depo İçi Zonlama ve Raf Düzeni (2D Plan)
   app.get('/api/warehouses/:id/layout', async (req, res) => {
     try {
+      const { ensureRacks } = require('./picking');
       const whId = parseInt(req.params.id);
+      if (Number.isInteger(whId) && whId > 0) {
+        await ensureRacks(prisma, whId);
+      }
       const warehouse = await prisma.warehouse.findUnique({
         where: { id: whId },
         include: {

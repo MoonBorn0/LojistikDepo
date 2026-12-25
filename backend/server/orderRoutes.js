@@ -55,12 +55,11 @@ function register(ctx) {
   });
 
   // Kimlik doğrulamasız müşteri takip uçları: yalnızca teslimat için gerekli alanları döndürür.
-  app.get('/api/track/:orderNumber', async (req, res) => {
+  async function buildTracking(orderNumber) {
     try {
-      const orderNumber = String(req.params.orderNumber || '').trim();
       const order = (await prisma.customerOrder.findMany({ where: { orderNumber: { not: null } }, include: { customer: true } }))
         .find(candidate => String(candidate.orderNumber).toLowerCase() === orderNumber.toLowerCase());
-      if (!order) return res.status(404).json({ error: 'Sipariş bulunamadı.' });
+      if (!order) return null;
 
       // Aracın geçmiş görevleri karışmasın: aktarma etapları (orderId) + atanan aracın bu siparişten sonra başlayan ilk görevi
       const orderLegs = await prisma.delivery.findMany({ where: { orderId: order.id }, include: { vehicle: true, warehouse: true }, orderBy: { id: 'asc' } });
@@ -119,11 +118,11 @@ function register(ctx) {
         { key: 'departed', label: 'Yola çıktı', at: firstDeparture, done: Boolean(firstDeparture) || delivered },
         { key: 'delivered', label: 'Teslim edildi', at: deliveredSimAt, done: delivered }
       ].map(step => ({ ...step, time: step.at ? simStampLabel(step.at) : null }));
-      res.json({
+      return {
         orderNumber: order.orderNumber, status: order.status, workflowStage: order.workflowStage,
         createdAt: order.createdAt, deliveredAt: order.deliveredAt,
         promisedSimAt: order.promisedSimAt, promisedLabel: promiseLabel(order.promisedSimAt),
-        deliveredSim: deliveredSimAt ? simStampLabel(deliveredSimAt) : null,
+        deliveredSimAt, deliveredSim: deliveredSimAt ? simStampLabel(deliveredSimAt) : null,
         proof: order.signatureData ? { signatureData: order.signatureData, recipientName: order.recipientName, signedBy: order.signedBy } : null,
         customer: { name: order.customer.name, latitude: order.customer.latitude, longitude: order.customer.longitude },
         origin: origin ? { warehouseName: origin.name, latitude: origin.latitude, longitude: origin.longitude } : null,
@@ -139,11 +138,24 @@ function register(ctx) {
           const own = deliveries.find(d => d.customerId && d.vehicle.type === 'TRUCK');
           return { plate: own?.vehicle?.plate || activeVehicle?.plate || null, stopIndex: Math.max(0, truckTripStops.findIndex(d => d.id === own?.id)), totalStops: truckTripStops.length };
         })() : null
-      });
+      };
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      throw error;
+    }
+  }
+
+  Object.assign(ctx, { buildTracking });
+  require('./publicTrack').register(ctx);
+  app.get('/api/track/:orderNumber', async (req, res) => {
+    try {
+      const tracking = await buildTracking(String(req.params.orderNumber || '').trim());
+      if (!tracking) return res.status(404).json({ error: 'Sipariş bulunamadı.' });
+      return res.json(tracking);
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
     }
   });
+
 
   app.get('/api/track-recent', async (req, res) => {
     try {

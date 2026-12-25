@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test tests/api.test.js",
-    "test:unit": "node --test tests/orderRules.test.js tests/accessRules.test.js"
+    "test:unit": "node --test tests/orderRules.test.js tests/accessRules.test.js tests/picking.test.js tests/profit.test.js tests/schedule.test.js tests/trackToken.test.js tests/qr.test.mjs tests/rackHeat.test.js"
   },
   "keywords": [],
   "author": "",
