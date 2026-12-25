@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const BACKUP_DIR = path.join(__dirname, 'backups');
+const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, 'backups');
 const INDEX_FILE = path.join(BACKUP_DIR, 'index.json');
 const RESTORED_FILE = path.join(BACKUP_DIR, 'restored.json');
 const CACHE_LIMIT = 3;
