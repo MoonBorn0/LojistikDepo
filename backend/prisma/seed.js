@@ -2,6 +2,8 @@ const { PrismaClient } = require('@prisma/client');
 const fs = require('fs');
 const path = require('path');
 const prisma = new PrismaClient();
+// Satış fiyatları (₺); kârlılık ve ciro hesapları bunları kullanır
+const PRICES = { 'LPT-001': 45000, 'GPU-009': 95000, 'MNT-001': 18000, 'KBD-002': 2500, 'CLD-004': 450, 'AUT-005': 1200, 'PWR-008': 8500 };
 
 // depot: 0 İstanbul, 1 Kocaeli, 2 Bursa, 3 Ankara, 4 İzmir, 5 Eskişehir, 6 Antalya
 const EXTRA_TRUCKS = [
@@ -174,6 +176,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        unitPrice: PRICES['LPT-001'],
         category: 'Elektronik',
         quantity: 4500,
         minQuantity: 2000,
@@ -187,6 +190,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        unitPrice: PRICES['GPU-009'],
         category: 'Elektronik',
         quantity: 3800,
         minQuantity: 1500,
@@ -200,6 +204,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        unitPrice: PRICES['MNT-001'],
         category: 'Elektronik',
         quantity: 2200,
         minQuantity: 1200,
@@ -213,6 +218,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        unitPrice: PRICES['KBD-002'],
         category: 'Elektronik',
         quantity: 5100,
         minQuantity: 2000,
@@ -226,6 +232,7 @@ async function main() {
       {
         name: 'Termal Macun & Soğutma Kiti',
         sku: 'CLD-004',
+        unitPrice: PRICES['CLD-004'],
         category: 'Soğutma',
         quantity: 1800,
         minQuantity: 800,
@@ -240,6 +247,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        unitPrice: PRICES['LPT-001'],
         category: 'Elektronik',
         quantity: 3200,
         minQuantity: 1500,
@@ -253,6 +261,7 @@ async function main() {
       {
         name: 'Endüstriyel Güç Kaynağı',
         sku: 'PWR-008',
+        unitPrice: PRICES['PWR-008'],
         category: 'Endüstriyel',
         quantity: 2100,
         minQuantity: 1000,
@@ -267,6 +276,7 @@ async function main() {
       {
         name: 'Otomotiv Sensör Modülü',
         sku: 'AUT-005',
+        unitPrice: PRICES['AUT-005'],
         category: 'Otomotiv',
         quantity: 2900,
         minQuantity: 1200,
@@ -280,6 +290,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        unitPrice: PRICES['MNT-001'],
         category: 'Elektronik',
         quantity: 1600,
         minQuantity: 800,
@@ -294,6 +305,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        unitPrice: PRICES['LPT-001'],
         category: 'Elektronik',
         quantity: 2800,
         minQuantity: 2000,
@@ -307,6 +319,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        unitPrice: PRICES['KBD-002'],
         category: 'Elektronik',
         quantity: 4200,
         minQuantity: 2000,
@@ -321,6 +334,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        unitPrice: PRICES['GPU-009'],
         category: 'Elektronik',
         quantity: 2400,
         minQuantity: 1500,
@@ -334,6 +348,7 @@ async function main() {
       {
         name: 'Kavisli Monitör 34"',
         sku: 'MNT-001',
+        unitPrice: PRICES['MNT-001'],
         category: 'Elektronik',
         quantity: 1900,
         minQuantity: 1000,
@@ -348,6 +363,7 @@ async function main() {
       {
         name: 'Mekanik Klavye RGB',
         sku: 'KBD-002',
+        unitPrice: PRICES['KBD-002'],
         category: 'Elektronik',
         quantity: 2600,
         minQuantity: 1000,
@@ -361,6 +377,7 @@ async function main() {
       {
         name: 'Termal Macun & Soğutma Kiti',
         sku: 'CLD-004',
+        unitPrice: PRICES['CLD-004'],
         category: 'Soğutma',
         quantity: 1400,
         minQuantity: 600,
@@ -375,6 +392,7 @@ async function main() {
       {
         name: 'Gamer Laptop',
         sku: 'LPT-001',
+        unitPrice: PRICES['LPT-001'],
         category: 'Elektronik',
         quantity: 1900,
         minQuantity: 800,
@@ -388,6 +406,7 @@ async function main() {
       {
         name: 'RTX 4090 Ekran Kartı',
         sku: 'GPU-009',
+        unitPrice: PRICES['GPU-009'],
         category: 'Elektronik',
         quantity: 1300,
         minQuantity: 700,
