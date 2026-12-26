@@ -415,6 +415,38 @@ function register(ctx) {
     }
   });
 
+  // Tek drone'un o anki siparişi (3B canlı izleme sayfası için)
+  app.get('/api/drones/:id/live', async (req, res) => {
+    try {
+      const id = toPositiveInt(req.params.id);
+      const drone = id && await prisma.vehicle.findFirst({
+        where: { id, type: 'DRONE' },
+        include: { deliveries: { where: { status: 'Yolda' }, take: 1 } }
+      });
+      if (!drone) return res.status(404).json({ error: 'Drone bulunamadı.' });
+      const delivery = drone.deliveries[0] || null;
+      const homeId = delivery?.warehouseId || drone.homeWarehouseId;
+      const [order, home] = await Promise.all([
+        delivery?.orderId ? prisma.customerOrder.findUnique({ where: { id: delivery.orderId }, include: { customer: true } }) : null,
+        homeId ? prisma.warehouse.findUnique({ where: { id: homeId }, select: { name: true, latitude: true, longitude: true } }) : null
+      ]);
+      res.json({
+        drone: { id: drone.id, plate: drone.plate, status: drone.status, batteryPct: Math.round(getDroneBattery(drone.id).batteryPct) },
+        home: home || { name: null, latitude: drone.latitude, longitude: drone.longitude },
+        mission: order ? {
+          deliveryId: delivery.id, orderId: order.id, orderNumber: order.orderNumber,
+          customerId: order.customerId, customerName: order.customer.name, weightKg: order.totalWeight,
+          latitude: order.customer.latitude, longitude: order.customer.longitude,
+          phase: delivery.arrivedSimAt ? 'Depoya dönüyor' : 'Müşteriye gidiyor',
+          progressPct: delivery.totalSteps ? Math.min(100, Math.round((delivery.currentStep / delivery.totalSteps) * 100)) : 0,
+          distanceKm: delivery.distanceKm
+        } : null
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // 8. YENİ ÜRÜN EKLEME (Yetkilendirilmiş, Depo Bazlı IDOR Korumalı & Stok Hareket Defterli)
   app.post('/api/products', authenticateToken, async (req, res) => {
     const { warehouseId, name, sku, quantity, minQuantity, unitPrice, lotNumber, expiryDate, requiresCold, category } = req.body;

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip } from 'react-leaflet';
-import { Clock, Inbox, Plane, Zap } from 'lucide-react';
+import { Clock, Inbox, Plane, Video, Zap } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import {
@@ -719,6 +719,11 @@ export default function DroneOpsView({ activeRoutes }) {
                             </div>
                           ) : (
                             <div className="op-drone-idle-note">Görev bekliyor</div>
+                          )}
+                          {!maintenance && (
+                            <Link to={`/drones/${d.id}/live`} className="btn btn-sm" style={{ alignSelf: 'flex-start' }}>
+                              <Video size={14} aria-hidden="true" /> Canlı izle
+                            </Link>
                           )}
                         </div>
                       </div>

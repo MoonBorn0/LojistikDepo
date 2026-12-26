@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
-import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins } from 'lucide-react';
+import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins, Video } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
 import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
@@ -19,6 +19,7 @@ const DriverMobileView = React.lazy(() => import('./components/DriverMobileView'
 const EnterpriseERPView = React.lazy(() => import('./components/EnterpriseERPView'));
 const CargoView = React.lazy(() => import('./components/CargoView'));
 const DroneOpsView = React.lazy(() => import('./components/DroneOpsView'));
+const DroneLiveView = React.lazy(() => import('./components/DroneLiveView'));
 const CityDeliveryView = React.lazy(() => import('./components/CityDeliveryView'));
 const TrackOrderView = React.lazy(() => import('./components/TrackOrderView'));
 const DailyReportView = React.lazy(() => import('./components/DailyReportView'));
@@ -414,6 +415,7 @@ function App() {
                 <Route path="/backups" element={<BackupsView />} />
                 <Route path="/track/:orderNumber" element={<TrackOrderView />} />
                 <Route path="/drones" element={<DroneOpsView activeRoutes={activeRoutes} />} />
+                <Route path="/drones/:id/live" element={<DroneLiveView />} />
                 <Route path="/city" element={<CityDeliveryView activeRoutes={activeRoutes} />} />
                 <Route path="/inventory" element={<Inventory role={role} />} />
                 <Route path="/alerts" element={<Alerts />} />
@@ -1045,6 +1047,11 @@ function LiveMap({ activeRoutes }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}><Plate value={v.plate} /> <Mode type={v.type} /></div>
                 <div>Depoda bekliyor</div>
                 <div className="muted">Menzil 15 km · en fazla 5 kg</div>
+                <div style={{ marginTop: '8px' }}>
+                  <Link to={`/drones/${v.id}/live`} className="btn btn-sm" style={{ color: 'var(--text-1)' }}>
+                    <Video size={14} aria-hidden="true" /> Canlı izle
+                  </Link>
+                </div>
               </Popup>
             </Marker>
           ))}
@@ -1078,6 +1085,13 @@ function LiveMap({ activeRoutes }) {
                   </div>
                 )}
                 {v.weather && <div>Hava: {v.weather}</div>}
+                {v.type === 'DRONE' && v.status !== 'Bakımda' && (
+                  <div style={{ marginTop: '8px' }}>
+                    <Link to={`/drones/${v.id}/live`} className="btn btn-sm" style={{ color: 'var(--text-1)' }}>
+                      <Video size={14} aria-hidden="true" /> Canlı izle
+                    </Link>
+                  </div>
+                )}
                 {v.status === 'Transferde' && (v.type === 'TRUCK' || !v.type) && (
                   <button type="button" className="btn btn-sm btn-danger" style={{ marginTop: '8px' }} onClick={() => reportBreakdown(v.id)}>Arıza bildir</button>
                 )}

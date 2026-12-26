@@ -1,0 +1,354 @@
+/* =========================================================
+   Canlı 3B drone görüntüsü sayfa stilleri
+   ========================================================= */
+
+.dl-header-desc {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.dl-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dl-stage {
+  position: relative;
+  width: 100%;
+  height: min(68vh, 640px);
+  min-height: 320px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+[data-theme='light'] .dl-stage {
+  background: var(--text-1);
+}
+
+.dl-stage-host {
+  position: absolute;
+  inset: 0;
+}
+
+.dl-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.dl-stage-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.dl-stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 360px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-1);
+  text-align: center;
+  font-size: 0.875rem;
+  box-shadow: var(--shadow-pop);
+}
+
+.dl-stage-controls {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.dl-controls-left,
+.dl-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.dl-controls-right {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.dl-seg {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.dl-seg button {
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dl-seg button + button {
+  border-left: 1px solid var(--line-strong);
+}
+
+.dl-seg button:hover:not(:disabled) {
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+
+.dl-seg button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dl-ctrl-btn {
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.dl-ctrl-btn.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dl-note {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+/* ---------- Bilgi sütunu ---------- */
+.dl-info {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+}
+
+.dl-status-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  color: var(--text-1);
+  overflow-wrap: break-word;
+}
+
+.dl-status-box.is-ok {
+  border-left: 3px solid var(--ok);
+}
+
+.dl-status-box.is-warn {
+  border-left: 3px solid var(--warn);
+}
+
+.dl-status-box.is-crit {
+  border-left: 3px solid var(--crit);
+}
+
+.dl-status-box.is-info {
+  border-left: 3px solid var(--accent);
+}
+
+.dl-status-box.is-empty {
+  padding: 0;
+  border: none;
+  background: transparent;
+  gap: 0;
+}
+
+.dl-kv {
+  display: flex;
+  flex-direction: column;
+}
+
+.dl-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8125rem;
+}
+
+.dl-kv-row:first-child {
+  padding-top: 0;
+}
+
+.dl-kv-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.dl-kv-label {
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.dl-kv-val {
+  color: var(--text-1);
+  font-weight: 600;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 4 adımlı dikey ilerleme ---------- */
+.dl-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.dl-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 0.8125rem;
+  color: var(--text-3);
+}
+
+.dl-step::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--line);
+}
+
+.dl-step:first-child::before {
+  top: 50%;
+}
+
+.dl-step:last-child::before {
+  bottom: 50%;
+}
+
+.dl-step.is-done::before {
+  background: var(--ok);
+}
+
+.dl-step-dot {
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.dl-step.is-done {
+  color: var(--text-2);
+}
+
+.dl-step.is-done .dl-step-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.dl-step.is-current {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.dl-step.is-current .dl-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.dl-step-label {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* ---------- Duyarlı kırılımlar ---------- */
+@media (max-width: 1000px) {
+  .dl-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .dl-stage {
+    height: min(56vh, 420px);
+    min-height: 280px;
+  }
+
+  .dl-stage-controls {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+
+  .dl-controls-right {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .dl-seg button {
+    padding: 0 8px;
+  }
+}
