@@ -43,29 +43,19 @@ function register(ctx) {
     }
   });
 
-  // 2. DASHBOARD İSTATİSTİKLERİ (Gerçek Veritabanı Aggregate Sorguları & Gerçek Stok Hareketine Dayalı YZ Tahmini)
+  // 2. DASHBOARD İSTATİSTİKLERİ (Gerçek Veritabanı Aggregate Sorguları)
   app.get('/api/dashboard-stats', async (req, res) => {
     try {
-      const [warehouses, logs, vehicles, fuelAgg, salesAgg, movementByProd] = await Promise.all([
+      const [warehouses, logs, vehicles, fuelAgg, salesAgg] = await Promise.all([
         prisma.warehouse.findMany({ where: { isHub: false }, include: { products: true } }),
         prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 15 }),
         prisma.vehicle.findMany(),
         prisma.delivery.aggregate({ _sum: { fuelCost: true } }),
-        prisma.stockMovement.aggregate({ where: { type: 'SALE' }, _sum: { totalAmount: true } }),
-        prisma.stockMovement.groupBy({
-          by: ['productId'],
-          where: { type: { in: ['SALE', 'OUT', 'TRANSFER_OUT'] } },
-          _sum: { quantity: true }
-        })
+        prisma.stockMovement.aggregate({ where: { type: 'SALE' }, _sum: { totalAmount: true } })
       ]);
 
       const totalFuelCost = Math.round(fuelAgg._sum.fuelCost || 0);
       const totalRevenue = Math.round(salesAgg._sum.totalAmount || 0);
-
-      const demandHistoryMap = new Map();
-      movementByProd.forEach(m => {
-        demandHistoryMap.set(m.productId, m._sum.quantity || 0);
-      });
 
       const activeVehicles = vehicles.filter(v => v.status === 'Transferde' || v.status === 'Yolda').length;
       const idleVehicles = vehicles.length - activeVehicles;
@@ -84,47 +74,7 @@ function register(ctx) {
         };
       });
 
-      // Yapay Zeka Tahmini - StockMovement geçmişindeki gerçek çıkış verisiyle sorgula
-      const aiPredictions = [];
-      const criticalCandidates = [];
-      for (const w of warehouses) {
-        for (const p of w.products) {
-          if (p.quantity > 0 && p.quantity <= Math.max(p.minQuantity * 1.5, 2100)) {
-            criticalCandidates.push({ w, p });
-          }
-        }
-      }
-
-      if (criticalCandidates.length > 0) {
-        const batch = criticalCandidates.slice(0, 4);
-        const currentMonth = new Date().getMonth() + 1;
-        const seasonalFactor = (currentMonth >= 9 || currentMonth <= 2) ? 1.35 : 1.15;
-
-        await Promise.allSettled(batch.map(async ({ w, p }) => {
-          try {
-            const recordedSales = demandHistoryMap.get(p.id) || Math.floor(p.minQuantity * 1.4);
-            const aiRes = await fetch(AI_SERVICE_URL + '/tahmin', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                gecmis_ay_satis: Math.max(recordedSales, p.minQuantity),
-                kampanya_var_mi: p.abcClass === 'A' ? 1 : 0, 
-                mevsim_etkisi: seasonalFactor
-              }),
-              signal: AbortSignal.timeout(1500)
-            });
-            if (aiRes.ok) {
-              const aiData = await aiRes.json();
-              const recommendedStock = aiData.tahmin_edilen_ihtiyac;
-              aiPredictions.push(`[Gerçek YZ Tahmini]: ${w.name.split(' ')[0]} deposundaki ${p.name} (Lot: ${p.lotNumber || 'STD'}) için geçmiş hareket (${recordedSales} adet) bazlı beklenen ihtiyaç: ${recommendedStock} Adet. (Mevcut: ${p.quantity})`);
-            }
-          } catch {
-            // AI servisi yanıt vermezse dashboard'un geri kalanı etkilenmez
-          }
-        }));
-      }
-
-      res.json({ chartData, logs, fleetStatus, totalFuelCost, aiPredictions, totalRevenue });
+      res.json({ chartData, logs, fleetStatus, totalFuelCost, totalRevenue });
     } catch (error) {
       return sendProblem(res, 500, "Dashboard İstatistik Hatası", error.message, req);
     }
