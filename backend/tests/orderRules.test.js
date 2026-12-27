@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { stockTargets } = require('../replenishment');
 const { pickNearestSource, evaluateOtif, demandForProduct, demandWindow, nextWorkflowStage, clusterByRegion, selectTruckOrders } = require('../orderRules');
 
 test('En yakın yeterli stoklu satırı seçer', () => {
@@ -57,4 +58,15 @@ test('Seferi sipariş değil müşteri sayısı ve kapasite sınırlar', () => {
   const many = Array.from({ length: 10 }, (_, id) => at(id, id));
   assert.equal(selectTruckOrders([...many, at(99, 0)], 5000).length, 9);
   assert.deepEqual(selectTruckOrders([at(1, 1, 60), at(2, 2, 50), at(3, 3, 40)], 100).map(order => order.id), [1, 3]);
+});
+
+test('Stok hedefi gerçek satıştan gelir, asgari stok yalnızca satış yokken kullanılır', () => {
+  const now = new Date('2026-12-18T00:00:00+03:00');
+  const product = { id: 1, warehouseId: 1, quantity: 5, minQuantity: 600, category: 'Gıda' };
+  const suppliers = [{ categories: 'Gıda', leadTimeDays: 2, reliability: 90 }];
+  const rows = ['2026-12-15', '2026-12-16', '2026-12-17'].map(day => ({ day, warehouseId: 1, productId: 1, quantity: 10 }));
+  // günde 10: 2 gün tedarik + 1 gün emniyet = 30; üstüne 7 günlük satış = 100
+  assert.deepEqual(stockTargets(product, rows, suppliers, now), { reorderPoint: 30, orderUpTo: 100 });
+  assert.deepEqual(stockTargets(product, [], suppliers, now), { reorderPoint: 600, orderUpTo: 1200 });
+  assert.deepEqual(stockTargets(product, rows, [], now), { reorderPoint: 10, orderUpTo: 80 });
 });

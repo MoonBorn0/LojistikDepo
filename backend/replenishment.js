@@ -20,6 +20,14 @@ function makeForecast(product, demand, supplier, openPo) {
   return { productId: product.id, sku: product.sku, name: product.name, warehouseName: product.warehouse?.name, quantity, dailyDemand: Math.round(dailyDemand * 10) / 10, reorderPoint, orderUpTo, daysOfCover, leadTimeDays, supplierName: supplier?.name || null, openPo: openPo ? { poNumber: openPo.poNumber, quantity: openPo.quantity, expectedSimAt: openPo.expectedSimAt } : null, status, _dailyDemand: dailyDemand, _supplier: supplier };
 }
 
+// Sipariş/transfer eşiği ve hedef stok: son üç günün gerçek satışından; satış yoksa asgari stoktan
+function stockTargets(product, demandRows, suppliers, now) {
+  const forecast = makeForecast(product, demandForProduct(product, demandRows, now), chooseSupplier(product, suppliers), null);
+  return forecast._dailyDemand > 0
+    ? { reorderPoint: forecast.reorderPoint, orderUpTo: forecast.orderUpTo }
+    : { reorderPoint: n(product.minQuantity), orderUpTo: n(product.minQuantity) * 2 };
+}
+
 function register(ctx) {
   const { app, prisma } = ctx;
   let running = false; let autoPoSequence = 0;
@@ -74,4 +82,4 @@ function register(ctx) {
   }
   setInterval(async () => { if (running || ctx.getSimulationSpeed() === 0) return; running = true; try { await openAutomaticOrders(); await receiveDueOrders(); } catch (error) { console.error('Otomatik tedarik hatası:', error.message); } finally { running = false; } }, 1000);
 }
-module.exports = { register };
+module.exports = { register, stockTargets };

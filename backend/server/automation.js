@@ -1,6 +1,7 @@
 // Otomatik satış, sevkiyat, dengeleme ve satın alma
 
-const { pickNearestSource } = require('../orderRules');
+const { pickNearestSource, demandWindow } = require('../orderRules');
+const { stockTargets } = require('../replenishment');
 const { scaledAutoSaleIntervalMin } = require('../vanPlan');
 const { sendProblem, receivePurchaseOrder } = require('../enterpriseRoutes');
 
@@ -312,11 +313,20 @@ function register(ctx) {
     const vehicles = await prisma.vehicle.findMany({ where: { status: 'Boşta', type: 'TRUCK' } });
     if (vehicles.length === 0) return { status: 'NO_VEHICLES', message: 'Boşta araç bulunamadı.' };
 
+    // Eşik ve hedefler otomatik tedarikle (replenishment.js) aynı kuraldan gelir
+    const now = simNow();
+    const [suppliers, demandRows] = await Promise.all([
+      prisma.supplier.findMany(),
+      prisma.demandDaily.findMany({ where: { day: demandWindow(now) } })
+    ]);
+    const targetsOf = product => stockTargets(product, demandRows, suppliers, now);
+
     const actions = [];
 
     for (const targetWh of warehouses) {
       for (const p of targetWh.products) {
-        if (p.quantity <= p.minQuantity) {
+        const { reorderPoint, orderUpTo } = targetsOf(p);
+        if (p.quantity <= reorderPoint) {
           // 1. Zaten bu depoya bu SKU için yolda olan bir sevkiyat var mı kontrol et
           const activeDeliveries = await prisma.delivery.findMany({
             where: { warehouseId: targetWh.id, status: 'Yolda' }
@@ -332,40 +342,24 @@ function register(ctx) {
             }
           }
 
-          // Eğer yoldaki ürünlerle stok emniyet seviyesini aşıyorsa mükerrer transfer açma
-          if (p.quantity + inTransitQty > p.minQuantity) {
+          // Eğer yoldaki ürünlerle stok sipariş noktasını aşıyorsa mükerrer transfer açma
+          if (p.quantity + inTransitQty > reorderPoint) {
             continue;
           }
 
           // 2. İhtiyaç miktarını hesapla
-          let neededAmount = (p.minQuantity * 2) - (p.quantity + inTransitQty);
-
-          // Python AI tahmin servisinden talep tahmini al
-          try {
-            const aiRes = await fetch(AI_SERVICE_URL + '/tahmin', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ gecmis_ay_satis: Math.floor(p.minQuantity * 1.5), kampanya_var_mi: 1, mevsim_etkisi: 1.2 }),
-              signal: AbortSignal.timeout(2000)
-            });
-            if (aiRes.ok) {
-              const aiData = await aiRes.json();
-              if (aiData.tahmin_edilen_ihtiyac > (p.quantity + inTransitQty)) {
-                neededAmount = aiData.tahmin_edilen_ihtiyac - (p.quantity + inTransitQty);
-              }
-            }
-          } catch (err) {}
+          const neededAmount = orderUpTo - (p.quantity + inTransitQty);
 
           if (neededAmount <= 0) continue;
 
           // 3. Kaynak depo adaylarını belirle:
-          // Kendi emniyet stoğu (minQuantity) üzerinde pozitif fazlalığı (surplus) olan depolar
+          // Kendi hedef stoğunun üzerinde fazlası (surplus) olan depolar
           const candidateSources = [];
           for (const w of warehouses) {
             if (w.id === targetWh.id) continue;
             const sp = w.products.find(item => item.sku === p.sku);
-            if (sp && sp.quantity > sp.minQuantity) {
-              const surplus = sp.quantity - sp.minQuantity;
+            const surplus = sp ? sp.quantity - targetsOf(sp).orderUpTo : 0;
+            if (surplus > 0) {
               candidateSources.push({
                 warehouse: w,
                 product: sp,
@@ -398,7 +392,7 @@ function register(ctx) {
           const unitWeight = sourceProduct.weight || 2.0;
           const vehicleMaxUnits = Math.floor((idleVehicle.capacity || 5000.0) / unitWeight);
 
-          // Kısmi İkmal (Partial Balancing): İhtiyaç, kaynak deponun emniyet stoğu fazlası ve araç kapasitesinin en küçüğü
+          // Kısmi İkmal (Partial Balancing): İhtiyaç, kaynak deponun hedef stok fazlası ve araç kapasitesinin en küçüğü
           const transferAmount = Math.min(neededAmount, bestCandidate.surplus, vehicleMaxUnits);
 
           if (transferAmount <= 0) continue;
@@ -415,7 +409,7 @@ function register(ctx) {
           await prisma.auditLog.create({
             data: {
               action: 'YZ_OTONOM_EMIR',
-              details: `🤖 Yapay Zeka, ${targetWh.name} deposunda ${p.name} eksikliği öngördü (Hedef İhtiyaç: ${neededAmount})! ${sourceWh.name} deposunun emniyet payı (${sourceProduct.minQuantity} adet) korunarak elde bulunan ${transferAmount} adet ürün ${idleVehicle.plate} plakalı araca yüklendi ve otonom transfer başlatıldı.`
+              details: `🤖 Yapay Zeka, ${targetWh.name} deposunda ${p.name} eksikliği öngördü (İhtiyaç: ${neededAmount})! ${sourceWh.name} deposunun hedef stoğu (${targetsOf(sourceProduct).orderUpTo} adet) korunarak elde bulunan ${transferAmount} adet ürün ${idleVehicle.plate} plakalı araca yüklendi ve otonom transfer başlatıldı.`
             }
           });
 
