@@ -201,6 +201,8 @@ export function uniqueRoutes(routes) {
   });
 }
 
+// Tüm depoları (İzmir'den Bakü'ye) kapsayan ilk harita görünümü
+export const NETWORK_BOUNDS = [[36.5, 26.8], [41.3, 50.2]];
 export const MAP_TILES = 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}';
 
 // Sunucudan gelen günlük metinlerindeki emojileri ayıklar (arayüzde ikon dili tutarlı kalsın)

@@ -5,7 +5,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useM
 import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins, Video } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
 import LoginView from './components/LoginView';
-import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, stripEmoji, idleDroneIcon } from './components/ui';
+import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import { SESSION_EXPIRED } from './session';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -519,7 +519,6 @@ function LiveMap({ activeRoutes }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsMenuRef = React.useRef(null);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
-  const centerPosition = [39.0, 35.2];
 
   useEffect(() => {
     if (!toolsOpen) return;
@@ -958,7 +957,7 @@ function LiveMap({ activeRoutes }) {
             Yasak bölge · {noFlyZones.length}
           </span>
         </div>
-        <MapContainer center={centerPosition} zoom={6} scrollWheelZoom={true}>
+        <MapContainer bounds={NETWORK_BOUNDS} scrollWheelZoom={true}>
           <TileLayer attribution='&copy; Google Maps' url={MAP_TILES} />
           <MapClickHandler active={closeMode || noFlyMode} onClick={noFlyMode ? createNoFlyZone : createClosure} />
           {closures.map(c => (

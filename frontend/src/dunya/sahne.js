@@ -9,10 +9,15 @@ export const DEPOLAR = [
   { ad: 'Ankara', lat: 39.9334, lon: 32.8597 },
   { ad: 'İzmir', lat: 38.4237, lon: 27.1428 },
   { ad: 'Eskişehir', lat: 39.7667, lon: 30.5256 },
-  { ad: 'Antalya', lat: 36.8969, lon: 30.7133 }
+  { ad: 'Antalya', lat: 36.8969, lon: 30.7133 },
+  { ad: 'Bakü', lat: 40.4093, lon: 49.8671 },
+  { ad: 'Sumqayıt', lat: 40.5636, lon: 49.7125 }
 ];
 
 const RAD = Math.PI / 180;
+const TIFLIS = { lat: 41.6938, lon: 44.8015 };
+// Varış noktası: Ege'den Hazar'a kadar bütün depolar kadrajda
+const VARIS = { lat: 26, lon: 38.4, yukseklik: 0.345, bakisLat: 39.6, bakisLon: 38.4 };
 // y kuzey; z eksi alınır, yoksa küre aynadaki gibi ters görünür
 const konum = (lat, lon, r = 1) => {
   const a = lat * RAD;
@@ -164,18 +169,19 @@ export class DunyaSahnesi {
     this.startTime = performance.now();
     this.lastTime = this.startTime;
     this.frame = 0;
+    this.varisYukseklik = VARIS.yukseklik;
     this.closed = false;
     this.loaded = false;
     this.resources = [];
     this.labels = [];
     this.pointer = { x: 0, y: 0, sx: 0, sy: 0 };
     this.projector = new THREE.Vector3();
-    this.acceptedLabels = Array.from({ length: 7 }, () => ({ left: 0, top: 0, w: 0, h: 0 }));
+    this.acceptedLabels = Array.from({ length: DEPOLAR.length }, () => ({ left: 0, top: 0, w: 0, h: 0 }));
     this.acceptedCount = 0;
     // Uçuş gündüz başlar, varışta Türkiye'nin güneydoğusu geceye girer
     this.sun = konum(35, 5);
     this.sunStart = konum(35, 5);
-    this.sunEnd = konum(38, -93);
+    this.sunEnd = konum(40, -86);
     this.frameTarget = new THREE.Vector3();
     this.up = new THREE.Vector3();
     this.look = new THREE.Vector3();
@@ -272,7 +278,7 @@ export class DunyaSahnesi {
       group.position.copy(center);
       group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
       const main = index === 0;
-      const radius = main ? 0.0105 : (index === 1 || index === 2 ? 0.0045 : 0.0075);
+      const radius = main ? 0.0105 : (index === 1 || index === 2 || index >= 7 ? 0.0045 : 0.0075);
       const color = main ? '#F2B600' : '#3DB07F';
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.88, depthWrite: false, side: THREE.DoubleSide });
       const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.93, radius, 72), mat);
@@ -312,10 +318,14 @@ export class DunyaSahnesi {
     const planeMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 }, uPhase: { value: 0 }, uMove: { value: this.hareketAzalt ? 0 : 1 }, uDash: { value: 0 }, uColor: { value: new THREE.Color('#F2B600') } }, vertexShader: 'attribute float aAlong; varying float vAlong; void main(){vAlong=aAlong; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}', fragmentShader: routeFragment });
     this.routeMaterials = [routeMaterial, planeMaterial];
     this.resources.push(routeMaterial, planeMaterial);
-    const truckRoutes = [[0, 1], [1, 5], [5, 3], [0, 2], [2, 4], [2, 5], [5, 6], [4, 6]];
+    const truckRoutes = [[0, 1], [1, 5], [5, 3], [0, 2], [2, 4], [2, 5], [5, 6], [4, 6], [3, 7], [7, 8]];
     this.routeMeshes = [];
     truckRoutes.forEach(([a, b], index) => {
-      const mesh = routeRibbon(greatCircle(DEPOLAR[a], DEPOLAR[b]), 0.0007, routeMaterial, this.scene);
+      // Bakü tırları Gürcistan üzerinden gider
+      const yol = b === 7
+        ? [...greatCircle(DEPOLAR[a], TIFLIS), ...greatCircle(TIFLIS, DEPOLAR[b]).slice(1)]
+        : greatCircle(DEPOLAR[a], DEPOLAR[b]);
+      const mesh = routeRibbon(yol, 0.0007, routeMaterial, this.scene);
       mesh.material = routeMaterial.clone();
       mesh.material.uniforms.uPhase.value = index * 0.117;
       mesh.visible = false;
@@ -323,7 +333,7 @@ export class DunyaSahnesi {
       this.routeMeshes.push(mesh);
       this.resources.push(mesh.geometry, mesh.material);
     });
-    [[0, 3], [0, 6]].forEach(([a, b], index) => {
+    [[0, 3], [0, 6], [0, 7]].forEach(([a, b], index) => {
       const points = greatCircle(DEPOLAR[a], DEPOLAR[b], 120, 0.0015);
       for (let i = 0; i < points.length; i += 1) {
         const t = i / (points.length - 1);
@@ -344,7 +354,8 @@ export class DunyaSahnesi {
     // yukseklik: halkadan karta çizginin boyu (px); hiza: çizginin karta değdiği yer (0 sol, 1 sağ)
     const yerler = [
       { yukseklik: 92, hiza: 0.85 }, { yukseklik: 62, hiza: 0.12 }, { yukseklik: 12, hiza: 1 },
-      { yukseklik: 46, hiza: 0.5 }, { yukseklik: 46, hiza: 0.5 }, { yukseklik: 36, hiza: 0.3 }, { yukseklik: 46, hiza: 0.5 }
+      { yukseklik: 46, hiza: 0.5 }, { yukseklik: 46, hiza: 0.5 }, { yukseklik: 10, hiza: 0 }, { yukseklik: 46, hiza: 0.5 },
+      { yukseklik: 24, hiza: 0.1 }, { yukseklik: 52, hiza: 0.75 }
     ];
     DEPOLAR.forEach((depot, index) => {
       const el = document.createElement('div');
@@ -381,6 +392,10 @@ export class DunyaSahnesi {
       const left = Math.min(460, width * 0.48);
       this.camera.setViewOffset(width, height, -left * 0.46, 0, width, height);
     } else this.camera.clearViewOffset();
+    // Dar kadrajda kamera uzaklaşır, yoksa İzmir ve Bakü dışarıda kalır
+    const bosEn = (narrow ? width : width - 460) / height;
+    this.varisYukseklik = VARIS.yukseklik * Math.max(1, 1.09 / bosEn) ** 1.6;
+    if (this.loaded && this.hareketAzalt) this.cameraPose(1);
     for (let i = 0; i < this.labels.length; i += 1) {
       const label = this.labels[i];
       label.w = label.el.offsetWidth;
@@ -393,9 +408,9 @@ export class DunyaSahnesi {
 
   cameraPose(progress) {
     const ease = progress * progress * (3 - 2 * progress);
-    const altitude = 1.6 * (1 - ease) + 0.13 * ease;
-    konumaYaz(this.cameraPos, 20 + 11.5 * ease, 15 + 15.5 * ease, 1 + altitude);
-    konumaYaz(this.frameTarget, 20 + (40.5 - 20) * ease, 15 + (30.8 - 15) * ease);
+    const altitude = 1.6 * (1 - ease) + this.varisYukseklik * ease;
+    konumaYaz(this.cameraPos, 20 + (VARIS.lat - 20) * ease, 15 + (VARIS.lon - 15) * ease, 1 + altitude);
+    konumaYaz(this.frameTarget, 20 + (VARIS.bakisLat - 20) * ease, 15 + (VARIS.bakisLon - 15) * ease);
     this.sun.copy(this.sunStart).lerp(this.sunEnd, ease).normalize();
     this.camera.position.copy(this.cameraPos);
     this.camera.up.copy(this.cameraPos).normalize();
@@ -443,11 +458,11 @@ export class DunyaSahnesi {
       for (let i = 0; i < this.routeMeshes.length; i += 1) this.routeMeshes[i].material.uniforms.uTime.value = seconds;
     }
     if (!this.hareketAzalt && elapsed > 3200) {
-      const sway = Math.sin((seconds - 3.2) * Math.PI * 2 / 40) * 1.2 * RAD;
-      const lon = 30.5 + sway + this.pointer.sx * 0.6 * RAD;
-      const lat = 31.5 - this.pointer.sy * 0.35 * RAD;
-      konumaYaz(this.cameraPos, lat, lon, 1.13);
-      konumaYaz(this.frameTarget, 40.5 - this.pointer.sy * 0.2, 30.8 + sway * 0.2);
+      const sway = Math.sin((seconds - 3.2) * Math.PI * 2 / 40) * 1.2;
+      const lon = VARIS.lon + sway + this.pointer.sx * 0.6;
+      const lat = VARIS.lat - this.pointer.sy * 0.35;
+      konumaYaz(this.cameraPos, lat, lon, 1 + this.varisYukseklik);
+      konumaYaz(this.frameTarget, VARIS.bakisLat - this.pointer.sy * 0.2, VARIS.bakisLon + sway * 0.2);
       this.camera.position.copy(this.cameraPos);
       this.camera.up.copy(this.cameraPos).normalize();
       this.camera.lookAt(this.frameTarget);

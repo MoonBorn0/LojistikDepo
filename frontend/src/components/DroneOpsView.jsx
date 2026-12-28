@@ -17,6 +17,7 @@ import {
   routeStyle,
   uniqueRoutes,
   MAP_TILES,
+  NETWORK_BOUNDS,
   stripEmoji
 } from './ui';
 import './operasyon.css';
@@ -473,7 +474,7 @@ export default function DroneOpsView({ activeRoutes }) {
 
       <div className="op-map-row">
         <div className="panel card-map op-map-box">
-          <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={true} attributionControl={false}>
+          <MapContainer bounds={NETWORK_BOUNDS} scrollWheelZoom={true} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
             {rangeWarehouses.map(w => (
               <Circle

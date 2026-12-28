@@ -4,7 +4,7 @@ const { sendProblem, checkWarehouseAccess } = require('../enterpriseRoutes');
 
 function register(ctx) {
   const {
-    app, prisma, io, DRIVER_MAX_DAILY_H, TRUCK_AVG_SPEED_KMH, VAN_FUEL_L_PER_KM, calculateHaversineDistance,
+    app, prisma, io, DRIVER_MAX_DAILY_H, TRUCK_AVG_SPEED_KMH, TRUCK_REACH_KM, VAN_FUEL_L_PER_KM, calculateHaversineDistance,
     interpolateCoordinates, isTruck, hoursText, toPositiveInt, authenticateToken, simNow,
     getRoadRouteAvoiding, coldProductError
   } = ctx;
@@ -42,6 +42,7 @@ function register(ctx) {
     if (vehicle.type === 'DRONE' || vehicle.type === 'VAN') {
       throw new Error('Drone ve transit araçlar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
     }
+    if (vehicle.type === 'TRUCK') assertTruckInReach(vehicle, source);
     if (productToTransfer.requiresCold && !vehicle.refrigerated) throw coldProductError(productToTransfer.name);
     if (vehicle.status !== 'Boşta') {
       if (isTruck(vehicle) && vehicle.status === 'Dinleniyor') {
@@ -215,6 +216,7 @@ function register(ctx) {
     if (vehicle.type === 'DRONE' || vehicle.type === 'VAN') {
       throw new Error('Drone ve transit araçlar depolar arası transferde kullanılamaz; yalnızca şehir içi müşteri teslimatı yapar.');
     }
+    if (vehicle.type === 'TRUCK') assertTruckInReach(vehicle, source);
     if (vehicle.status !== 'Boşta') {
       if (isTruck(vehicle) && vehicle.status === 'Dinleniyor') {
         throw Object.assign(new Error(`${vehicle.driverName || 'Sürücü'} günlük dinlenmede; kalan ${hoursText(vehicle.restRemainingH)} saat.`), { title: 'Sürücü dinlenmede' });
@@ -359,6 +361,22 @@ function register(ctx) {
       stops: legs.map(l => ({ warehouse: l.target.name, distanceKm: l.distanceKm })),
       ...(warning ? { warning } : {})
     };
+  }
+
+  function assertTruckInReach(vehicle, source) {
+    const coordinate = value => value === null || value === undefined || value === '' || typeof value === 'boolean'
+      ? null
+      : Number.isFinite(Number(value)) ? Number(value) : null;
+    const latitude = coordinate(vehicle.latitude);
+    const longitude = coordinate(vehicle.longitude);
+    const sourceLatitude = coordinate(source.latitude);
+    const sourceLongitude = coordinate(source.longitude);
+    if ([latitude, longitude, sourceLatitude, sourceLongitude].some(value => value === null)) return;
+    const distanceKm = calculateHaversineDistance(latitude, longitude, sourceLatitude, sourceLongitude);
+    if (distanceKm > TRUCK_REACH_KM) {
+      const rounded = Math.round(distanceKm);
+      throw new Error(`${vehicle.plate} plakalı araç kaynak depodan ${rounded} km uzakta; bu yük için yakındaki bir kamyon seçin.`);
+    }
   }
 
   // 10. TRANSFER BAŞLATMA (Uç Nokta - Depo Bazlı IDOR Korumalı)

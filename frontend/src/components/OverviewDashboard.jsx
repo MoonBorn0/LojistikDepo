@@ -5,7 +5,7 @@ import { Map as MapIcon, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
-import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES } from './ui';
+import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS } from './ui';
 import { CountUp, OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
@@ -322,7 +322,7 @@ export default function OverviewDashboard({ activeRoutes }) {
 
       <div className="overview-map-row">
         <div className="panel card-map" style={{ height: '460px', position: 'relative' }}>
-          <MapContainer center={[39.0, 35.2]} zoom={6} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
+          <MapContainer bounds={NETWORK_BOUNDS} zoomSnap={0.25} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
             <MapFocusController target={focusTarget} />
             {closures.map(c => <Circle key={c.id} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: cssVar('--crit'), fillOpacity: 0.2, weight: 1.5 }} />)}

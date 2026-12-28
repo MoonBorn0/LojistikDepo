@@ -2,6 +2,7 @@
 
 const { findDropIndex } = require('../vanPlan');
 const { initialDepotMinQuantity } = require('../lineHaulPlan');
+const { isZeroLeg } = require('../orderRules');
 
 function register(ctx) {
   const {
@@ -52,7 +53,8 @@ function register(ctx) {
       await ctx.incidents.resolveRescues(activeDeliveries);
       await updateColdChain(activeDeliveries);
 
-      for (const delivery of activeDeliveries.filter(d => d.status === 'Yolda')) {
+      const onRoad = activeDeliveries.filter(d => d.status === 'Yolda');
+      for (const delivery of onRoad) {
         if (!delivery.routeJson) continue;
         const coordinates = JSON.parse(delivery.routeJson);
         const truck = isTruck(delivery.vehicle);
@@ -467,6 +469,11 @@ function register(ctx) {
             }
             const nextRoute = JSON.parse(nextLeg.routeJson).map(c => [c[1], c[0]]);
             io.emit('route_started', { vehicleId: delivery.vehicle.id, route: nextRoute, isFlight: nextLeg.isFlight, isVan: van });
+            // Aynı kapıya bırakılan sıradaki paket yol gerektirmez: aynı tikte teslim edilir (1440x'te bir tik 24 dakikadır)
+            if (road && Number(nextLeg.distanceKm) === 0 && isZeroLeg(nextLeg)) {
+              const vehicle = await prisma.vehicle.findUnique({ where: { id: delivery.vehicle.id } });
+              if (vehicle && !vehicle.restType) onRoad.push({ ...nextLeg, status: 'Yolda', vehicle });
+            }
           } else {
             const doneMessage = delivery.vehicle.type === 'DRONE'
               ? `🚁 ${delivery.vehicle.plate} görevini tamamlayıp ${delivery.warehouse.name} deposuna döndü.`

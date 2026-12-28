@@ -109,6 +109,46 @@ const CITY_FLEET = [
       { name: 'Konyaaltı Mağazası', address: 'Atatürk Bulvarı No:48, Konyaaltı / Antalya', latitude: 36.8700, longitude: 30.6400, demand: 200, windowStart: 720, windowEnd: 900 },
       { name: 'Kepez Dağıtım Noktası', address: 'Gazi Bulvarı No:77, Kepez / Antalya', latitude: 36.9300, longitude: 30.6900, demand: 360, windowStart: 600, windowEnd: 1020 }
     ]
+  },
+  {
+    city: 'Sumqayıt',
+    plateCode: '50',
+    hub: { name: 'Sumqayıt Dağıtım Merkezi', latitude: 40.56358, longitude: 49.71247 },
+    depotDrones: 1,
+    hubDrones: 1,
+    depot: {
+      name: 'Bakü Hazar Depo',
+      latitude: 40.4093,
+      longitude: 49.8671,
+      fixedCost: 20000,
+      capacity: 14000,
+      rackPrefix: 'BAK',
+      trucks: [
+        { plate: '10-LJ-214', driverName: 'Elvin Məmmədov', refrigerated: true },
+        { plate: '10-LJ-326', driverName: 'Rəşad Əliyev', refrigerated: false }
+      ],
+      products: [
+        { name: 'Gamer Laptop', sku: 'LPT-001', quantity: 900, minQuantity: 500, unitPrice: 45000, category: 'Elektronik', weight: 2.5, volume: 0.02, abcClass: 'A', requiresCold: false, rackIndex: 0 },
+        { name: 'RTX 4090 Ekran Kartı', sku: 'GPU-009', quantity: 800, minQuantity: 400, unitPrice: 95000, category: 'Elektronik', weight: 1.8, volume: 0.015, abcClass: 'A', requiresCold: false, rackIndex: 1 },
+        { name: 'Kavisli Monitör 34"', sku: 'MNT-001', quantity: 700, minQuantity: 350, unitPrice: 18000, category: 'Elektronik', weight: 6.5, volume: 0.08, abcClass: 'B', requiresCold: false, rackIndex: 4 },
+        { name: 'Mekanik Klavye RGB', sku: 'KBD-002', quantity: 1200, minQuantity: 600, unitPrice: 2500, category: 'Elektronik', weight: 1.1, volume: 0.008, abcClass: 'A', requiresCold: false, rackIndex: 2 },
+        { name: 'Termal Macun & Soğutma Kiti', sku: 'CLD-004', quantity: 700, minQuantity: 350, unitPrice: 450, category: 'Soğutma', weight: 0.3, volume: 0.002, abcClass: 'C', requiresCold: true, rackIndex: 12 },
+        { name: 'Otomotiv Sensör Modülü', sku: 'AUT-005', quantity: 800, minQuantity: 400, unitPrice: 1200, category: 'Otomotiv', weight: 0.8, volume: 0.005, abcClass: 'A', requiresCold: false, rackIndex: 3 },
+        { name: 'Endüstriyel Güç Kaynağı', sku: 'PWR-008', quantity: 600, minQuantity: 300, unitPrice: 8500, category: 'Endüstriyel', weight: 3.2, volume: 0.03, abcClass: 'B', requiresCold: false, rackIndex: 5 }
+      ]
+    },
+    vans: [
+      { plate: '50-TR-101', driverName: 'Kamran Həsənov', refrigerated: true },
+      { plate: '50-TR-102', driverName: 'Tural Quliyev', refrigerated: false }
+    ],
+    customers: [
+      { name: 'Sumqayıt Bulvar Mağazası', address: 'Sahil Bulvarı No:12, Sumqayıt / Azerbaycan', latitude: 40.5900, longitude: 49.6900, demand: 240, windowStart: 540, windowEnd: 1080 },
+      { name: 'Corat Market', address: 'Corat Kasabası No:7, Sumqayıt / Azerbaycan', latitude: 40.5730, longitude: 49.7093, demand: 180, windowStart: 600, windowEnd: 1020 },
+      { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.6100, longitude: 49.6450, demand: 360, windowStart: 540, windowEnd: 1080 },
+      { name: 'Gençlik Mağazası', address: 'Fətəli Xan Xoyski Cad. No:14, Nərimanov / Bakü', latitude: 40.4003, longitude: 49.8520, demand: 270, windowStart: 720, windowEnd: 900 },
+      { name: 'Nizami Caddesi Mağazası', address: 'Nizami Cad. No:85, Səbail / Bakü', latitude: 40.3725, longitude: 49.8430, demand: 210, windowStart: 540, windowEnd: 1080 },
+      { name: 'Hatai Dağıtım Noktası', address: 'Xocalı Cad. No:37, Xətai / Bakü', latitude: 40.3830, longitude: 49.8730, demand: 320, windowStart: 600, windowEnd: 1020 }
+    ]
   }
 ];
 
@@ -135,127 +175,190 @@ function nextDronePlate(warehouseId, usedPlates) {
 }
 
 async function ensureCityFleet(prisma) {
-  const existingHubCount = await prisma.warehouse.count({ where: { isHub: true } });
-  if (existingHubCount > 0) return { skipped: true, createdCities: 0 };
-
-  const [mainDepots, existingVehicles, existingCustomers] = await Promise.all([
-    prisma.warehouse.findMany({ where: { isOpen: true, isHub: false }, orderBy: { id: 'asc' } }),
+  const [allWarehouses, existingVehicles, existingCustomers] = await Promise.all([
+    prisma.warehouse.findMany(),
     prisma.vehicle.findMany({ select: { id: true, plate: true, type: true, latitude: true, longitude: true, homeWarehouseId: true } }),
     prisma.customer.findMany({ select: { name: true } })
   ]);
-
-  const usedPlates = new Set(existingVehicles.map(v => v.plate));
-  const existingCustomerNames = new Set(existingCustomers.map(c => c.name));
-  const existingDrones = existingVehicles.filter(v => v.type === 'DRONE');
+  const hasExistingHubs = allWarehouses.some(warehouse => warehouse.isHub);
+  const eligibleEntries = CITY_FLEET.filter(entry => !hasExistingHubs || entry.depot);
+  const usedPlates = new Set(existingVehicles.map(vehicle => vehicle.plate));
+  const customerNames = new Set(existingCustomers.map(customer => customer.name));
   let createdCities = 0;
 
   for (const entry of CITY_FLEET) {
-    const mainDepot = mainDepots.find(w => w.name.startsWith(entry.city));
-    if (!mainDepot) continue;
-
-    const depotDronesExisting = existingDrones.filter(d =>
-      d.homeWarehouseId === mainDepot.id ||
-      (d.homeWarehouseId == null && haversineKm(d.latitude, d.longitude, mainDepot.latitude, mainDepot.longitude) <= 1)
-    );
+    let hub = allWarehouses.find(warehouse => warehouse.name === entry.hub.name && warehouse.isHub);
+    let mainDepot = entry.depot
+      ? allWarehouses.find(warehouse => warehouse.name === entry.depot.name)
+      : allWarehouses.find(warehouse => !warehouse.isHub && warehouse.isOpen !== false && warehouse.name.startsWith(entry.city));
+    if (hub) continue;
+    if (hasExistingHubs && !entry.depot) continue;
+    if (!entry.depot && !mainDepot) continue;
 
     await prisma.$transaction(async tx => {
-      const hub = await tx.warehouse.create({
-        data: {
-          name: entry.hub.name,
-          latitude: entry.hub.latitude,
-          longitude: entry.hub.longitude,
-          fixedCost: 0,
-          capacity: 0,
-          isOpen: true,
-          isHub: true
-        }
-      });
-
-      for (const van of entry.vans) {
-        if (usedPlates.has(van.plate)) continue;
-        usedPlates.add(van.plate);
-        await tx.vehicle.create({
-          data: {
-            plate: van.plate,
-            driverName: van.driverName,
-            type: 'VAN',
-            capacity: 1200,
-            emptyWeight: 2200,
-            tankCapacityL: 70,
-            fuelLiters: 70,
-            serviceIntervalKm: 15000,
-            refrigerated: Boolean(van.refrigerated),
-            status: 'Boşta',
-            latitude: hub.latitude,
-            longitude: hub.longitude,
-            homeWarehouseId: hub.id
-          }
-        });
+      if (entry.depot && !mainDepot) {
+        mainDepot = await createMainDepot(tx, entry.depot);
+        allWarehouses.push(mainDepot);
       }
-
-      for (const drone of depotDronesExisting) {
-        if (drone.homeWarehouseId == null) {
-          await tx.vehicle.update({ where: { id: drone.id }, data: { homeWarehouseId: mainDepot.id } });
-          drone.homeWarehouseId = mainDepot.id;
-        }
+      if (!hub) {
+        hub = await createHub(tx, entry.hub);
+        allWarehouses.push(hub);
       }
-
-      const missingDepotDrones = Math.max(0, entry.depotDrones - depotDronesExisting.length);
-      for (let i = 0; i < missingDepotDrones; i++) {
-        await tx.vehicle.create({
-          data: {
-            plate: nextDronePlate(mainDepot.id, usedPlates),
-            driverName: 'Otonom Drone',
-            type: 'DRONE',
-            capacity: 5.0,
-            emptyWeight: 15.0,
-            serviceIntervalKm: 300,
-            status: 'Boşta',
-            latitude: mainDepot.latitude,
-            longitude: mainDepot.longitude,
-            homeWarehouseId: mainDepot.id
-          }
-        });
-      }
-
-      for (let i = 0; i < entry.hubDrones; i++) {
-        await tx.vehicle.create({
-          data: {
-            plate: nextDronePlate(hub.id, usedPlates),
-            driverName: 'Otonom Drone',
-            type: 'DRONE',
-            capacity: 5.0,
-            emptyWeight: 15.0,
-            serviceIntervalKm: 300,
-            status: 'Boşta',
-            latitude: hub.latitude,
-            longitude: hub.longitude,
-            homeWarehouseId: hub.id
-          }
-        });
-      }
-
-      for (const customer of entry.customers) {
-        if (existingCustomerNames.has(customer.name)) continue;
-        existingCustomerNames.add(customer.name);
-        await tx.customer.create({
-          data: {
-            name: customer.name,
-            address: customer.address,
-            latitude: customer.latitude,
-            longitude: customer.longitude,
-            demand: customer.demand,
-            windowStart: customer.windowStart,
-            windowEnd: customer.windowEnd
-          }
-        });
-      }
-    });
-
+      await createCityVehicles(tx, entry, hub, mainDepot, existingVehicles, usedPlates);
+      await createCityCustomers(tx, entry.customers, customerNames);
+    }, { maxWait: 10000, timeout: 30000 });
     createdCities += 1;
   }
 
-  return { skipped: false, createdCities };
+  const everythingExists = eligibleEntries.every(entry => allWarehouses.some(warehouse =>
+    warehouse.isHub && warehouse.name === entry.hub.name
+  ));
+  return { skipped: createdCities === 0 && everythingExists, createdCities };
+}
+
+async function createMainDepot(tx, depot) {
+  const warehouse = await tx.warehouse.create({ data: {
+    name: depot.name,
+    latitude: depot.latitude,
+    longitude: depot.longitude,
+    fixedCost: depot.fixedCost,
+    capacity: depot.capacity,
+    isOpen: true,
+    isHub: false
+  } });
+  const zones = [];
+  for (const zone of [
+    { name: 'A Blok - Hızlı Dönen Ürünler (Kapıya Yakın)', type: 'FAST_MOVING' },
+    { name: 'B Blok - Standart Kuru Depolama', type: 'DRY_STORAGE' },
+    { name: 'C Blok - Soğuk Depolama & İklimlendirme', type: 'COLD_STORAGE', tempTarget: -18.0 }
+  ]) {
+    zones.push(await tx.zone.create({ data: { warehouseId: warehouse.id, ...zone } }));
+  }
+  const racks = [];
+  for (let corridor = 1; corridor <= 4; corridor++) {
+    for (let rackNum = 1; rackNum <= 4; rackNum++) {
+      const zone = corridor === 1 ? zones[0] : corridor === 4 ? zones[2] : zones[1];
+      racks.push(await tx.rack.create({ data: {
+        zoneId: zone.id,
+        code: `${depot.rackPrefix}-K${corridor}-B${rackNum}`,
+        posX: corridor * 4,
+        posY: rackNum * 3,
+        posZ: 1
+      } }));
+    }
+  }
+  for (const product of depot.products) {
+    await tx.product.create({ data: {
+      name: product.name,
+      sku: product.sku,
+      quantity: product.quantity,
+      minQuantity: product.minQuantity,
+      unitPrice: product.unitPrice,
+      category: product.category,
+      weight: product.weight,
+      volume: product.volume,
+      abcClass: product.abcClass,
+      requiresCold: product.requiresCold,
+      warehouseId: warehouse.id,
+      rackId: racks[product.rackIndex].id
+    } });
+  }
+  return warehouse;
+}
+
+async function createHub(tx, hubData) {
+  return tx.warehouse.create({ data: {
+    name: hubData.name,
+    latitude: hubData.latitude,
+    longitude: hubData.longitude,
+    fixedCost: 0,
+    capacity: 0,
+    isOpen: true,
+    isHub: true
+  } });
+}
+
+async function createCityVehicles(tx, entry, hub, mainDepot, existingVehicles, usedPlates) {
+  for (const van of entry.vans) {
+    if (usedPlates.has(van.plate)) continue;
+    usedPlates.add(van.plate);
+    await tx.vehicle.create({ data: {
+      plate: van.plate,
+      driverName: van.driverName,
+      type: 'VAN',
+      capacity: 1200,
+      emptyWeight: 2200,
+      tankCapacityL: 70,
+      fuelLiters: 70,
+      serviceIntervalKm: 15000,
+      refrigerated: Boolean(van.refrigerated),
+      status: 'Boşta',
+      latitude: hub.latitude,
+      longitude: hub.longitude,
+      homeWarehouseId: hub.id
+    } });
+  }
+  if (entry.depot) {
+    for (const truck of entry.depot.trucks) {
+      if (usedPlates.has(truck.plate)) continue;
+      usedPlates.add(truck.plate);
+      await tx.vehicle.create({ data: {
+        plate: truck.plate,
+        driverName: truck.driverName,
+        type: 'TRUCK',
+        capacity: 5000,
+        emptyWeight: 8000,
+        tankCapacityL: 600,
+        fuelLiters: 600,
+        serviceIntervalKm: 3000,
+        refrigerated: truck.refrigerated,
+        status: 'Boşta',
+        latitude: mainDepot.latitude,
+        longitude: mainDepot.longitude,
+        homeWarehouseId: mainDepot.id
+      } });
+    }
+  }
+  if (!mainDepot) return;
+  const existingDepotDrones = existingVehicles.filter(vehicle => vehicle.type === 'DRONE' && (
+    vehicle.homeWarehouseId === mainDepot.id ||
+    (vehicle.homeWarehouseId == null && haversineKm(vehicle.latitude, vehicle.longitude, mainDepot.latitude, mainDepot.longitude) <= 1)
+  ));
+  for (const drone of existingDepotDrones) {
+    if (drone.homeWarehouseId == null) {
+      await tx.vehicle.update({ where: { id: drone.id }, data: { homeWarehouseId: mainDepot.id } });
+      drone.homeWarehouseId = mainDepot.id;
+    }
+  }
+  for (let i = existingDepotDrones.length; i < entry.depotDrones; i++) {
+    await createDrone(tx, mainDepot, usedPlates);
+  }
+  for (let i = 0; i < entry.hubDrones; i++) {
+    await createDrone(tx, hub, usedPlates);
+  }
+}
+
+async function createDrone(tx, warehouse, usedPlates) {
+  await tx.vehicle.create({ data: {
+    plate: nextDronePlate(warehouse.id, usedPlates),
+    driverName: 'Otonom Drone',
+    type: 'DRONE',
+    capacity: 5.0,
+    emptyWeight: 15.0,
+    serviceIntervalKm: 300,
+    status: 'Boşta',
+    latitude: warehouse.latitude,
+    longitude: warehouse.longitude,
+    homeWarehouseId: warehouse.id
+  } });
+}
+
+async function createCityCustomers(tx, customers, customerNames) {
+  for (const customer of customers) {
+    if (customerNames.has(customer.name)) continue;
+    customerNames.add(customer.name);
+    await tx.customer.create({ data: customer });
+  }
 }
 
 module.exports = { CITY_FLEET, ensureCityFleet };

@@ -10,6 +10,8 @@ const {
   shouldDepartLineHaul,
   sortLineHaulGroups,
   pickLineHaulTruck,
+  trucksInReach,
+  farReturnTarget,
   routeDetourRatio,
   mergeOnTheWay
 } = require('../lineHaulPlan');
@@ -22,6 +24,29 @@ const ESKISEHIR_HUB = { id: 201, name: 'Eskişehir Dağıtım Merkezi', latitude
 const ANKARA_HUB = { id: 202, name: 'Ankara Dağıtım Merkezi', latitude: 39.9650, longitude: 32.8050, isHub: true };
 const IZMIR_HUB = { id: 203, name: 'İzmir Dağıtım Merkezi', latitude: 38.4620, longitude: 27.2150, isHub: true };
 const ISTANBUL_HUB = { id: 200, name: 'İstanbul Dağıtım Merkezi', latitude: 41.0600, longitude: 28.9870, isHub: true };
+const BAKU_DEPOT = { id: 8, name: 'Bakü Hazar Depo', latitude: 40.4093, longitude: 49.8671, isHub: false, isOpen: true };
+const ANKARA_DEPOT = { id: 4, name: 'Ankara Lojistik Üssü', latitude: 39.9334, longitude: 32.8597, isHub: false, isOpen: true };
+const IZMIR_DEPOT = { id: 5, name: 'İzmir Ege Depo', latitude: 38.4237, longitude: 27.1428, isHub: false, isOpen: true };
+const ANTALYA_DEPOT = { id: 7, name: 'Antalya Akdeniz Depo', latitude: 36.8969, longitude: 30.7133, isHub: false, isOpen: true };
+
+test('Kamyon erişimi ve uzaktaki kamyon için güvenli dönüş deposu', () => {
+  const source = { latitude: 39.9334, longitude: 32.8597 };
+  const reachable = { id: 1, latitude: 40.5, longitude: 33.0 };
+  const unreachable = { id: 2, latitude: 40.4093, longitude: 49.8671 };
+  const unknown = { id: 3, latitude: null, longitude: 30 };
+  assert.deepEqual(trucksInReach([reachable, unreachable, unknown], source).map(vehicle => vehicle.id), [1, 3]);
+  assert.deepEqual(trucksInReach([unreachable], { latitude: null, longitude: 0 }).map(vehicle => vehicle.id), [2]);
+
+  const depots = [ISTANBUL_SOURCE, ANKARA_DEPOT, IZMIR_DEPOT, ANTALYA_DEPOT, BAKU_DEPOT];
+  const turkishTruckInBaku = { latitude: BAKU_DEPOT.latitude, longitude: BAKU_DEPOT.longitude, homeWarehouseId: null };
+  const bakuTruckInBaku = { latitude: BAKU_DEPOT.latitude, longitude: BAKU_DEPOT.longitude, homeWarehouseId: BAKU_DEPOT.id };
+  const bakuTruckInIzmir = { latitude: IZMIR_DEPOT.latitude, longitude: IZMIR_DEPOT.longitude, homeWarehouseId: BAKU_DEPOT.id };
+  const turkishTruckInAntalya = { latitude: ANTALYA_DEPOT.latitude, longitude: ANTALYA_DEPOT.longitude, homeWarehouseId: null };
+  assert.equal(farReturnTarget(turkishTruckInBaku, depots, 1000).id, ANKARA_DEPOT.id);
+  assert.equal(farReturnTarget(bakuTruckInBaku, depots, 1000), null);
+  assert.equal(farReturnTarget(bakuTruckInIzmir, depots, 1000).id, BAKU_DEPOT.id);
+  assert.equal(farReturnTarget(turkishTruckInAntalya, depots, 1000), null);
+});
 
 test('Ana depo eşleştirmesi ve şehir bazlı 7 günlük talep hesabı', () => {
   const hubs = [ISTANBUL_HUB, ESKISEHIR_HUB, ANKARA_HUB, IZMIR_HUB];

@@ -24,7 +24,11 @@ function register(ctx) {
     ['Isparta', 37.76, 30.55], ['Burdur', 37.72, 30.29], ['Antalya', 36.9, 30.7], ['Konya', 37.87, 32.48], ['Aksaray', 38.37, 34.03],
     ['Kırşehir', 39.15, 34.17], ['Kırıkkale', 39.85, 33.51], ['Çorum', 40.55, 34.95], ['Yozgat', 39.82, 34.81], ['Kayseri', 38.73, 35.49],
     ['Niğde', 37.97, 34.68], ['Adana', 37.0, 35.32], ['Mersin', 36.81, 34.64], ['Samsun', 41.29, 36.33], ['Kastamonu', 41.38, 33.78],
-    ['Karabük', 41.2, 32.62], ['Zonguldak', 41.45, 31.79], ['Sivas', 39.75, 37.02], ['Gaziantep', 37.07, 37.38], ['Muğla', 37.22, 28.36]
+    ['Karabük', 41.2, 32.62], ['Zonguldak', 41.45, 31.79], ['Sivas', 39.75, 37.02], ['Gaziantep', 37.07, 37.38], ['Muğla', 37.22, 28.36],
+    ['Tokat', 40.3167, 36.55], ['Erzincan', 39.75, 39.5], ['Erzurum', 39.9, 41.27], ['Kars', 40.6, 43.1], ['Ardahan', 41.11, 42.7],
+    ['Artvin', 41.18, 41.82], ['Trabzon', 41.0, 39.72], ['Rize', 41.02, 40.52], ['Ordu', 40.98, 37.88], ['Giresun', 40.91, 38.39],
+    ['Batum', 41.64, 41.64], ['Tiflis', 41.6938, 44.8015], ['Rustavi', 41.55, 44.99], ['Gence', 40.68, 46.36], ['Yevlah', 40.62, 47.15],
+    ['Bakü', 40.4093, 49.8671], ['Sumqayıt', 40.56358, 49.71247]
   ];
   // "Bilecik'te", "İzmir'de", "Bolu'da": ünlü uyumu ve sert ünsüz benzeşmesi
   function locativeName(name) {

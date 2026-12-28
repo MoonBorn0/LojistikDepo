@@ -42,6 +42,61 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function coordinate(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function trucksInReach(vehicles, source, maxKm = 1000, distanceFn = haversineDistance) {
+  if (!Array.isArray(vehicles)) return [];
+  const sourceLat = coordinate(source?.latitude);
+  const sourceLon = coordinate(source?.longitude);
+  const limit = coordinate(maxKm);
+  return vehicles.filter(vehicle => {
+    const vehicleLat = coordinate(vehicle?.latitude);
+    const vehicleLon = coordinate(vehicle?.longitude);
+    if (sourceLat === null || sourceLon === null || vehicleLat === null || vehicleLon === null || limit === null) return true;
+    return distanceFn(vehicleLat, vehicleLon, sourceLat, sourceLon) <= limit;
+  });
+}
+
+function farReturnTarget(vehicle, depots, maxKm = 1000, distanceFn = haversineDistance) {
+  if (!vehicle || !Array.isArray(depots)) return null;
+  const openDepots = depots.filter(depot => depot && !depot.isHub && depot.isOpen !== false);
+  if (!openDepots.length) return null;
+  const home = openDepots.find(depot => depot.id === vehicle.homeWarehouseId);
+  const positionLat = coordinate(vehicle.latitude);
+  const positionLon = coordinate(vehicle.longitude);
+  const limit = coordinate(maxKm);
+  if (positionLat === null || positionLon === null || limit === null) return null;
+  if (home) {
+    const homeLat = coordinate(home.latitude);
+    const homeLon = coordinate(home.longitude);
+    if (homeLat === null || homeLon === null || distanceFn(positionLat, positionLon, homeLat, homeLon) <= limit) return null;
+    return home;
+  }
+
+  const base = [...openDepots].sort((a, b) => Number(a.id) - Number(b.id))[0];
+  const baseLat = coordinate(base.latitude);
+  const baseLon = coordinate(base.longitude);
+  if (baseLat === null || baseLon === null || distanceFn(positionLat, positionLon, baseLat, baseLon) <= limit) return null;
+  let nearest = null;
+  let nearestKm = Infinity;
+  for (const depot of openDepots) {
+    const lat = coordinate(depot.latitude);
+    const lon = coordinate(depot.longitude);
+    if (lat === null || lon === null) continue;
+    if (distanceFn(baseLat, baseLon, lat, lon) > limit) continue;
+    const km = distanceFn(positionLat, positionLon, lat, lon);
+    if (km < nearestKm) {
+      nearest = depot;
+      nearestKm = km;
+    }
+  }
+  return nearest;
+}
+
 function getNestedValue(container, key1, key2) {
   if (!container || key1 === null || key1 === undefined) return undefined;
   let inner;
@@ -772,6 +827,8 @@ function mergeOnTheWay({
 }
 
 module.exports = {
+  trucksInReach,
+  farReturnTarget,
   mainDepotForHub,
   buildHubMainDepots,
   computeCityDemand,

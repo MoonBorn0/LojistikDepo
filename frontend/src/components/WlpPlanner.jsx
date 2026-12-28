@@ -11,6 +11,7 @@ import {
   cssVar,
   warehouseIcon,
   MAP_TILES,
+  NETWORK_BOUNDS,
   stripEmoji
 } from './ui';
 import './planlama.css';
@@ -231,7 +232,7 @@ export default function WlpPlanner() {
 
       <div className="plan-map-layout">
         <div className="panel card-map plan-map-panel">
-          <MapContainer center={[39.3, 33.0]} zoom={6} attributionControl={false}>
+          <MapContainer bounds={NETWORK_BOUNDS} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
 
             {displayedWarehouses.map((w) => {

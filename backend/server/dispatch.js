@@ -10,6 +10,8 @@ const {
   shouldDepartLineHaul,
   sortLineHaulGroups,
   pickLineHaulTruck,
+  trucksInReach,
+  farReturnTarget,
   mergeOnTheWay
 } = require('../lineHaulPlan');
 
@@ -24,6 +26,7 @@ function register(ctx) {
     DAILY_REPORT_FUEL_PRICE_PER_LITER, TRUCK_GROUP_WAIT_SIM_H, VEHICLE_SPEED_KMH,
     LINE_HAUL_FILL_CAPACITY_RATIO, LINE_HAUL_FILL_CITY_MAX_SHARE, LINE_HAUL_FILL_MIN_UNITS,
     LINE_HAUL_FILL_DEMAND_WINDOW_DAYS, LINE_HAUL_MERGE_MAX_DETOUR_RATIO, LINE_HAUL_MERGE_MAX_HUBS,
+    TRUCK_REACH_KM,
     calculateHaversineDistance, simNow, formatSimTime, simStampLabel, simMinuteOfDay, isDeliveryHour,
     deliveryWindow, promiseFor, windowText, customerNotification, plannedWindowArrival,
     getDroneWeather, computeDroneRoute, droneBatteryReservations, getDroneBattery,
@@ -38,6 +41,7 @@ function register(ctx) {
   });
 
   const droneLaunchReasons = new Map();
+  const farTruckFirstSeen = new Map();
 
   function truckOrderItems(order) {
     try { return JSON.parse(order.itemsJson || '[]'); } catch { return []; }
@@ -111,10 +115,10 @@ function register(ctx) {
   }
 
   // Son duraktan en yakın açık ana depoya boş dönüş etabı açar. Dönüş yakıta, mesafeye ve sürücü süresine sayılır.
-  async function startTruckReturn(vehicle, from) {
+  async function startTruckReturn(vehicle, from, requestedTarget = null) {
     try {
       const warehouses = await prisma.warehouse.findMany({ where: { isOpen: true, isHub: false } });
-      const target = warehouses
+      const target = requestedTarget || warehouses
         .map(w => ({ w, km: calculateHaversineDistance(from.latitude, from.longitude, w.latitude, w.longitude) }))
         .sort((a, b) => a.km - b.km)[0]?.w;
       if (!target) throw new Error('Açık depo yok.');
@@ -132,6 +136,40 @@ function register(ctx) {
       await prisma.vehicle.updateMany({ where: { id: vehicle.id, status: 'Transferde' }, data: { status: vehicle.maintenanceAfterTrip ? 'Bakımda' : 'Boşta', maintenanceRemainingH: vehicle.maintenanceAfterTrip ? BREAKDOWN_REPAIR_H : 0, maintenanceAfterTrip: false } });
       return null;
     }
+  }
+
+  async function returnFarTrucks(depots) {
+    const nowMs = simNow().getTime();
+    const idle = await prisma.vehicle.findMany({
+      where: { type: 'TRUCK', status: 'Boşta', restType: null, maintenanceRemainingH: 0 }
+    });
+    const idleIds = new Set(idle.map(vehicle => vehicle.id));
+    for (const vehicleId of farTruckFirstSeen.keys()) {
+      if (!idleIds.has(vehicleId)) farTruckFirstSeen.delete(vehicleId);
+    }
+
+    for (const vehicle of idle) {
+      const target = farReturnTarget(vehicle, depots, TRUCK_REACH_KM, calculateHaversineDistance);
+      if (!target) {
+        farTruckFirstSeen.delete(vehicle.id);
+        continue;
+      }
+      const firstSeenAt = farTruckFirstSeen.get(vehicle.id);
+      if (firstSeenAt === undefined) {
+        farTruckFirstSeen.set(vehicle.id, nowMs);
+        continue;
+      }
+      if (nowMs - firstSeenAt < 3 * 3600000) continue;
+
+      farTruckFirstSeen.delete(vehicle.id);
+      const claim = await prisma.vehicle.updateMany({
+        where: { id: vehicle.id, status: 'Boşta', restType: null, maintenanceRemainingH: 0 },
+        data: { status: 'Transferde' }
+      });
+      if (!claim.count) continue;
+      return Boolean(await startTruckReturn(vehicle, vehicle, target));
+    }
+    return false;
   }
 
   async function receiveVehicleReturns(vehicleId, warehouse) {
@@ -196,7 +234,8 @@ function register(ctx) {
   }
 
   function pickBestTruck(vehicles, source, group) {
-    const eligible = vehicles.filter(vehicle => group.some(order => Number(order.totalWeight || 0) <= Number(vehicle.capacity || 5000)));
+    const eligible = trucksInReach(vehicles, source, TRUCK_REACH_KM, calculateHaversineDistance)
+      .filter(vehicle => group.some(order => Number(order.totalWeight || 0) <= Number(vehicle.capacity || 5000)));
     if (!eligible.length) return null;
     return eligible.sort((a, b) => {
       const aRemaining = DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0);
@@ -285,12 +324,13 @@ function register(ctx) {
     const idle = roundContext?.idleTruckPool
       ? roundContext.idleTruckPool
       : await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
-    let vehicles = idle;
+    const reachableIdle = trucksInReach(idle, source, TRUCK_REACH_KM, calculateHaversineDistance);
+    let vehicles = reachableIdle;
     let activeGroup = group;
     if (activeGroup.some(orderRequiresCold)) {
-      vehicles = idle.filter(vehicle => vehicle.refrigerated);
+      vehicles = reachableIdle.filter(vehicle => vehicle.refrigerated);
       if (!vehicles.length) {
-        vehicles = idle;
+        vehicles = reachableIdle;
         activeGroup = activeGroup.filter(order => !orderRequiresCold(order));
       }
     }
@@ -310,7 +350,7 @@ function register(ctx) {
     const shouldDepart = shouldDepartLineHaul({
       orders: activeGroup,
       now: simNow(),
-      idleTrucks: roundContext ? roundContext.idleTrucks : idle.length,
+      idleTrucks: roundContext ? Math.min(roundContext.idleTrucks, reachableIdle.length) : reachableIdle.length,
       waitingGroups: roundContext ? roundContext.waitingGroups : 1,
       capacityKg,
       distanceFn: calculateHaversineDistance
@@ -624,11 +664,12 @@ function register(ctx) {
     const oldestAge = simNow().getTime() - new Date(group[0].simAt || group[0].createdAt).getTime();
     if (group.length < 3 && oldestAge < TRUCK_GROUP_WAIT_SIM_H * 3600000) return;
     const idle = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
-    let vehicles = idle;
+    const reachableIdle = trucksInReach(idle, source, TRUCK_REACH_KM, calculateHaversineDistance);
+    let vehicles = reachableIdle;
     let activeGroup = group;
     if (activeGroup.some(orderRequiresCold)) {
-      vehicles = idle.filter(vehicle => vehicle.refrigerated);
-      if (!vehicles.length) { vehicles = idle; activeGroup = activeGroup.filter(order => !orderRequiresCold(order)); }
+      vehicles = reachableIdle.filter(vehicle => vehicle.refrigerated);
+      if (!vehicles.length) { vehicles = reachableIdle; activeGroup = activeGroup.filter(order => !orderRequiresCold(order)); }
     }
     if (!activeGroup.length) return;
     const vehicle = pickBestTruck(vehicles, source, activeGroup);
@@ -719,6 +760,7 @@ function register(ctx) {
 
       const hubs = allWarehouses.filter(w => w.isHub);
       const depots = allWarehouses.filter(w => !w.isHub);
+      await returnFarTrucks(depots);
       const warehouseById = new Map(depots.map(w => [w.id, w]));
 
       const returnCustomers = pendingReturns.length
@@ -810,11 +852,11 @@ function register(ctx) {
       if (lineHaulTrips.length) {
         const idleTruckPool = await prisma.vehicle.findMany({ where: { type: 'TRUCK', status: 'Boşta', restType: null } });
         let idleTrucks = idleTruckPool.length;
-        const waitingGroups = lineHaulTrips.length;
         const stockFillContext = idleTrucks > 0 ? await loadStockFillContext(hubs, depots) : null;
         const dispatchedOrderIds = new Set();
 
-        for (const [sourceId, cluster] of lineHaulTrips) {
+        for (let tripIndex = 0; tripIndex < lineHaulTrips.length; tripIndex++) {
+          const [sourceId, cluster] = lineHaulTrips[tripIndex];
           if (idleTrucks <= 0) break;
           const remainingCluster = cluster.filter(order => !dispatchedOrderIds.has(order.id));
           if (!remainingCluster.length) continue;
@@ -822,9 +864,12 @@ function register(ctx) {
           const sameSourceWaiting = (hubGroups.get(sourceId) || []).filter(
             order => !dispatchedOrderIds.has(order.id) && !clusterIds.has(order.id)
           );
+          const waitingReachableGroups = lineHaulTrips.slice(tripIndex).filter(([candidateSourceId]) =>
+            trucksInReach(idleTruckPool, warehouseById.get(candidateSourceId), TRUCK_REACH_KM, calculateHaversineDistance).length > 0
+          ).length;
           const result = await dispatchLineHaulGroup(warehouseById.get(sourceId), remainingCluster, {
             idleTrucks,
-            waitingGroups,
+            waitingGroups: waitingReachableGroups,
             idleTruckPool,
             sameSourceWaiting,
             stockFillContext

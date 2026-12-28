@@ -3,12 +3,13 @@
 const { pickNearestSource, demandWindow } = require('../orderRules');
 const { stockTargets } = require('../replenishment');
 const { scaledAutoSaleIntervalMin } = require('../vanPlan');
+const { trucksInReach } = require('../lineHaulPlan');
 const { sendProblem, receivePurchaseOrder } = require('../enterpriseRoutes');
 
 function register(ctx) {
   const {
     app, prisma, io, AI_SERVICE_URL, DRONE_MAX_PAYLOAD_KG, DRONE_MAX_RANGE_KM, DRIVER_MAX_DAILY_H,
-    TRUCK_AVG_SPEED_KMH, AUTO_SALE_EVERY_SIM_MIN, calculateHaversineDistance, isTruck, authenticateToken,
+    TRUCK_AVG_SPEED_KMH, TRUCK_REACH_KM, AUTO_SALE_EVERY_SIM_MIN, calculateHaversineDistance, isTruck, authenticateToken,
     authorizeAdmin, simNow, isDeliveryHour, promiseFor, customerNotification, orderRequiresCold,
     executeTransfer, executeMultiStopTransfer, truckOrderItems, orderSourceId, isDroneSuitableFrom,
     hasSpareTruck, dispatchTruckDeliveries, tryLaunchDroneDelivery, tryLaunchHubDelivery
@@ -55,8 +56,11 @@ function register(ctx) {
           const from = index === 0 ? source : stopWarehouses[index - 1];
           return hours + calculateHaversineDistance(from.latitude, from.longitude, warehouse.latitude, warehouse.longitude) / TRUCK_AVG_SPEED_KMH;
         }, 0);
-        idleTrucks.sort((a, b) => Number((DRIVER_MAX_DAILY_H - Number(b.drivingHours || 0)) >= estimatedTripHours) - Number((DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0)) >= estimatedTripHours) || Number(b.drivingHours || 0) - Number(a.drivingHours || 0));
-        const vehicle = idleTrucks.shift();
+        const reachableTrucks = trucksInReach(idleTrucks, source, TRUCK_REACH_KM, calculateHaversineDistance);
+        if (!reachableTrucks.length) continue;
+        reachableTrucks.sort((a, b) => Number((DRIVER_MAX_DAILY_H - Number(b.drivingHours || 0)) >= estimatedTripHours) - Number((DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0)) >= estimatedTripHours) || Number(b.drivingHours || 0) - Number(a.drivingHours || 0));
+        const vehicle = reachableTrucks[0];
+        idleTrucks.splice(idleTrucks.findIndex(truck => truck.id === vehicle.id), 1);
         try {
           await executeMultiStopTransfer({
             fromWarehouseId: source.id,
@@ -380,7 +384,9 @@ function register(ctx) {
           // Soğuk zincir kaynak ürüne göre belirlenir (hedef depodaki kayıt eski olabilir)
           const needsCold = sourceProduct.requiresCold || p.requiresCold;
           const estimatedTripHours = calculateHaversineDistance(sourceWh.latitude, sourceWh.longitude, targetWh.latitude, targetWh.longitude) / TRUCK_AVG_SPEED_KMH;
-          const idleVehicle = vehicles
+          const reachableVehicles = trucksInReach(vehicles, sourceWh, TRUCK_REACH_KM, calculateHaversineDistance);
+          if (!reachableVehicles.length) continue;
+          const idleVehicle = reachableVehicles
             .filter(v => isTruck(v) && v.status === 'Boşta' && (!needsCold || v.refrigerated))
             .sort((a, b) => {
               const aRemaining = DRIVER_MAX_DAILY_H - Number(a.drivingHours || 0);

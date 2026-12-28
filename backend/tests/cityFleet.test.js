@@ -19,7 +19,8 @@ const MAIN_DEPOTS = {
   'Ankara': { latitude: 39.9334, longitude: 32.8597 },
   'İzmir': { latitude: 38.4237, longitude: 27.1428 },
   'Eskişehir': { latitude: 39.7667, longitude: 30.5256 },
-  'Antalya': { latitude: 36.8969, longitude: 30.7133 }
+  'Antalya': { latitude: 36.8969, longitude: 30.7133 },
+  'Sumqayıt': { latitude: 40.4093, longitude: 49.8671 }
 };
 
 const SEED_CUSTOMERS = [
@@ -34,8 +35,8 @@ const SEED_CUSTOMERS = [
   { city: 'Antalya', name: 'Antalya Muratpaşa Şubesi', latitude: 36.8841, longitude: 30.7056 }
 ];
 
-test('CITY_FLEET 7 şehri, doğru transit/drone sayılarını, benzersiz plakaları ve 15 km içi müşterileri içerir', () => {
-  assert.equal(CITY_FLEET.length, 7);
+test('CITY_FLEET 8 şehri, doğru transit/drone sayılarını, benzersiz plakaları ve 15 km içi müşterileri içerir', () => {
+  assert.equal(CITY_FLEET.length, 8);
 
   const plates = new Set();
   const customerNames = new Set();
@@ -52,6 +53,25 @@ test('CITY_FLEET 7 şehri, doğru transit/drone sayılarını, benzersiz plakala
       assert.equal(entry.depotDrones, 2);
       assert.equal(entry.hubDrones, 2);
       assert.equal(entry.customers.length, 0);
+    } else if (entry.city === 'Sumqayıt') {
+      assert.equal(entry.vans.length, 2);
+      assert.equal(entry.vans.filter(v => v.refrigerated).length, 1);
+      assert.equal(entry.depotDrones, 1);
+      assert.equal(entry.hubDrones, 1);
+      assert.equal(entry.customers.length, 6);
+      assert.deepEqual(entry.hub, { name: 'Sumqayıt Dağıtım Merkezi', latitude: 40.56358, longitude: 49.71247 });
+      assert.deepEqual(
+        { name: entry.depot.name, latitude: entry.depot.latitude, longitude: entry.depot.longitude },
+        { name: 'Bakü Hazar Depo', latitude: 40.4093, longitude: 49.8671 }
+      );
+      assert.equal(entry.depot.products.length, 7);
+      assert.deepEqual(
+        entry.depot.products.map(product => [product.sku, product.quantity, product.minQuantity]),
+        [['LPT-001', 900, 500], ['GPU-009', 800, 400], ['MNT-001', 700, 350], ['KBD-002', 1200, 600], ['CLD-004', 700, 350], ['AUT-005', 800, 400], ['PWR-008', 600, 300]]
+      );
+      assert.deepEqual(entry.depot.products.map(product => [product.sku, product.rackIndex]), [
+        ['LPT-001', 0], ['GPU-009', 1], ['MNT-001', 4], ['KBD-002', 2], ['CLD-004', 12], ['AUT-005', 3], ['PWR-008', 5]
+      ]);
     } else {
       assert.equal(entry.vans.length, 2);
       assert.equal(entry.vans[0].refrigerated, true);
@@ -62,7 +82,7 @@ test('CITY_FLEET 7 şehri, doğru transit/drone sayılarını, benzersiz plakala
     }
 
     for (const van of entry.vans) {
-      assert.ok(van.plate.startsWith(`${entry.plateCode} `), `Plaka il kodu hatalı: ${van.plate}`);
+      assert.ok(van.plate.startsWith(entry.city === 'Sumqayıt' ? `${entry.plateCode}-` : `${entry.plateCode} `), `Plaka il kodu hatalı: ${van.plate}`);
       assert.equal(plates.has(van.plate), false, `Tekrarlayan plaka: ${van.plate}`);
       plates.add(van.plate);
       assert.ok(van.driverName && van.driverName.trim().length > 0);
@@ -80,7 +100,7 @@ test('CITY_FLEET 7 şehri, doğru transit/drone sayılarını, benzersiz plakala
     }
   }
 
-  assert.equal(totalNewCustomers, 18);
+  assert.equal(totalNewCustomers, 24);
 
   for (const c of SEED_CUSTOMERS) {
     const entry = CITY_FLEET.find(e => e.city === c.city);
@@ -91,10 +111,10 @@ test('CITY_FLEET 7 şehri, doğru transit/drone sayılarını, benzersiz plakala
   }
 });
 
-test('ensureCityFleet merkez yokken filoyu kurar, merkez varken tekrar çalışmaz', async () => {
+test('mevcut 7 hub varken yalnızca Sumqayıt filosunu kurar ve ikinci çağrıda kayıt eklemez', async () => {
   let nextWhId = 10;
   let nextVehId = 100;
-  const warehouses = Object.entries(MAIN_DEPOTS).map(([city, coords], idx) => ({
+  const warehouses = Object.entries(MAIN_DEPOTS).filter(([city]) => city !== 'Sumqayıt').map(([city, coords], idx) => ({
     id: idx + 1,
     name: `${city} Depo`,
     latitude: coords.latitude,
@@ -102,21 +122,49 @@ test('ensureCityFleet merkez yokken filoyu kurar, merkez varken tekrar çalışm
     isOpen: true,
     isHub: false
   }));
-  const vehicles = warehouses.map(w => ({
+  for (const entry of CITY_FLEET.filter(city => city.city !== 'Sumqayıt')) {
+    warehouses.push({
+      id: nextWhId++,
+      name: entry.hub.name,
+      latitude: entry.hub.latitude,
+      longitude: entry.hub.longitude,
+      isOpen: true,
+      isHub: true
+    });
+  }
+  const vehicles = warehouses.filter(w => !w.isHub).map(w => ({
     id: nextVehId++,
     plate: `IHA-${w.id}-01`,
     type: 'DRONE',
     latitude: w.latitude,
     longitude: w.longitude,
-    homeWarehouseId: null
+    homeWarehouseId: w.id
   }));
-  const customers = [];
+  for (const entry of CITY_FLEET.filter(city => city.city !== 'Sumqayıt')) {
+    for (const van of entry.vans) {
+      vehicles.push({ id: nextVehId++, plate: van.plate, type: 'VAN', driverName: van.driverName, refrigerated: van.refrigerated });
+    }
+  }
+  const customers = CITY_FLEET.filter(city => city.city !== 'Sumqayıt').flatMap(entry => entry.customers.map(customer => ({ name: customer.name })));
+  const zones = [];
+  const racks = [];
+  const products = [];
+  const transactions = [];
 
   const mockPrisma = {
     warehouse: {
       count: async ({ where }) => warehouses.filter(w => Boolean(w.isHub) === Boolean(where?.isHub)).length,
-      findMany: async ({ where }) => warehouses.filter(w => (where?.isOpen == null || w.isOpen === where.isOpen) && (where?.isHub == null || w.isHub === where.isHub)),
+      findMany: async ({ where } = {}) => warehouses.filter(w => (where?.isOpen == null || w.isOpen === where.isOpen) && (where?.isHub == null || w.isHub === where.isHub)),
       create: async ({ data }) => { const row = { id: nextWhId++, ...data }; warehouses.push(row); return row; }
+    },
+    zone: {
+      create: async ({ data }) => { const row = { id: zones.length + 1, ...data }; zones.push(row); return row; }
+    },
+    rack: {
+      create: async ({ data }) => { const row = { id: racks.length + 1, ...data }; racks.push(row); return row; }
+    },
+    product: {
+      create: async ({ data }) => { const row = { id: products.length + 1, ...data }; products.push(row); return row; }
     },
     vehicle: {
       findMany: async () => vehicles,
@@ -127,20 +175,36 @@ test('ensureCityFleet merkez yokken filoyu kurar, merkez varken tekrar çalışm
       findMany: async () => customers,
       create: async ({ data }) => { const row = { id: customers.length + 1, ...data }; customers.push(row); return row; }
     },
-    $transaction: async (fn) => fn(mockPrisma)
+    $transaction: async (fn, options) => { transactions.push(options); return fn(mockPrisma); }
   };
 
   const first = await ensureCityFleet(mockPrisma);
   assert.equal(first.skipped, false);
-  assert.equal(first.createdCities, 7);
-  assert.equal(warehouses.filter(w => w.isHub).length, 7);
-  assert.equal(vehicles.filter(v => v.type === 'VAN').length, 15);
-  assert.equal(vehicles.filter(v => v.type === 'DRONE').length, 16);
+  assert.equal(first.createdCities, 1);
+  assert.equal(warehouses.filter(w => w.isHub).length, 8);
+  assert.equal(warehouses.find(w => w.name === 'Bakü Hazar Depo').isHub, false);
+  assert.equal(zones.length, 3);
+  assert.equal(racks.length, 16);
+  assert.equal(products.length, 7);
+  assert.equal(vehicles.filter(v => v.type === 'TRUCK').length, 2);
+  assert.equal(vehicles.filter(v => v.type === 'VAN').length, 17);
+  assert.equal(vehicles.filter(v => v.type === 'DRONE').length, 9);
+  assert.equal(vehicles.filter(v => v.type === 'VAN' && v.plate.startsWith('50-TR-')).length, 2);
+  assert.equal(vehicles.filter(v => v.type === 'DRONE' && [warehouses.find(w => w.name === 'Bakü Hazar Depo').id, warehouses.find(w => w.name === 'Sumqayıt Dağıtım Merkezi').id].includes(v.homeWarehouseId)).length, 2);
   assert.equal(new Set(vehicles.map(v => v.plate)).size, vehicles.length);
-  assert.equal(customers.length, 18);
+  assert.equal(customers.length, 24);
   assert.ok(vehicles.filter(v => v.type === 'DRONE').every(d => d.homeWarehouseId != null));
+  assert.ok(vehicles.filter(v => v.type === 'TRUCK').every(v => v.homeWarehouseId === warehouses.find(w => w.name === 'Bakü Hazar Depo').id));
+  assert.ok(vehicles.filter(v => v.type === 'TRUCK').every(v => v.status === 'Boşta' && v.latitude === 40.4093 && v.longitude === 49.8671));
+  assert.equal(transactions.length, 1);
+  assert.ok(transactions.every(options => options.timeout === 30000));
 
   const second = await ensureCityFleet(mockPrisma);
   assert.equal(second.skipped, true);
-  assert.equal(warehouses.filter(w => w.isHub).length, 7);
+  assert.equal(second.createdCities, 0);
+  assert.equal(warehouses.filter(w => w.isHub).length, 8);
+  assert.equal(zones.length, 3);
+  assert.equal(racks.length, 16);
+  assert.equal(products.length, 7);
+  assert.equal(vehicles.length, 7 + 15 + 2 + 2 + 2);
 });

@@ -117,9 +117,15 @@ function register(ctx) {
       }
     }
 
+    const crossesGeorgia = hasCoords && ((Number(source.longitude) > 44.5 && Number(target.longitude) < 44.5) ||
+      (Number(source.longitude) < 44.5 && Number(target.longitude) > 44.5));
+    const via = { latitude: 41.6938, longitude: 44.8015 };
+    const routePoints = crossesGeorgia ? [source, via, target] : [source, target];
+
     // 2. Canlı OSRM sorgusu (12 saniye timeout, User-Agent header ile)
     try {
-      const osrmUrl = `http://router.project-osrm.org/route/v1/driving/${source.longitude},${source.latitude};${target.longitude},${target.latitude}?geometries=geojson&overview=full`;
+      const pointPath = routePoints.map(point => `${point.longitude},${point.latitude}`).join(';');
+      const osrmUrl = `http://router.project-osrm.org/route/v1/driving/${pointPath}?geometries=geojson&overview=full`;
       const osrmRes = await fetch(osrmUrl, {
         signal: AbortSignal.timeout(12000),
         headers: { 'User-Agent': 'LojistikDepo/2.0 (Logistics System)' }
@@ -154,8 +160,13 @@ function register(ctx) {
 
     // 3. Yedek Çözüm
     const fallbackKm = Number.isFinite(directKm) ? directKm : calculateHaversineDistance(source.latitude, source.longitude, target.latitude, target.longitude);
-    const distanceKm = (fallbackKm * 1.25).toFixed(2);
-    const coordinates = interpolateCoordinates(source, target, 150);
+    const distanceKm = (crossesGeorgia
+      ? (calculateHaversineDistance(source.latitude, source.longitude, via.latitude, via.longitude) +
+        calculateHaversineDistance(via.latitude, via.longitude, target.latitude, target.longitude)) * 1.25
+      : fallbackKm * 1.25).toFixed(2);
+    const coordinates = crossesGeorgia
+      ? [...interpolateCoordinates(source, via, 75), ...interpolateCoordinates(via, target, 75).slice(1)]
+      : interpolateCoordinates(source, target, 150);
     return { coordinates, distanceKm };
   }
 
@@ -169,9 +180,10 @@ function register(ctx) {
     { id: 2, name: 'Sabiha Gökçen', latitude: 40.898, longitude: 29.309, radiusKm: 4, createdAt: new Date().toISOString() },
     { id: 3, name: 'Esenboğa', latitude: 40.128, longitude: 32.995, radiusKm: 4, createdAt: new Date().toISOString() },
     { id: 4, name: 'Adnan Menderes', latitude: 38.292, longitude: 27.157, radiusKm: 4, createdAt: new Date().toISOString() },
-    { id: 5, name: 'Antalya Havalimanı', latitude: 36.898, longitude: 30.800, radiusKm: 4, createdAt: new Date().toISOString() }
+    { id: 5, name: 'Antalya Havalimanı', latitude: 36.898, longitude: 30.800, radiusKm: 4, createdAt: new Date().toISOString() },
+    { id: 6, name: 'Haydar Aliyev Havalimanı', latitude: 40.467, longitude: 50.047, radiusKm: 4, createdAt: new Date().toISOString() }
   ];
-  let nextNoFlyZoneId = 6;
+  let nextNoFlyZoneId = 7;
 
   function computeDroneRoute(from, to) {
     const blocked = noFlyZones.find(zone => pointInNoFlyZone(from, zone) || pointInNoFlyZone(to, zone) || segmentHitsCircle(from, to, zone));

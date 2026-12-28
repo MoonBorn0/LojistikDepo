@@ -255,7 +255,7 @@ function computePromise({ customer, channel, at, isIntercity = false, distanceKm
 
   if (isIntercity && channel !== 'DRONE') {
     const km = Math.max(0, toFiniteNumber(distanceKm) ?? 0);
-    const restH = (km / 70) > 9 ? 11 : 0;
+    const restH = km <= 1260 ? ((km / 70) > 9 ? 11 : 0) : 11 * Math.floor(km / 70 / 9);
     const readyMs = atMs + (2 + km / 55 + restH + 1) * HOUR_MS;
     const readyDayIdx = Math.floor((readyMs + TR_OFFSET_MS) / DAY_MS);
     const readyMidnightUtc = readyDayIdx * DAY_MS - TR_OFFSET_MS;

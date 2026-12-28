@@ -68,7 +68,7 @@ export default function LoginView({ loginForm, setLoginForm, handleLogin }) {
       </section>
       <div className="login-caption">
         <h2>Kamyon, uçak ve drone tek ekranda</h2>
-        <p>Yedi ildeki depolar, aradaki seferler ve şehir içi teslimatlar canlı izlenir.</p>
+        <p>Türkiye ve Azerbaycan'daki depolar, aradaki seferler ve şehir içi teslimatlar canlı izlenir.</p>
       </div>
     </main>
   );

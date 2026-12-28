@@ -186,6 +186,19 @@ test('Şehirler arası söz verilen zaman hazır olma, 11 saat dinlenme ve en az
   );
 });
 
+test('Uzun şehirler arası sözler her tam dokuz sürüş saati için 11 saat dinlenme ekler', () => {
+  const customer = { windowStart: 540, windowEnd: 1080 };
+  const at = tr('2026-05-10', '10:00');
+  assert.equal(
+    computePromise({ customer, channel: 'TRUCK', at, isIntercity: true, distanceKm: 700 }).toISOString(),
+    tr('2026-05-11', '18:00').toISOString()
+  );
+  assert.equal(
+    computePromise({ customer, channel: 'TRUCK', at, isIntercity: true, distanceKm: 1800 }).toISOString(),
+    tr('2026-05-13', '18:00').toISOString()
+  );
+});
+
 test('Otomatik sipariş aralığı müşteri sayısıyla ölçeklenir ve 3 dakikanın altına inmez', () => {
   assert.equal(scaledAutoSaleIntervalMin(9, 15), 15);
   assert.equal(scaledAutoSaleIntervalMin(27, 15), 5);
