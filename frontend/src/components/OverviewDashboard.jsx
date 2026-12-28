@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap } from 'react-leaflet';
-import { Map as MapIcon, Truck } from 'lucide-react';
+import { Map as MapIcon, Truck, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import { PageHeader, EmptyState, Plate, Mode, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS } from './ui';
-import { CountUp, OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
+import { OtifGauge, WaitingOrdersCard, HourlyFlowChart } from './OverviewCards';
+import { RollingNumber } from './LiveNumber';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 const getJson = (path, auth) => fetch(`${API_URL}${path}`, auth ? { headers: authHeaders() } : undefined).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -77,9 +78,11 @@ function MapFocusController({ target }) {
 
 export default function OverviewDashboard({ activeRoutes }) {
   const [vehicles, setVehicles] = useState([]);
+  const [vehiclesLoaded, setVehiclesLoaded] = useState(false);
   const [warehouses, setWarehouses] = useState([]);
   const [hubs, setHubs] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [alertsLoaded, setAlertsLoaded] = useState(false);
   const [orders, setOrders] = useState({ open: 0, dispatching: 0 }); // yalnızca sayılar
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [otif, setOtif] = useState(null);
@@ -99,10 +102,10 @@ export default function OverviewDashboard({ activeRoutes }) {
 
   useEffect(() => {
     const load = () => {
-      getJson('/api/vehicles').then(d => d && setVehicles(d));
+      getJson('/api/vehicles').then(d => { if (d) { setVehicles(d); setVehiclesLoaded(true); } });
       getJson('/api/warehouses').then(d => d && setWarehouses(d));
       getJson('/api/hubs', true).then(d => Array.isArray(d) && setHubs(d));
-      getJson('/api/alerts').then(d => d && setAlerts(d));
+      getJson('/api/alerts').then(d => { if (d) { setAlerts(d); setAlertsLoaded(true); } });
       getJson('/api/customer-orders/summary', true).then(d => {
         if (d && typeof d.open === 'number') {
           setOrders(d);
@@ -174,8 +177,18 @@ export default function OverviewDashboard({ activeRoutes }) {
   const trips = moving.map(v => {
     const d = (v.deliveries || []).find(x => x.status === 'Yolda');
     const pct = d && d.totalSteps ? Math.min(100, Math.round((d.currentStep / d.totalSteps) * 100)) : null;
-    return { v, to: d ? (d.isReturn ? `Dönüş: ${whName(d.warehouseId)}` : d.customerId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct };
+    const rawDist = d && d.distanceKm !== null && d.distanceKm !== undefined && d.distanceKm !== '' ? Number(d.distanceKm) : null;
+    const distanceKm = rawDist !== null && Number.isFinite(rawDist) && rawDist > 0 ? rawDist : null;
+    return { v, to: d ? (d.isReturn ? `Dönüş: ${whName(d.warehouseId)}` : d.customerId ? 'Müşteri teslimatı' : whName(d.warehouseId)) : '—', pct, distanceKm };
   }).sort((a, b) => a.v.plate.localeCompare(b.v.plate, 'tr'));
+  const selectedTrip = selectedId != null ? trips.find(t => t.v.id === selectedId) || null : null;
+  const selectedModeKey = selectedTrip
+    ? (selectedTrip.v.type === 'PLANE' ? 'plane' : selectedTrip.v.type === 'DRONE' ? 'drone' : selectedTrip.v.type === 'VAN' ? 'van' : 'truck')
+    : null;
+  const selectedFilledSegs = selectedTrip && selectedTrip.pct !== null ? Math.round((selectedTrip.pct / 100) * 20) : 0;
+  const selectedRemainingKm = selectedTrip && selectedTrip.distanceKm !== null && selectedTrip.pct !== null
+    ? Math.max(0, Math.round(selectedTrip.distanceKm * (1 - selectedTrip.pct / 100)))
+    : null;
 
   const displayedRoutes = { ...routes, ...(activeRoutes || {}) };
   const otifParsed = otif?.otifScore != null ? parseFloat(String(otif.otifScore).replace('%', '').replace(',', '.')) : null;
@@ -335,8 +348,86 @@ export default function OverviewDashboard({ activeRoutes }) {
                   <Tooltip direction="top">{h.name || `${h.city || 'Şehir'} Dağıtım Merkezi`}</Tooltip>
                 </Marker>
               ))}
-            {[...moving, ...broken].map(v => <Marker key={v.id} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)}><Tooltip direction="top">{v.plate}</Tooltip></Marker>)}
+            {[...moving, ...broken].map(v => (
+              <Marker
+                key={v.id}
+                position={[v.latitude, v.longitude]}
+                icon={vehicleIcon(v)}
+                eventHandlers={
+                  v.status === 'Transferde' || v.status === 'Yolda'
+                    ? { click: () => setSelectedId(v.id) }
+                    : undefined
+                }
+              >
+                <Tooltip direction="top">{v.plate}</Tooltip>
+              </Marker>
+            ))}
           </MapContainer>
+          {selectedTrip && (
+            <div
+              className="map-vehicle-card"
+              role="region"
+              aria-label={`Seçili araç ${selectedTrip.v.plate}`}
+              tabIndex={-1}
+              onKeyDown={(e) => { if (e.key === 'Escape') setSelectedId(null); }}
+            >
+              <div className="map-vehicle-head">
+                <div className="map-vehicle-id">
+                  <Plate value={selectedTrip.v.plate} />
+                  <Mode type={selectedTrip.v.type} />
+                </div>
+                <button
+                  type="button"
+                  className="map-vehicle-close"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Kartı kapat"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="map-vehicle-to">{selectedTrip.to}</div>
+              <div className="map-vehicle-progress">
+                <div
+                  className="map-vehicle-segs"
+                  role={selectedTrip.pct !== null ? 'progressbar' : undefined}
+                  aria-valuenow={selectedTrip.pct !== null ? selectedTrip.pct : undefined}
+                  aria-valuemin={selectedTrip.pct !== null ? 0 : undefined}
+                  aria-valuemax={selectedTrip.pct !== null ? 100 : undefined}
+                >
+                  {Array.from({ length: 20 }, (_, i) => (
+                    <span
+                      key={i}
+                      className="map-vehicle-seg"
+                      style={
+                        selectedTrip.pct !== null && i < selectedFilledSegs
+                          ? { background: `var(--mode-${selectedModeKey})` }
+                          : undefined
+                      }
+                    />
+                  ))}
+                </div>
+                <span className="map-vehicle-pct">
+                  {selectedTrip.pct !== null ? `%${selectedTrip.pct}` : '—'}
+                </span>
+              </div>
+              {(selectedRemainingKm !== null || selectedTrip.distanceKm !== null) && (
+                <div className="map-vehicle-stats">
+                  {selectedRemainingKm !== null && (
+                    <div className="map-vehicle-row">
+                      <span>Kalan yol</span>
+                      <strong>{selectedRemainingKm.toLocaleString('tr-TR')} km</strong>
+                    </div>
+                  )}
+                  {selectedTrip.distanceKm !== null && (
+                    <div className="map-vehicle-row">
+                      <span>Toplam</span>
+                      <strong>{Math.round(selectedTrip.distanceKm).toLocaleString('tr-TR')} km</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div style={{ position: 'absolute', left: '12px', bottom: '12px', zIndex: 1000, display: 'flex', flexWrap: 'wrap', gap: '8px 12px', maxWidth: 'calc(100% - 24px)', padding: '8px 10px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: '6px', fontSize: '0.75rem' }}>
             <span className="mode mode-truck">Kamyon</span>
             <span className="mode mode-van">Transit</span>
@@ -345,7 +436,11 @@ export default function OverviewDashboard({ activeRoutes }) {
           </div>
         </div>
 
-        <div className="panel" style={{ padding: 0, height: '460px', overflowY: 'auto' }}>
+        <div
+          className="panel"
+          style={{ padding: 0, height: '460px', overflowY: 'auto' }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setSelectedId(null); }}
+        >
           <div className="panel-header" style={{ padding: '16px 16px 12px', margin: 0, borderBottom: '1px solid var(--line)', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
             <h2>Yoldaki araçlar</h2>
             <span className="panel-sub">{moving.length} sefer</span>
@@ -410,11 +505,11 @@ export default function OverviewDashboard({ activeRoutes }) {
           <div className="ship-label-meta">{new Date().toLocaleDateString('tr-TR')}</div>
         </div>
         <div className="ship-label-cells">
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={moving.length} /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'VAN')} transit, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
-          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><CountUp value={alerts.length} /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={openOrderCount} /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={deliveriesToday} /></div><div className="ship-label-cap">Bugünkü teslimat</div><div className="ship-label-note">bu saate kadar tamamlanan</div></div>
-          <div className="ship-label-cell"><div className="ship-label-num"><CountUp value={salesCountVal} /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><RollingNumber value={vehiclesLoaded ? moving.length : null} showDelta /></div><div className="ship-label-cap">Yoldaki araç</div><div className="ship-label-note">{countType(moving, 'TRUCK')} kamyon, {countType(moving, 'VAN')} transit, {countType(moving, 'PLANE')} uçak, {countType(moving, 'DRONE')} drone</div></div>
+          <div className="ship-label-cell"><div className={`ship-label-num ${alerts.length > 0 && otifNum !== null && slaNum !== null && otifNum < slaNum ? 'is-risk' : ''}`}><RollingNumber value={alertsLoaded ? alerts.length : null} showDelta /></div><div className="ship-label-cap">Kritik stok</div><div className="ship-label-note">kalem sınırın altında</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><RollingNumber value={ordersLoaded ? openOrderCount : null} showDelta /></div><div className="ship-label-cap">Açık sipariş</div><div className="ship-label-note">{orders.dispatching} dağıtımda</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><RollingNumber value={deliveriesToday} showDelta /></div><div className="ship-label-cap">Bugünkü teslimat</div><div className="ship-label-note">bu saate kadar tamamlanan</div></div>
+          <div className="ship-label-cell"><div className="ship-label-num"><RollingNumber value={salesCountVal} showDelta /></div><div className="ship-label-cap">Bugünkü satış</div><div className="ship-label-note">{salesNoteText}</div></div>
         </div>
         <div className="ship-label-attention">
           <div className="ship-label-cap">Dikkat gerektirenler</div>

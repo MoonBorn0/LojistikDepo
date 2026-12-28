@@ -4,6 +4,7 @@ import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, usePar
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
 import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins, Video } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
+import { FlapClock } from './components/LiveNumber';
 import LoginView from './components/LoginView';
 import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
@@ -326,35 +327,25 @@ function App() {
             <div className="brand-mark"><Truck size={17} /></div>
             <div className="brand-text">
               <strong>MoonBorn Logistics</strong>
-              <span
-                title={simClockTitle}
-                style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
-              >
-                {simClock?.label ? (
-                  <>
-                    {`Sim saati ${simClock.label}${simClock.date ? ` · ${simClock.date}` : ''}`}
-                    {simSpeedSuffix && <small style={{ fontSize: '0.6875rem', color: 'var(--text-3)' }}>{simSpeedSuffix}</small>}
-                  </>
-                ) : 'Operasyon merkezi'}
-              </span>
+              {simClock?.label ? (
+                <div className="brand-clock" role="group" aria-label={simClockTitle} title={simClockTitle}>
+                  <FlapClock label={simClock.label} date={simClock.date} speed={simClock.speed} />
+                </div>
+              ) : (
+                <span>Operasyon merkezi</span>
+              )}
             </div>
           </div>
           {collapsed && simClock?.label && (
             <div
-              className="mono"
+              className="sidebar-clock-collapsed"
+              role="group"
+              aria-label={simClockTitle}
               title={simClockTitle}
-              style={{
-                textAlign: 'center',
-                fontSize: '0.6875rem',
-                color: 'var(--text-2)',
-                padding: '6px 4px',
-                borderBottom: '1px solid var(--line)',
-                fontWeight: 500
-              }}
             >
-              <div>{simClock.label}</div>
+              <FlapClock label={simClock.label} compact />
               {simSpeedVal !== null && Number.isFinite(simSpeedVal) && simSpeedVal !== 1 && (
-                <div style={{ fontSize: '0.625rem', color: 'var(--text-3)', marginTop: '1px' }}>
+                <div className="sidebar-clock-collapsed-speed">
                   {simSpeedVal === 0 ? '0x' : `${simSpeedVal}x`}
                 </div>
               )}

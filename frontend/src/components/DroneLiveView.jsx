@@ -4,6 +4,7 @@ import { ArrowLeft, Pause, Plane, Play, RotateCcw, TriangleAlert } from 'lucide-
 import { API_URL } from '../config';
 import { socket } from '../socket';
 import { EmptyState, PageHeader, Plate, Skeleton } from './ui';
+import { BatterySegments, FlightProfileChart, MissionRing, TelemetrySparkRow } from './DroneTelemetry';
 import './dronelive.css';
 
 const STEPS = [
@@ -33,6 +34,7 @@ const INITIAL_STATUS = {
   kalanSure: null,
   hizKmh: null,
   yukseklikM: null,
+  saat: null,
   paket: null,
   neden: '',
   bosta: true
@@ -43,6 +45,7 @@ const DISPATCHED_STATUS = {
   kalanSure: null,
   hizKmh: 0,
   yukseklikM: 0,
+  saat: null,
   paket: 'sirada',
   neden: '',
   bosta: false
@@ -69,21 +72,6 @@ function formatSpeedKmh(value) {
 function formatHeightM(value) {
   if (!isFiniteNum(value)) return '—';
   return `${Math.max(0, Math.round(Number(value))).toLocaleString('tr-TR')} m`;
-}
-
-function formatRemainingTime(seconds) {
-  if (!isFiniteNum(seconds)) return '—';
-  const totalSec = Math.max(0, Math.round(Number(seconds)));
-  if (totalSec < 60) return `${totalSec} sn`;
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return sec > 0 ? `${min} dk ${sec} sn` : `${min} dk`;
-}
-
-function formatBattery(value) {
-  if (!isFiniteNum(value)) return '—';
-  const pct = Math.max(0, Math.min(100, Math.round(Number(value))));
-  return `%${pct}`;
 }
 
 function formatSystemStatus(liveData) {
@@ -120,6 +108,11 @@ function DroneLiveInner({ droneId }) {
   const [shownOrder, setShownOrder] = useState(null);
   const [noDropNotice, setNoDropNotice] = useState(false);
 
+  const [samples, setSamples] = useState([]);
+  const [ringMeta, setRingMeta] = useState({ phaseFill: { gidis: 0, donus: 0 }, lastStepIndex: -1 });
+  const [profileMaxT, setProfileMaxT] = useState(60);
+  const [flightSeq, setFlightSeq] = useState(0);
+
   const [camera, setCamera] = useState('takip');
   const [viewMode, setViewMode] = useState('gercek');
   const [speed, setSpeed] = useState(1);
@@ -131,6 +124,29 @@ function DroneLiveInner({ droneId }) {
   const shownOrderRef = useRef(null);
   const shownDeliveryIdsRef = useRef(new Set());
   const controlsRef = useRef({ camera: 'takip', viewMode: 'gercek', speed: 1, paused: false });
+  const telemetryRef = useRef({
+    startSaat: null,
+    lastSampleSaat: null,
+    phaseMaxRemaining: { gidis: 0, donus: 0 },
+    phaseFill: { gidis: 0, donus: 0 },
+    lastStepIndex: -1,
+    profileMaxT: 60
+  });
+
+  const resetTelemetry = useCallback(() => {
+    telemetryRef.current = {
+      startSaat: null,
+      lastSampleSaat: null,
+      phaseMaxRemaining: { gidis: 0, donus: 0 },
+      phaseFill: { gidis: 0, donus: 0 },
+      lastStepIndex: -1,
+      profileMaxT: 60
+    };
+    setSamples([]);
+    setRingMeta({ phaseFill: { gidis: 0, donus: 0 }, lastStepIndex: -1 });
+    setProfileMaxT(60);
+    setFlightSeq((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     latestMissionRef.current = liveData?.mission || null;
@@ -152,6 +168,7 @@ function DroneLiveInner({ droneId }) {
     const ok = engine.gonder({ customerId: mission.customerId, weightKg: weight });
     if (ok) {
       shownOrderRef.current = mission;
+      resetTelemetry();
       setShownOrder(mission);
       setNoDropNotice(false);
       setStatus(DISPATCHED_STATUS);
@@ -159,7 +176,7 @@ function DroneLiveInner({ droneId }) {
     }
     setNoDropNotice(true);
     return false;
-  }, []);
+  }, [resetTelemetry]);
 
   const tryDispatchRef = useRef(tryDispatch);
   useEffect(() => {
@@ -265,6 +282,70 @@ function DroneLiveInner({ droneId }) {
       if (next.bosta && tryDispatchRef.current()) {
         return;
       }
+
+      if (shownOrderRef.current && !next.bosta) {
+        const tRef = telemetryRef.current;
+        const stepIdx = STEPS.findIndex((s) => s.key === next.asama);
+        let metaChanged = false;
+
+        if (stepIdx >= 0 && stepIdx !== tRef.lastStepIndex) {
+          tRef.lastStepIndex = stepIdx;
+          metaChanged = true;
+        }
+
+        if ((next.asama === 'gidis' || next.asama === 'donus') && isFiniteNum(next.kalanSure)) {
+          const rem = Math.max(0, Number(next.kalanSure));
+          const nextMax = Math.max(tRef.phaseMaxRemaining[next.asama], rem);
+          tRef.phaseMaxRemaining[next.asama] = nextMax;
+          if (nextMax > 0) {
+            const rawFill = Math.max(0, Math.min(1, 1 - rem / nextMax));
+            const nextFill = Math.max(tRef.phaseFill[next.asama], rawFill);
+            if (nextFill !== tRef.phaseFill[next.asama]) {
+              tRef.phaseFill = { ...tRef.phaseFill, [next.asama]: nextFill };
+              metaChanged = true;
+            }
+          }
+        }
+
+        if (metaChanged) {
+          setRingMeta({
+            phaseFill: { ...tRef.phaseFill },
+            lastStepIndex: tRef.lastStepIndex
+          });
+        }
+
+        if (isFiniteNum(next.saat)) {
+          const saat = Number(next.saat);
+          if (tRef.startSaat === null) {
+            tRef.startSaat = saat;
+          }
+          const elapsed = Math.max(0, saat - tRef.startSaat);
+          const rem = isFiniteNum(next.kalanSure) ? Math.max(0, Number(next.kalanSure)) : null;
+          const candidateMaxT = Math.max(60, elapsed, rem !== null ? elapsed + rem : 0);
+          if (candidateMaxT > tRef.profileMaxT) {
+            tRef.profileMaxT = candidateMaxT;
+            setProfileMaxT(candidateMaxT);
+          }
+
+          if (tRef.lastSampleSaat === null || saat - tRef.lastSampleSaat >= 0.5) {
+            tRef.lastSampleSaat = saat;
+            const sample = {
+              t: elapsed,
+              h: isFiniteNum(next.yukseklikM) ? Math.max(0, Number(next.yukseklikM)) : null,
+              v: isFiniteNum(next.hizKmh) ? Math.max(0, Number(next.hizKmh)) : null,
+              asama: next.asama
+            };
+            setSamples((prev) => {
+              const appended = [...prev, sample];
+              if (appended.length > 600) {
+                return appended.filter((_, idx) => idx % 2 === 0);
+              }
+              return appended;
+            });
+          }
+        }
+      }
+
       setStatus(next);
     };
 
@@ -343,6 +424,7 @@ function DroneLiveInner({ droneId }) {
     const weight = isFiniteNum(order.weightKg) ? Number(order.weightKg) : 1;
     const ok = engine.gonder({ customerId: order.customerId, weightKg: weight });
     if (ok) {
+      resetTelemetry();
       setNoDropNotice(false);
       setStatus(DISPATCHED_STATUS);
     } else {
@@ -410,6 +492,25 @@ function DroneLiveInner({ droneId }) {
 
   const controlsDisabled = engineState !== 'ready';
   const showTelemetry = engineState === 'ready';
+
+  const phaseName = !shownOrder
+    ? 'Görevde değil'
+    : isDelivered
+      ? 'Teslim edildi'
+      : isFailed
+        ? 'Uçuş tamamlanamadı'
+        : STEP_LABELS[status.asama] ||
+          (status.asama === 'pil' ? 'Batarya hazırlanıyor' : 'Görev hazırlanıyor');
+
+  const orderLabel = shownOrder
+    ? shownOrder.orderNumber || (shownOrder.orderId != null ? `#${shownOrder.orderId}` : '—')
+    : '—';
+  const customerName = shownOrder?.customerName || '—';
+  const weightText = formatWeightKg(shownOrder?.weightKg);
+
+  const recentSamples = samples.slice(-60);
+  const speedSeries = recentSamples.map((s) => s.v);
+  const heightSeries = recentSamples.map((s) => s.h);
 
   return (
     <div>
@@ -507,6 +608,8 @@ function DroneLiveInner({ droneId }) {
             </div>
           </div>
 
+          <FlightProfileChart key={flightSeq} samples={samples} maxTimeSec={profileMaxT} />
+
           <p className="dl-note">
             {engineState === 'ready' && bolge ? (
               <>
@@ -528,8 +631,24 @@ function DroneLiveInner({ droneId }) {
             <Skeleton rows={7} height={20} />
           ) : (
             <>
+              <MissionRing
+                steps={STEPS}
+                hasFlight={Boolean(shownOrder)}
+                activeStepIndex={activeStepIndex}
+                lastStepIndex={ringMeta.lastStepIndex}
+                isDelivered={isDelivered}
+                isFailed={isFailed}
+                phaseFill={ringMeta.phaseFill}
+                remainingSec={status.kalanSure}
+                showTelemetry={showTelemetry}
+                phaseName={phaseName}
+                orderLabel={orderLabel}
+                customerName={customerName}
+                weightText={weightText}
+              />
+
               <div
-                className={`dl-status-box${statusBoxTone ? ` ${statusBoxTone}` : ''}${!liveStatusText && !flightEnded ? ' is-empty' : ''}`}
+                className={statusBoxTone === 'is-info' ? 'sr-only' : `dl-status-box${statusBoxTone ? ` ${statusBoxTone}` : ''}${!liveStatusText && !flightEnded ? ' is-empty' : ''}`}
               >
                 <div aria-live="polite" aria-atomic="true">
                   {liveStatusText}
@@ -539,25 +658,6 @@ function DroneLiveInner({ droneId }) {
                     <RotateCcw size={14} aria-hidden="true" /> Baştan izle
                   </button>
                 )}
-              </div>
-
-              <div className="dl-kv">
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Sipariş</span>
-                  <span className="dl-kv-val mono">
-                    {shownOrder
-                      ? shownOrder.orderNumber || (shownOrder.orderId != null ? `#${shownOrder.orderId}` : '—')
-                      : '—'}
-                  </span>
-                </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Müşteri</span>
-                  <span className="dl-kv-val">{shownOrder?.customerName || '—'}</span>
-                </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Paket</span>
-                  <span className="dl-kv-val">{formatWeightKg(shownOrder?.weightKg)}</span>
-                </div>
               </div>
 
               <ol className="dl-steps" aria-label="Uçuş aşamaları">
@@ -578,26 +678,29 @@ function DroneLiveInner({ droneId }) {
                 })}
               </ol>
 
-              <div className="dl-kv">
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Hız</span>
-                  <span className="dl-kv-val">{showTelemetry ? formatSpeedKmh(status.hizKmh) : '—'}</span>
+              <div className="dl-telemetry">
+                <h3 className="dl-section-title">Canlı telemetri</h3>
+                <div className="dl-telem-list">
+                  <TelemetrySparkRow
+                    label="Hız"
+                    values={speedSeries}
+                    formattedValue={showTelemetry ? formatSpeedKmh(status.hizKmh) : '—'}
+                    minCeiling={20}
+                  />
+                  <TelemetrySparkRow
+                    label="Yükseklik"
+                    values={heightSeries}
+                    formattedValue={showTelemetry ? formatHeightM(status.yukseklikM) : '—'}
+                    minCeiling={20}
+                  />
+                  <BatterySegments batteryPct={liveData?.drone?.batteryPct} />
                 </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Yükseklik</span>
-                  <span className="dl-kv-val">{showTelemetry ? formatHeightM(status.yukseklikM) : '—'}</span>
-                </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Kalan süre</span>
-                  <span className="dl-kv-val">{showTelemetry ? formatRemainingTime(status.kalanSure) : '—'}</span>
-                </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Batarya</span>
-                  <span className="dl-kv-val">{formatBattery(liveData?.drone?.batteryPct)}</span>
-                </div>
-                <div className="dl-kv-row">
-                  <span className="dl-kv-label">Sistemdeki durum</span>
-                  <span className="dl-kv-val">{formatSystemStatus(liveData)}</span>
+
+                <div className="dl-kv dl-system-row">
+                  <div className="dl-kv-row">
+                    <span className="dl-kv-label">Sistemdeki durum</span>
+                    <span className="dl-kv-val">{formatSystemStatus(liveData)}</span>
+                  </div>
                 </div>
               </div>
             </>

@@ -184,7 +184,7 @@ code, .mono, kbd { font-family: 'Overpass Mono', ui-monospace, monospace; }
 
 .sidebar-brand {
   display: flex; align-items: center; gap: 10px;
-  height: 60px; padding: 0 14px;
+  height: 60px; flex-shrink: 0; padding: 0 14px;
   border-bottom: 1px solid var(--sign-line);
 }
 .brand-mark {
@@ -193,9 +193,125 @@ code, .mono, kbd { font-family: 'Overpass Mono', ui-monospace, monospace; }
   border-radius: 5px;
   background: var(--sign-ink); color: var(--sign);
 }
-.brand-text { min-width: 0; }
+.brand-text { min-width: 0; flex: 1; }
 .brand-text strong { display: block; font-size: 0.9375rem; font-weight: 800; white-space: nowrap; }
 .brand-text span { display: block; font-size: 0.75rem; color: var(--sign-ink-2); white-space: nowrap; }
+
+.brand-clock { margin-top: 2px; min-width: 0; }
+.flap-clock { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.flap-clock.is-compact { justify-content: center; gap: 0; }
+.flap-tiles { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.flap-pair { display: inline-flex; align-items: center; gap: 2px; }
+.flap-clock.is-compact .flap-tiles,
+.flap-clock.is-compact .flap-pair { gap: 1px; }
+.flap-colon {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--sign-ink-2);
+  padding: 0 1px;
+}
+.flap-clock.is-compact .flap-colon { font-size: 0.75rem; padding: 0; }
+.flap-tile {
+  position: relative;
+  width: 16px;
+  height: 22px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--sign-ink);
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.flap-clock.is-compact .flap-tile {
+  width: 11px;
+  height: 18px;
+  font-size: 0.8125rem;
+}
+.flap-half,
+.flap-leaf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--sign) 65%, #000);
+  backface-visibility: hidden;
+}
+.flap-half { z-index: 1; }
+.flap-half.is-top,
+.flap-leaf.is-top-leaf { top: 0; border-radius: 2px 2px 0 0; }
+.flap-half.is-bottom,
+.flap-leaf.is-bottom-leaf { bottom: 0; border-radius: 0 0 2px 2px; }
+.flap-glyph {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 200%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.flap-half.is-top .flap-glyph,
+.flap-leaf.is-top-leaf .flap-glyph { top: 0; }
+.flap-half.is-bottom .flap-glyph,
+.flap-leaf.is-bottom-leaf .flap-glyph { bottom: 0; }
+.flap-leaf.is-top-leaf {
+  z-index: 3;
+  transform-origin: center bottom;
+  animation: flap-top-fold 160ms ease-in forwards;
+}
+.flap-leaf.is-bottom-leaf {
+  z-index: 2;
+  transform-origin: center top;
+  animation: flap-bottom-unfold 160ms ease-out 160ms both;
+}
+.flap-split {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  z-index: 4;
+}
+@keyframes flap-top-fold {
+  0% { transform: perspective(120px) rotateX(0deg); }
+  100% { transform: perspective(120px) rotateX(-90deg); }
+}
+@keyframes flap-bottom-unfold {
+  0% { transform: perspective(120px) rotateX(90deg); }
+  100% { transform: perspective(120px) rotateX(0deg); }
+}
+.flap-meta,
+.flap-plain {
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--sign-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flap-meta { flex: 1; }
+.flap-plain { font-variant-numeric: tabular-nums; }
+.sidebar-clock-collapsed {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--sign-line);
+  text-align: center;
+}
+.sidebar-clock-collapsed-speed {
+  font-size: 0.625rem;
+  line-height: 1.2;
+  color: var(--sign-ink-2);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
 
 .nav-group { padding: 12px 8px 4px; }
 .nav-group-title {
@@ -473,7 +589,7 @@ td.empty-state { display: table-cell; }
 .ship-label-title { font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 1.375rem; font-weight: 700; line-height: 1.1; color: var(--label-ink); }
 .ship-label-meta { font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 0.875rem; font-weight: 600; color: var(--label-ink-2); }
 .ship-label-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
-.ship-label-cell { padding: 12px 18px 14px; border-right: 1px solid var(--label-ink); min-width: 0; }
+.ship-label-cell { padding: 12px 18px 14px; border-right: 1px solid var(--label-ink); min-width: 0; position: relative; overflow: hidden; }
 .ship-label-cell:last-child { border-right: none; }
 .ship-label-num { font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 2.5rem; font-weight: 700; line-height: 1; letter-spacing: -0.01em; color: var(--label-ink); }
 .ship-label-num.is-risk { color: var(--label-risk); }
@@ -881,6 +997,198 @@ td.empty-state { display: table-cell; }
   min-height: 29px;
 }
 
+/* Canlı dönen sayılar (odometer) ve fark etiketi */
+.rolling-num {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.rolling-visual {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.1;
+}
+.rolling-digit {
+  display: inline-block;
+  height: 1.1em;
+  line-height: 1.1;
+  overflow: hidden;
+  text-align: center;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.rolling-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 600ms ease-out;
+  will-change: transform;
+}
+.rolling-cell {
+  display: block;
+  height: 1.1em;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+.rolling-sep,
+.rolling-sign {
+  display: inline-block;
+  height: 1.1em;
+  line-height: 1.1;
+}
+.rolling-delta {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: 'Overpass', system-ui, sans-serif;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 260ms ease;
+}
+.rolling-delta.is-fading {
+  opacity: 0;
+}
+
+/* Genel bakış haritasında seçili araç kartı */
+.map-vehicle-card {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1000;
+  width: 260px;
+  max-width: calc(100% - 24px);
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-pop);
+  color: var(--text-1);
+}
+.map-vehicle-card:focus {
+  outline: none;
+}
+.map-vehicle-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.map-vehicle-id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.map-vehicle-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.map-vehicle-close:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+.map-vehicle-to {
+  font-size: 0.8125rem;
+  color: var(--text-1);
+  line-height: 1.35;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.map-vehicle-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.map-vehicle-segs {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 2px;
+}
+.map-vehicle-seg {
+  display: block;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--surface-3);
+}
+.map-vehicle-pct {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-2);
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.map-vehicle-stats {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.map-vehicle-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.map-vehicle-row strong {
+  color: var(--text-1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 599px) {
+  .map-vehicle-card {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .ship-label-cell {
+    padding: 12px 14px 14px;
+  }
+  .ship-label-num {
+    font-size: 2rem;
+  }
+  .rolling-delta {
+    font-size: 0.6875rem;
+    padding: 2px 5px;
+  }
+}
+
 @media (max-width: 1100px) {
   .overview-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -908,8 +1216,14 @@ td.empty-state { display: table-cell; }
 @media (prefers-reduced-motion: reduce) {
   .otif-gauge.is-entered .otif-seg,
   .flow-chart.is-entered .flow-bar-fill,
-  .skeleton-block {
+  .skeleton-block,
+  .flap-leaf.is-top-leaf,
+  .flap-leaf.is-bottom-leaf {
     animation: none !important;
+  }
+  .rolling-strip,
+  .rolling-delta {
+    transition: none !important;
   }
 }
 

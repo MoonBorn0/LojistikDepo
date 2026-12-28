@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { RollingNumber } from './LiveNumber';
 
 function toFiniteNumber(v) {
   if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
@@ -227,7 +228,7 @@ export function WaitingOrdersCard({ waiting, dispatching, loaded }) {
       <div className="waiting-card-title">Bekleyen siparişler</div>
       <div className="waiting-card-body">
         <div className="waiting-card-num">
-          <CountUp value={safeWaiting} />
+          <RollingNumber value={safeWaiting} showDelta />
         </div>
         <div className="waiting-card-foot">
           <div className="waiting-card-note">{noteText}</div>

@@ -71,7 +71,7 @@ export class DroneUcusu {
     const { sim, kargo } = this, d = sim.d, q = this.#siparis;
     return {
       asama: kargo.drone, kalanSure: kargo.kalanSure, hizKmh: Math.hypot(...d.v) * 3.6, yukseklikM: d.p[2],
-      paket: q ? q.durum : null, neden: q?.neden || '', bosta: this.bosta,
+      saat: kargo.saat, paket: q ? q.durum : null, neden: q?.neden || '', bosta: this.bosta,
     };
   }
 
