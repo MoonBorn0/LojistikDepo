@@ -70,6 +70,7 @@ require('./server/deliveryPromise').register(ctx);
 require('./server/weather').register(ctx);
 require('./server/routing').register(ctx);
 require('./server/droneBattery').register(ctx);
+require('./server/droneOrders').register(ctx);
 require('./server/coldChain').register(ctx);
 require('./server/driverHours').register(ctx);
 require('./server/transfers').register(ctx);
@@ -146,6 +147,7 @@ if (require.main === module) {
     console.log(`Sunucu ${PORT} portunda çalışıyor...`);
     try {
       await ctx.initSimClock();
+      await ctx.droneOrders.load();
       await ensureEnterpriseSeed(prisma);
       await ensureCityFleet(prisma);
       await ctx.refreshCityTopology();
@@ -163,6 +165,8 @@ if (require.main === module) {
     clearInterval(ctx.droneBatteryPersistenceTimer);
     clearInterval(ctx.vanDispatchTimer);
     const timeout = new Promise(resolve => setTimeout(resolve, 2000));
+    try { await require('./server/droneFlight').kapat(); }
+    catch (err) { console.error('[DRONE FLIGHT] Kapanış hatası:', err.message); }
     try {
       await Promise.race([ctx.persistDroneBatteries([], true), timeout]);
     } catch (err) {

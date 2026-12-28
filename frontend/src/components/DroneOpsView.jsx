@@ -23,7 +23,7 @@ import {
 import './operasyon.css';
 
 const DEFAULT_OVERVIEW = {
-  limits: { maxPayloadKg: 5, maxRangeKm: 15 },
+  limits: { maxPayloadKg: 2, maxRangeKm: 15 },
   drones: [],
   warehouses: [],
   history: [],
@@ -298,7 +298,7 @@ export default function DroneOpsView({ activeRoutes }) {
     };
   }, []);
 
-  const maxPayloadKg = overview.limits?.maxPayloadKg ?? 5;
+  const maxPayloadKg = overview.limits?.maxPayloadKg ?? 2;
   const maxRangeKm = overview.limits?.maxRangeKm ?? 15;
   const drones = overview.drones;
   const warehouses = overview.warehouses;

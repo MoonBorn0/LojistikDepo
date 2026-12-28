@@ -4,7 +4,7 @@ function register(ctx) {
   const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
   // Şehir içi drone sınırları
-  const DRONE_MAX_PAYLOAD_KG = 5;
+  const DRONE_MAX_PAYLOAD_KG = 2;
   const DRONE_MAX_RANGE_KM = 15; // depodan müşteriye tek yön, kuş uçuşu
   const DRONE_HOME_RADIUS_KM = 1; // drone bu mesafedeki depoya bağlı sayılır
   const PLANE_MIN_DISTANCE_KM = 400; // aktarma merkezine bu mesafenin üstünde uçak tercih edilir

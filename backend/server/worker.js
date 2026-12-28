@@ -60,6 +60,7 @@ function register(ctx) {
         const truck = isTruck(delivery.vehicle);
         const van = isVan(delivery.vehicle);
         const road = isRoadVehicle(delivery.vehicle);
+        const droneRecord = delivery.vehicle.type === 'DRONE' && delivery.orderId ? await ctx.droneOrders.read(delivery.id) : null;
         if (truck && await ctx.incidents.maybeTrigger(delivery, activeDeliveries)) continue;
         // Tüm araçlar türlerinin ortalama hızıyla simülasyon saatine göre ilerler; tikte bir adımdan az yol küsurat olarak birikir
         const speedKmh = VEHICLE_SPEED_KMH[delivery.vehicle.type] || TRUCK_AVG_SPEED_KMH;
@@ -71,6 +72,27 @@ function register(ctx) {
           stepRemainder.set(delivery.id, exact - stepAdvance);
         }
         let currentPointIndex = delivery.currentStep + stepAdvance;
+
+        let flightDropIndex = null;
+        if (droneRecord) {
+          flightDropIndex = droneDropIndexCache.get(delivery.id);
+          if (flightDropIndex === undefined) {
+            const targetOrder = await prisma.customerOrder.findUnique({ where: { id: delivery.orderId }, include: { customer: true } });
+            flightDropIndex = findDropIndex(coordinates, targetOrder?.customer, calculateHaversineDistance);
+            droneDropIndexCache.set(delivery.id, flightDropIndex);
+          }
+          if (currentPointIndex >= flightDropIndex) {
+            if (delivery.currentStep < flightDropIndex) {
+              const varisMs = simNow().getTime();
+              await ctx.droneOrders.setArrival(delivery.id, varisMs);
+              droneRecord.varisMs = droneRecord.varisMs ?? varisMs;
+            }
+            if (ctx.droneOrders.ucusDurumu(droneRecord, simNow().getTime()).bekle) {
+              currentPointIndex = flightDropIndex;
+              stepRemainder.delete(delivery.id);
+            }
+          }
+        }
 
         if (currentPointIndex >= delivery.totalSteps) {
           currentPointIndex = delivery.totalSteps;
@@ -174,7 +196,8 @@ function register(ctx) {
             }
             droneDropIndexCache.set(delivery.id, dropIndex);
           }
-          if (currentPointIndex >= dropIndex && delivery.currentStep < dropIndex) {
+          const flightDecision = droneRecord ? ctx.droneOrders.ucusDurumu(droneRecord, simNow().getTime()) : null;
+          if (currentPointIndex >= dropIndex && !delivery.arrivedSimAt && (!flightDecision || flightDecision.birakildi)) {
             const order = delivery.orderId
               ? await prisma.customerOrder.findFirst({
                   where: { id: delivery.orderId, status: 'DAGITIMDA' },
@@ -183,18 +206,20 @@ function register(ctx) {
               : null;
             if (order) {
               const droppedAt = simNow();
-              await prisma.$transaction([
-                prisma.customerOrder.update({
-                  where: { id: order.id },
-                  data: { status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', recipientName: 'Drone teslimatı (temassız)', deliveredAt: new Date(), deliveredSimAt: droppedAt }
-                }),
-                prisma.delivery.update({ where: { id: delivery.id }, data: { arrivedSimAt: droppedAt } })
-              ]);
-              delivery.arrivedSimAt = droppedAt;
+              const deliveryAt = droneRecord?.varisMs != null && droneRecord.sonuc?.birakmaSn != null ? new Date(droneRecord.varisMs + droneRecord.sonuc.birakmaSn * 1000) : droppedAt;
+              const dropped = await prisma.$transaction(async tx => {
+                const claimed = await tx.customerOrder.updateMany({ where: { id: order.id, status: 'DAGITIMDA', assignedVehicleId: delivery.vehicle.id }, data: { status: 'TESLIM_EDILDI', workflowStage: 'POD_TESLIM_EDILDI', recipientName: 'Drone teslimatı (temassız)', deliveredAt: new Date(), deliveredSimAt: deliveryAt } });
+                if (!claimed.count) return false;
+                await tx.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda', arrivedSimAt: null }, data: { arrivedSimAt: deliveryAt } });
+                return true;
+              });
+              if (!dropped) continue;
+              if (delivery.orderId) await ctx.droneOrders.unblock(delivery.orderId);
+              delivery.arrivedSimAt = deliveryAt;
               await prisma.auditLog.create({
                 data: { action: 'DRONE_TESLIMAT', details: `🚁 ${delivery.vehicle.plate}, ${order.orderNumber || '#' + order.id} siparişini ${order.customer.name} noktasına bıraktı.` }
               });
-              await customerNotification(order, 'TESLIM_EDILDI', `${order.orderNumber} siparişiniz ${formatSimTime(simNow())}'de teslim edildi.`);
+              await customerNotification(order, 'TESLIM_EDILDI', `${order.orderNumber} siparişiniz ${formatSimTime(deliveryAt)}'de teslim edildi.`);
               io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: order.customer.name, orderNumber: order.orderNumber });
               io.emit('data_changed');
             } else if (!delivery.orderId) {
@@ -208,6 +233,45 @@ function register(ctx) {
               });
               io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: nearest ? nearest.c.name : 'Teslimat noktası', orderNumber: null });
             }
+          }
+        }
+
+        if (droneRecord?.varisMs != null && droneRecord.sonuc?.bitisSn != null && simNow().getTime() >= droneRecord.varisMs + droneRecord.sonuc.bitisSn * 1000 && ['dustu', 'teslim_dustu'].includes(droneRecord.sonuc.sonuc)) {
+          const crashed = droneRecord.sonuc.sonuc === 'dustu';
+          let requeued = false;
+          const closed = await prisma.$transaction(async tx => {
+            const result = await tx.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda' }, data: { status: 'Tamamlandı', currentStep: delivery.currentStep, arrivedAt: new Date(), arrivedSimAt: simNow(), deliveredQty: 0, ...(crashed ? { orderId: null } : {}) } });
+            if (!result.count) return false;
+            if (crashed && delivery.orderId) {
+              const orderResult = await tx.customerOrder.updateMany({ where: { id: delivery.orderId, status: 'DAGITIMDA', assignedVehicleId: delivery.vehicle.id }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI', assignedVehicleId: null } });
+              requeued = Boolean(orderResult.count);
+              if (requeued) await ctx.droneOrders.blockInTransaction(tx, delivery.orderId);
+            }
+            await tx.vehicle.update({ where: { id: delivery.vehicle.id }, data: { status: 'Bakımda', maintenanceRemainingH: BREAKDOWN_REPAIR_H, maintenanceAfterTrip: false, latitude: delivery.warehouse.latitude, longitude: delivery.warehouse.longitude } });
+            await tx.auditLog.create({ data: { action: 'DRONE_KAZA', details: `🚁 ${delivery.vehicle.plate} uçuşu kaza ile sonlandı: ${String(droneRecord.sonuc.neden || 'Drone düştü').slice(0, 180)}.` } });
+            return true;
+          });
+          if (closed) {
+            await ctx.droneOrders.remove(delivery.id);
+            droneBatteryReservations.delete(delivery.vehicle.id);
+            droneDropIndexCache.delete(delivery.id);
+            stepRemainder.delete(delivery.id);
+            getDroneBattery(delivery.vehicle.id).charging = false;
+            await persistDroneBatteries([delivery.vehicle.id]);
+            emitDroneBattery(true);
+            io.emit('location_updated', { id: delivery.vehicle.id, latitude: delivery.warehouse.latitude, longitude: delivery.warehouse.longitude, status: 'Bakımda' });
+            io.emit('maintenance_changed', { vehicleId: delivery.vehicle.id, status: 'Bakımda', maintenanceRemainingH: BREAKDOWN_REPAIR_H });
+            io.emit('data_changed');
+          }
+          continue;
+        }
+
+        if (droneRecord && flightDropIndex != null && currentPointIndex === flightDropIndex) {
+          const decision = ctx.droneOrders.ucusDurumu(droneRecord, simNow().getTime());
+          if (decision.bekle) {
+            stepRemainder.delete(delivery.id);
+            await prisma.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda' }, data: { currentStep: flightDropIndex } });
+            continue;
           }
         }
 
@@ -259,6 +323,7 @@ function register(ctx) {
           let truckCustomerDrop = null;
           let pickupPoint = null;
           let hubDrop = null;
+          let droneRequeued = false;
           await prisma.$transaction(async (tx) => {
             const completed = await tx.delivery.updateMany({
               where: { id: delivery.id, status: 'Yolda' },
@@ -272,6 +337,17 @@ function register(ctx) {
             });
 
             if (completed.count === 0) return;
+
+            if (droneRecord && droneRecord.sonuc?.sonuc === 'dondu' && delivery.orderId) {
+              const requeued = await tx.customerOrder.updateMany({ where: { id: delivery.orderId, status: 'DAGITIMDA', assignedVehicleId: delivery.vehicle.id }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI', assignedVehicleId: null } });
+              droneRequeued = Boolean(requeued.count);
+              if (droneRequeued) await ctx.droneOrders.blockInTransaction(tx, delivery.orderId);
+              await tx.delivery.update({ where: { id: delivery.id }, data: { orderId: null, deliveredQty: 0 } });
+              if (droneRequeued) {
+                const failedOrder = await tx.customerOrder.findUnique({ where: { id: delivery.orderId }, select: { orderNumber: true } });
+                await tx.auditLog.create({ data: { action: 'DRONE_TESLIM_EDILEMEDI', details: `🚁 ${delivery.vehicle.plate}, ${failedOrder?.orderNumber || '#' + delivery.orderId} siparişini bırakamadı: ${String(droneRecord.sonuc.neden || 'Uçuş tamamlanamadı').slice(0, 180)}. Sipariş transite aktarıldı.` } });
+              }
+            }
 
             if (delivery.isLoading) {
               await tx.auditLog.create({
@@ -298,7 +374,7 @@ function register(ctx) {
                   }
                 });
               }
-            } else if (delivery.orderId && !delivery.isReturn) {
+            } else if (delivery.orderId && !delivery.isReturn && !droneRequeued) {
               await tx.customerOrder.updateMany({
                 where: { id: delivery.orderId, status: 'DAGITIMDA' },
                 data: { assignedVehicleId: null }
@@ -380,7 +456,7 @@ function register(ctx) {
               }
             }
 
-            if (!truckCustomerDrop && !delivery.isLoading && !hubDrop) await tx.auditLog.create({
+            if (!truckCustomerDrop && !delivery.isLoading && !hubDrop && !droneRequeued) await tx.auditLog.create({
               data: {
                 action: delivery.isReturn ? (van ? 'TRANSIT_DONUS' : 'KAMYON_DONUS') : 'TRANSFER_TAMAMLANDI',
                 details: delivery.vehicle.type === 'DRONE'
@@ -395,6 +471,8 @@ function register(ctx) {
               }
             });
           });
+
+          if (droneRecord) await ctx.droneOrders.remove(delivery.id);
 
           const sameHubNext = Boolean(hubDrop && nextLeg && nextLeg.warehouseId === delivery.warehouseId && nextLeg.orderId && !nextLeg.customerId && !nextLeg.isReturn && !nextLeg.isLoading);
           if (hubDrop) {

@@ -1036,7 +1036,7 @@ function LiveMap({ activeRoutes }) {
               <Popup>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}><Plate value={v.plate} /> <Mode type={v.type} /></div>
                 <div>Depoda bekliyor</div>
-                <div className="muted">Menzil 15 km · en fazla 5 kg</div>
+                <div className="muted">Menzil 15 km · en fazla 2 kg</div>
                 <div style={{ marginTop: '8px' }}>
                   <Link to={`/drones/${v.id}/live`} className="btn btn-sm" style={{ color: 'var(--text-1)' }}>
                     <Video size={14} aria-hidden="true" /> Canlı izle

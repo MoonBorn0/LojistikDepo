@@ -52,8 +52,7 @@ function register(ctx) {
   }
 
   function isDroneSuitableFrom(order, source) {
-    return Boolean(source && !orderRequiresCold(order) && Number(order.totalWeight || 0) <= DRONE_MAX_PAYLOAD_KG &&
-      calculateHaversineDistance(source.latitude, source.longitude, order.customer.latitude, order.customer.longitude) <= DRONE_MAX_RANGE_KM);
+    return ctx.droneOrders.isDroneSuitableFrom({ order, source, blocked: ctx.droneOrders.isBlocked(order.id), cold: orderRequiresCold(order), maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM, distanceFn: calculateHaversineDistance });
   }
 
   async function optimizeTruckStopOrder(source, orders, vehicle) {
@@ -921,12 +920,17 @@ function register(ctx) {
   // veya aynı şehrin diğer noktasındaki (<= 15 km) en kısa görevi yapacak boşta drone'u uçurur.
   async function tryLaunchDroneDelivery(order, pickupWarehouse, promisedSimAt = order.promisedSimAt) {
     if (!isDeliveryHour() || orderRequiresCold(order)) return null;
+    if (order.id && await ctx.droneOrders.isBlocked(order.id)) return null;
     const customer = order.customer;
     if (!pickupWarehouse || !customer) return null;
     if ((order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) return null;
     const weather = await getDroneWeather(pickupWarehouse.latitude, pickupWarehouse.longitude, pickupWarehouse.id);
     if (!weather.flyable) {
       droneLaunchReasons.set(order.id || `demo-${pickupWarehouse.id}`, `Hava uygun değil: ${weather.reason}`);
+      return null;
+    }
+    if (order.id && !await require('./droneFlight').ucusRuzgariUygun(order.totalWeight, weather.windKmh)) {
+      droneLaunchReasons.set(order.id, `Rüzgâr ${Number(weather.windKmh).toLocaleString('tr-TR')} km/sa, ${Number(order.totalWeight).toLocaleString('tr-TR')} kg paket için fazla`);
       return null;
     }
     const toCustomer = computeDroneRoute(pickupWarehouse, customer);
@@ -1032,6 +1036,15 @@ function register(ctx) {
             isFlight: false
           }
         });
+        if (order.id) {
+          const gorev = {
+            id: delivery.id, customerId: order.customerId, kg: order.totalWeight,
+            depo: { latitude: pickupWarehouse.latitude, longitude: pickupWarehouse.longitude },
+            musteri: { latitude: customer.latitude, longitude: customer.longitude },
+            ruzgarKmh: weather.windKmh, hamleKmh: weather.gustKmh
+          };
+          await ctx.droneOrders.writeInTransaction(tx, delivery.id, { gorev: ctx.droneOrders.cleanTask ? ctx.droneOrders.cleanTask(gorev) : gorev, varisMs: null, sonuc: null });
+        }
         return delivery.id;
       });
     } catch (error) {
@@ -1039,6 +1052,10 @@ function register(ctx) {
       throw error;
     }
     if (!claimed) return null;
+    if (order.id) {
+      const record = await ctx.droneOrders.read(claimed);
+      if (record) ctx.droneOrders.startCompute(claimed, record.gorev);
+    }
 
     const battery = getDroneBattery(drone.id);
     droneBatteryReservations.set(drone.id, { deliveryId: claimed, requiredBattery, startBattery: battery.batteryPct });
@@ -1127,6 +1144,7 @@ function register(ctx) {
     });
     for (const order of waiting) {
       if (!isDeliveryHour()) break;
+      if (await ctx.droneOrders.isBlocked(order.id)) continue;
       if (orderRequiresCold(order) || Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) continue;
       const arrival = await prisma.delivery.findFirst({
         where: { orderId: order.id, status: 'Tamamlandı', customerId: null, vehicle: { type: { not: 'DRONE' } } },

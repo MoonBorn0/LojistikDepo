@@ -165,6 +165,7 @@ function register(ctx) {
 
       for (const order of openOrders) {
         if (order.assignedVehicleId || activeOrderIds.has(order.id)) continue;
+        const droneBlocked = ctx.droneOrders.isBlocked(order.id);
         const customerHub = nearestHub(order.customer, hubs, calculateHaversineDistance);
         if (!customerHub) continue;
         const window = deliveryWindow(order.customer);
@@ -211,7 +212,7 @@ function register(ctx) {
           now,
           distanceFn: calculateHaversineDistance,
           requiresCold: cold,
-          maxDronePayloadKg: DRONE_MAX_PAYLOAD_KG,
+          maxDronePayloadKg: droneBlocked ? -1 : DRONE_MAX_PAYLOAD_KG,
           maxDroneRangeKm: DRONE_MAX_RANGE_KM,
           droneToVanWaitH: DRONE_TO_VAN_WAIT_SIM_H
         });
@@ -753,7 +754,7 @@ function register(ctx) {
           const cold = orderRequiresCold(order);
           const totalWeight = Number(order.totalWeight || 0);
           const distKm = pickupPoint ? calculateHaversineDistance(pickupPoint.latitude, pickupPoint.longitude, order.customer.latitude, order.customer.longitude) : Infinity;
-          const droneSuitable = !cold && totalWeight <= DRONE_MAX_PAYLOAD_KG && distKm <= DRONE_MAX_RANGE_KM;
+          const droneSuitable = !ctx.droneOrders.isBlocked(order.id) && !cold && totalWeight <= DRONE_MAX_PAYLOAD_KG && distKm <= DRONE_MAX_RANGE_KM;
           const droneTimedOut = droneSuitable && availableAt != null && deliveryHoursBetween(availableAt, now) >= DRONE_TO_VAN_WAIT_SIM_H;
           const plan = droneSuitable && !droneTimedOut ? 'DRONE' : 'TRANSIT';
           const availMs = availableAt != null ? new Date(availableAt).getTime() : null;

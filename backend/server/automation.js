@@ -195,6 +195,10 @@ function register(ctx) {
   // Yeni satış ve sabah kuyruğu aynı sırayla kaynak, alternatif stok ve aktarma dener.
   async function dispatchDroneOrder(order, source) {
     if (order.status !== 'DAGITIMDA' || !isDeliveryHour() || dispatchingDroneOrderIds.has(order.id)) return null;
+    if (ctx.droneOrders.isBlocked(order.id)) {
+      await prisma.customerOrder.updateMany({ where: { id: order.id, status: 'DAGITIMDA', assignedVehicleId: null }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI' } });
+      return null;
+    }
     dispatchingDroneOrderIds.add(order.id);
     try {
       // Aktarması tamamlanan sipariş yalnızca dispatchWaitingHubOrders tarafından alınır.
@@ -290,9 +294,14 @@ function register(ctx) {
       for (const order of orders) {
         if (!isDeliveryHour()) break;
         const sourceId = orderSourceId(order);
-        if (!sourceId || orderRequiresCold(order) || Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) continue;
+      if (!sourceId || orderRequiresCold(order)) continue;
         const source = await prisma.warehouse.findUnique({ where: { id: sourceId } });
         if (!source || source.isHub) continue;
+      if (Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) {
+        const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });
+        if (!existing && order.status === 'DAGITIMDA') await prisma.customerOrder.updateMany({ where: { id: order.id, status: 'DAGITIMDA', assignedVehicleId: null }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI' } });
+        continue;
+      }
         if (order.status === 'BEKLIYOR') {
           if (!isDroneSuitableFrom(order, source)) continue;
           const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });

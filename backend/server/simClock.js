@@ -52,6 +52,7 @@ function register(ctx) {
     if (days) {
       await prisma.$executeRaw`UPDATE [DemandDaily] SET [day] = CONVERT(char(10), DATEADD(day, ${days}, CONVERT(date, [day], 23)), 23)`;
     }
+    await ctx.droneOrders?.shiftOpen(deltaMs);
   }
   async function syncSimClockToReal() {
     const delta = Date.now() - simClockMs;

@@ -380,6 +380,14 @@ function register(ctx) {
         delivery?.orderId ? prisma.customerOrder.findUnique({ where: { id: delivery.orderId }, include: { customer: true } }) : null,
         homeId ? prisma.warehouse.findUnique({ where: { id: homeId }, select: { name: true, latitude: true, longitude: true } }) : null
       ]);
+      const flight = delivery?.orderId ? await ctx.droneOrders.read(delivery.id) : null;
+      const gecenSn = flight?.varisMs == null ? null : Math.max(0, (ctx.simNow().getTime() - flight.varisMs) / 1000);
+      let phase = delivery?.arrivedSimAt ? 'Depoya dönüyor' : flight && flight.varisMs != null ? 'Teslimat noktasına iniyor' : 'Müşteriye gidiyor';
+      if (flight && gecenSn !== null && !delivery.arrivedSimAt) {
+        if (flight.sonuc?.sonuc === 'dondu' && flight.sonuc.bitisSn != null && gecenSn >= flight.sonuc.bitisSn) phase = 'Paketle dönüyor';
+        else if (flight.sonuc?.birakmaSn != null && gecenSn >= flight.sonuc.birakmaSn) phase = 'Depoya dönüyor';
+        else phase = 'Teslimat noktasına iniyor';
+      }
       res.json({
         drone: { id: drone.id, plate: drone.plate, status: drone.status, batteryPct: Math.round(getDroneBattery(drone.id).batteryPct) },
         home: home || { name: null, latitude: drone.latitude, longitude: drone.longitude },
@@ -387,10 +395,12 @@ function register(ctx) {
           deliveryId: delivery.id, orderId: order.id, orderNumber: order.orderNumber,
           customerId: order.customerId, customerName: order.customer.name, weightKg: order.totalWeight,
           latitude: order.customer.latitude, longitude: order.customer.longitude,
-          phase: delivery.arrivedSimAt ? 'Depoya dönüyor' : 'Müşteriye gidiyor',
+          phase,
           progressPct: delivery.totalSteps ? Math.min(100, Math.round((delivery.currentStep / delivery.totalSteps) * 100)) : 0,
-          distanceKm: delivery.distanceKm
-        } : null
+          distanceKm: delivery.distanceKm,
+          flight: flight ? { gorev: flight.gorev, gecenSn, sonuc: flight.sonuc || null } : null
+        } : null,
+        simSpeed: ctx.simulationSpeed
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
