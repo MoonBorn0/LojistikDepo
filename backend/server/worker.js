@@ -29,6 +29,7 @@ function register(ctx) {
     isWorkerRunning = true;
     try {
       ctx.simClockMs += simHoursPerTick() * 3600000;
+      ctx.stepMorningSkip();
       io.emit('sim_clock', simClockPayload());
       persistSimClock();
       await dispatchWaitingHubOrders();

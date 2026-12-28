@@ -2,308 +2,40 @@
 .profit-panel { margin-bottom: 16px; min-width: 0; }
 .profit-kpis { margin-bottom: 16px; }
 
-/* ---------- Şelale grafiği ---------- */
-.profit-wf {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
+.profit-wf { display: grid; gap: 20px; min-width: 0; width: 100%; }
+.profit-wf-section { display: grid; gap: 10px; min-width: 0; }
+.profit-wf-title { margin: 0; color: var(--text-1); font-size: 1rem; font-weight: 700; }
+.profit-wf-sale-bar { display: flex; width: 100%; height: 40px; overflow: hidden; border-radius: 5px; background: var(--surface-2); }
+.profit-wf-sale-segment { display: block; height: 100%; flex: 0 1 auto; }
+.profit-wf-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.profit-wf-legend-item { display: grid; grid-template-columns: 10px auto auto minmax(0, 1fr); align-items: center; gap: 5px 8px; min-width: 0; }
+.profit-wf-swatch { width: 10px; height: 10px; border-radius: 2px; }
+.profit-wf-legend-name { color: var(--text-2); font-size: 0.8125rem; }
+.profit-wf-val { color: var(--text-1); font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 0.9375rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profit-wf-legend-share { color: var(--text-2); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.profit-wf-loss { margin: 0; color: var(--crit); font-size: 0.8125rem; font-weight: 600; }
+.profit-wf-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.profit-wf-total { color: var(--text-1); font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profit-wf-transport-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.profit-wf-transport-row { display: grid; grid-template-columns: minmax(78px, 110px) minmax(0, 1fr) minmax(80px, auto) 42px; align-items: center; gap: 10px; min-width: 0; }
+.profit-wf-transport-row > .profit-wf-val { text-align: right; }
+.profit-wf-transport-name { color: var(--text-1); font-size: 0.8125rem; }
+.profit-wf-transport-bar { display: block; height: 10px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+.profit-wf-transport-bar > span { display: block; height: 100%; }
+.profit-wf-transport-share { min-width: 42px; color: var(--text-2); font-size: 0.75rem; text-align: right; font-variant-numeric: tabular-nums; }
+.profit-wf-empty { margin: 0; color: var(--text-2); font-size: 0.8125rem; }
+.profit-wf-summary { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 0.8125rem; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.profit-wf-summary.is-crit { color: var(--crit); font-weight: 600; }
 
-.profit-wf-v {
-  width: 100%;
-  min-width: 0;
-}
-
-.profit-wf-stage {
-  position: relative;
-  width: 100%;
-  max-width: calc(var(--profit-wf-cols, 7) * 106px);
-  margin: 0 auto;
-}
-
-.profit-wf-zero {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: var(--line-strong);
-  pointer-events: none;
-  z-index: 1;
-}
-
-.profit-wf-cols {
-  display: grid;
-  grid-template-columns: repeat(var(--profit-wf-cols, 7), minmax(0, 1fr));
-  align-items: start;
-}
-
-.profit-wf-col {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  min-width: 0;
-  padding: 0 0 6px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  text-align: center;
-  cursor: pointer;
-}
-
-.profit-wf-col.is-active {
-  background: var(--surface-2);
-}
-
-.profit-wf-col:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.profit-wf-plot {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 260px;
-}
-
-.profit-wf-conn {
-  position: absolute;
-  left: 91.5%;
-  width: 17%;
-  height: 0;
-  border-top: 1px dashed var(--line-strong);
-  pointer-events: none;
-  z-index: 1;
-}
-
-.profit-wf-bar {
-  position: absolute;
-  left: 8.5%;
-  width: 83%;
-  max-width: 88px;
-  border-radius: 4px;
-  z-index: 2;
-}
-
-.profit-wf-bar.is-from-zero-up {
-  border-radius: 4px 4px 0 0;
-}
-
-.profit-wf-bar.is-from-zero-down {
-  border-radius: 0 0 4px 4px;
-}
-
-.profit-wf-bar.is-unknown {
-  opacity: 0.6;
-}
-
-.profit-wf-val {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0 3px;
-  border-radius: 4px;
-  background: var(--surface);
-  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
-  font-size: 0.9375rem;
-  font-weight: 700;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-1);
-  white-space: nowrap;
-  z-index: 3;
-  pointer-events: none;
-}
-
-.profit-wf-col.is-active .profit-wf-val {
-  background: var(--surface-2);
-}
-
-.profit-wf-val.is-crit,
-.profit-wf-hval.is-crit {
-  color: var(--crit);
-}
-
-.profit-wf-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 3px 0;
-  min-width: 0;
-}
-
-.profit-wf-name {
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--text-1);
-  overflow-wrap: break-word;
-  max-width: 100%;
-}
-
-.profit-wf-share {
-  font-size: 0.6875rem;
-  line-height: 1.2;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Yatay şelale (< 600px) */
-.profit-wf-h {
-  display: none;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.profit-wf-hrow {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 100%;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.profit-wf-hrow.is-active {
-  background: var(--surface-2);
-  border-color: var(--line);
-}
-
-.profit-wf-hrow:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.profit-wf-hhead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.profit-wf-hlabel {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.profit-wf-hname {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-.profit-wf-hshare {
-  font-size: 0.75rem;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.profit-wf-hval {
-  flex-shrink: 0;
-  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-1);
-  white-space: nowrap;
-}
-
-.profit-wf-htrack {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 16px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-
-.profit-wf-hrow.is-active .profit-wf-htrack {
-  background: var(--surface-3);
-}
-
-.profit-wf-hzero {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--line-strong);
-  z-index: 1;
-}
-
-.profit-wf-hbar {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  min-width: 3px;
-  border-radius: 4px;
-  z-index: 2;
-}
-
-.profit-wf-hbar.is-mark {
-  min-width: 2px;
-  border-radius: 1px;
-}
-
-/* Alt açıklama satırı */
-.profit-wf-summary {
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-  min-height: 31px;
-  overflow-wrap: break-word;
-}
-
-.profit-wf-summary-active {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--text-1);
-}
-
-.profit-wf-swatch {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  flex-shrink: 0;
-  transform: translateY(1px);
-}
-
-.profit-wf-summary-crit {
-  color: var(--crit);
-  font-weight: 600;
-}
-
-/* Yeniden hesaplamada yumuşak geçiş (ilk yüklemede kapalı) */
-.profit-wf.is-animated .profit-wf-bar,
-.profit-wf.is-animated .profit-wf-val,
-.profit-wf.is-animated .profit-wf-conn,
-.profit-wf.is-animated .profit-wf-zero {
-  transition: top 300ms ease, height 300ms ease;
-}
-
-.profit-wf.is-animated .profit-wf-hbar,
-.profit-wf.is-animated .profit-wf-hzero {
-  transition: left 300ms ease, width 300ms ease;
+@media (max-width: 600px) {
+  .profit-wf-legend { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .profit-wf-legend-item { grid-template-columns: 10px minmax(0, 1fr) auto auto; }
+  .profit-wf-legend-share { grid-column: auto; }
+  .profit-wf-transport-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px 10px; }
+  .profit-wf-transport-name { grid-column: 1; grid-row: 1; }
+  .profit-wf-transport-row > .profit-wf-val { grid-column: 2; grid-row: 1; }
+  .profit-wf-transport-bar { grid-column: 1 / -1; grid-row: 2; }
+  .profit-wf-transport-share { grid-column: 3; grid-row: 1; }
 }
 .profit-assumptions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; padding: 4px 18px 0; align-items: end; }
 .profit-assumptions label { display: grid; gap: 6px; color: var(--text-2); font-size: 12px; }
@@ -332,10 +64,6 @@
   .profit-channel-list > div { grid-template-columns: minmax(0, 1fr) auto; }
   .profit-channel-list > div b { grid-column: 1 / -1; text-align: left; }
   .profit-error { align-items: flex-start; flex-direction: column; }
-}
-@media (max-width: 599px) {
-  .profit-wf-v { display: none; }
-  .profit-wf-h { display: flex; }
 }
 @media (max-width: 390px) {
   .profit-assumptions { grid-template-columns: minmax(0, 1fr); }

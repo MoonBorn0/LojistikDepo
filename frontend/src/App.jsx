@@ -4,6 +4,7 @@ import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, usePar
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
 import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins, Video } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
+import NightNotice from './components/NightNotice';
 import VehicleFollowBar, { FollowMapController } from './components/VehicleFollowBar';
 import { FlapClock } from './components/LiveNumber';
 import LoginView from './components/LoginView';
@@ -33,6 +34,12 @@ const BackupsView = React.lazy(() => import('./components/BackupsView'));
 const TransferSuggestions = React.lazy(() => import('./components/TransferSuggestions'));
 
 const MAX_VISIBLE_TOASTS = 3;
+
+function thinRoute(route) {
+  if (!Array.isArray(route)) return [];
+  const stride = Math.max(1, Math.ceil(route.length / 400));
+  return route.filter((_, index) => index % stride === 0 || index === route.length - 1);
+}
 
 function AppToaster() {
   // Aynı anda en fazla 3 bildirim: canlı olaylar ekranı kaplamasın
@@ -140,15 +147,17 @@ function App() {
   useEffect(() => {
     if (!token) return;
 
-    // Aktif transfer rotalarını sunucudan çek (sayfa yenilense de canlı harita kaybolmaz)
-    fetch(`${API_URL}/api/active-routes`)
-      .then(res => res.json())
+    // Bağlantı yenilenince kaçan rota olaylarını HTTP'den tekrar al
+    const loadRoutes = () => fetch(`${API_URL}/api/active-routes`)
+      .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (data && typeof data === 'object') {
           setActiveRoutes(prev => ({ ...prev, ...data }));
         }
       })
       .catch(() => {});
+    loadRoutes();
+    socket.io.on('reconnect', loadRoutes);
 
     fetch(`${API_URL}/api/simulation`)
       .then(res => (res.ok ? res.json() : null))
@@ -181,7 +190,7 @@ function App() {
         setActiveRoutes(prev => ({
           ...prev,
           [data.vehicleId]: {
-            positions: data.route,
+            positions: thinRoute(data.route),
             isFlight: data.isFlight,
             isDrone: data.isDrone,
             isVan: data.isVan
@@ -198,8 +207,8 @@ function App() {
       setActiveRoutes(prev => ({
         ...prev,
         [data.vehicleId]: {
-          positions: data.route,
-          oldPositions: data.oldRoute,
+          positions: thinRoute(data.route),
+          oldPositions: thinRoute(data.oldRoute),
           isFlight: false,
           isVan: Boolean(prev[data.vehicleId]?.isVan)
         }
@@ -258,6 +267,7 @@ function App() {
     socket.on('simulation_speed', handleSimSpeed);
 
     return () => {
+      socket.io.off('reconnect', loadRoutes);
       socket.off('simulation_speed', handleSimSpeed);
       socket.off('sim_clock', handleSimClock);
       socket.off('drone_dropped', handleDroneDropped);
@@ -939,6 +949,7 @@ function LiveMap({ activeRoutes }) {
           </div>
         </>}
       />
+      <NightNotice />
 
       <div className="card card-map" style={{ flex: 1, minHeight: '420px', cursor: (closeMode || noFlyMode) ? 'crosshair' : undefined }}>
         <div

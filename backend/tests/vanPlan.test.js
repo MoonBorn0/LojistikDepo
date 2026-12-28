@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  nextDeliveryStart,
   nearestHub,
   deliveryHoursBetween,
   isDroneToVanReady,
@@ -238,4 +239,10 @@ test('Fırtınada bütün hafif paketler, açık havada yalnızca drone sayısı
   assert.deepEqual(droneOverflow(bekleyen, 2, true, now).map(x => x.id), [1]);
   assert.deepEqual(droneOverflow(bekleyen, 5, true, now), []);
   assert.equal(droneOverflow(bekleyen, 5, false, now).length, 3);
+});
+
+test('sabaha geç: akşamdan ertesi güne, gece yarısından sonra aynı güne gider', () => {
+  assert.deepEqual(nextDeliveryStart(tr('2026-12-18', '21:37')), tr('2026-12-19', '09:00'));
+  assert.deepEqual(nextDeliveryStart(tr('2026-12-19', '02:10')), tr('2026-12-19', '09:00'));
+  assert.deepEqual(nextDeliveryStart(tr('2026-12-31', '18:00')), tr('2027-01-01', '09:00'));
 });

@@ -1,12 +1,13 @@
 // Simülasyon saati ve hızı
 
 const { sendProblem } = require('../enterpriseRoutes');
+const { nextDeliveryStart } = require('../vanPlan');
 
 function register(ctx) {
   const { app, prisma, io, SIM_HOURS_PER_TICK, authenticateToken, authorizeAdmin } = ctx;
 
   Object.assign(ctx, {
-    simHoursPerTick, simNow, formatSimTime, simStampLabel, simClockPayload, persistSimClock, initSimClock
+    simHoursPerTick, simNow, formatSimTime, simStampLabel, simClockPayload, persistSimClock, initSimClock, stepMorningSkip
   });
 
   let simClockMs = null;
@@ -16,6 +17,7 @@ function register(ctx) {
   // ==========================================
   const ALLOWED_SIM_SPEEDS = [0, 1, 10, 60, 360, 1440];
   let simulationSpeed = 1;
+  let morningSkip = null; // { until, speed }: "Sabaha geç" sürerken hedef saat ve dönülecek hız
   function simHoursPerTick() { return SIM_HOURS_PER_TICK * simulationSpeed; }
   function simNow() { return new Date(simClockMs ?? Date.now()); }
 
@@ -25,7 +27,7 @@ function register(ctx) {
     const day = d => new Date(d).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' });
     return day(date) === day(simNow()) ? formatSimTime(date) : `${day(date)} ${formatSimTime(date)}`;
   }
-  function simClockPayload() { return { simTime: simNow().toISOString(), label: formatSimTime(simNow()), date: simNow().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' }), speed: simulationSpeed }; }
+  function simClockPayload() { return { simTime: simNow().toISOString(), label: formatSimTime(simNow()), date: simNow().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'short' }), speed: simulationSpeed, skipping: Boolean(morningSkip) }; }
   // Simülasyon saatini kalıcı tutar; yeniden başlatmada kaldığı yerden devam eder
   let lastSimClockPersistAt = 0;
   async function persistSimClock(force = false) {
@@ -83,12 +85,33 @@ function register(ctx) {
     if (!ALLOWED_SIM_SPEEDS.includes(speed)) {
       return sendProblem(res, 400, 'Geçersiz Hız', `Hız şunlardan biri olmalı: ${ALLOWED_SIM_SPEEDS.join(', ')}`, req);
     }
+    morningSkip = null;
     simulationSpeed = speed;
     io.emit('simulation_speed', { speed });
     io.emit('sim_clock', simClockPayload());
     persistSimClock(true);
     res.json({ speed });
   });
+
+  // Gece hızla geçer, araçlar gerçekten ilerler; 09:00'da önceki hıza döner
+  app.post('/api/simulation/skip-to-morning', authenticateToken, authorizeAdmin, (req, res) => {
+    if (ctx.isDeliveryHour()) return sendProblem(res, 400, 'Zaten gündüz', 'Teslimat saatleri içindesiniz.', req);
+    if (!morningSkip) morningSkip = { until: nextDeliveryStart(simNow()).getTime(), speed: simulationSpeed || 1 };
+    simulationSpeed = 1440;
+    io.emit('simulation_speed', { speed: simulationSpeed });
+    io.emit('sim_clock', simClockPayload());
+    res.json({ clock: simClockPayload() });
+  });
+  // Her tikte: hedefe yaklaşınca yavaşlar (09:00 en çok 6 dk aşılır), varınca biter
+  function stepMorningSkip() {
+    if (!morningSkip) return;
+    const left = morningSkip.until - simClockMs;
+    const speed = left <= 0 ? morningSkip.speed : left < 24 * 60000 ? 360 : 1440;
+    if (left <= 0) morningSkip = null;
+    if (speed === simulationSpeed) return;
+    simulationSpeed = speed;
+    io.emit('simulation_speed', { speed });
+  }
 
   app.post('/api/simulation/sync-real', authenticateToken, authorizeAdmin, async (req, res) => {
     try {
