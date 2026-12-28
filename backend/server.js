@@ -99,24 +99,6 @@ io.use(async (socket, next) => {
   }
 });
 
-io.on('connection', async (socket) => {
-  // İstemci sayfayı yenilese bile yoldaki araçların rotalarını hemen geri çizdir
-  try {
-    const activeDeliveries = await prisma.delivery.findMany({ where: { status: 'Yolda' }, include: { vehicle: true } });
-    activeDeliveries.forEach(delivery => {
-      if (delivery.routeJson) {
-        const coordinates = JSON.parse(delivery.routeJson);
-        const routeLatLons = coordinates.map(c => [c[1], c[0]]);
-        socket.emit('route_started', { vehicleId: delivery.vehicleId, route: routeLatLons, isFlight: delivery.isFlight, isDrone: delivery.vehicle.type === 'DRONE', isVan: delivery.vehicle.type === 'VAN' });
-      }
-    });
-  } catch(err) {
-    console.error('Socket bağlantı hatası:', err.message);
-  }
-
-  socket.on('disconnect', () => {});
-});
-
 // Kurumsal ERP, Stok Hareket Defteri, Tedarikçi/PO, FEFO, Uçtan Uca Sipariş ve Raporlama Rotalarını Kaydet
 registerEnterpriseRoutes(app, { prisma, io, authenticateToken: ctx.authenticateToken, authorizeAdmin: ctx.authorizeAdmin, toPositiveInt: ctx.toPositiveInt, tryLaunchDroneDelivery: ctx.tryLaunchDroneDelivery, tryLaunchHubDelivery: ctx.tryLaunchHubDelivery, simNow: ctx.simNow, promiseFor: ctx.promiseFor, customerNotification: ctx.customerNotification, distance: ctx.calculateHaversineDistance, orderSourceId: ctx.orderSourceId });
 

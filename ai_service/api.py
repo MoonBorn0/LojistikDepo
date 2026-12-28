@@ -517,7 +517,8 @@ def optimize_vrp(req: VrpRequest):
     search_parameters.local_search_metaheuristic = (
         routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
     )
-    search_parameters.time_limit.seconds = 3
+    # Guided Local Search sürenin tamamını kullanır; küçük turda 0,2 sn yeterli (3 sn ile aynı ya da daha kısa rota)
+    search_parameters.time_limit.FromMilliseconds(200 if len(req.customers) <= 15 else 3000)
 
     solution = routing.SolveWithParameters(search_parameters)
     

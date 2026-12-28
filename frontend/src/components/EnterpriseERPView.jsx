@@ -154,6 +154,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('pipeline');
   const [drawer, setDrawer] = useState(null);
+  const [visibleOrders, setVisibleOrders] = useState(50);
   const [warehouses, setWarehouses] = useState(initialWarehouses);
   const [vehicles, setVehicles] = useState(initialVehicles);
 
@@ -875,7 +876,7 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
               <div className="empty-state">Henüz müşteri siparişi yok.</div>
             ) : (
               <div className="erp-order-list">
-                {orders.map(order => {
+                {orders.slice(0, visibleOrders).map(order => {
                   const currentStage = order.workflowStage || (order.status === 'TESLIM_EDILDI' ? 'POD_TESLIM_EDILDI' : 'SIPARIS_ALINDI');
                   const currentIdx = Math.max(0, WORKFLOW_STEPS.findIndex(s => s.key === currentStage));
                   const isDelivered = order.status === 'TESLIM_EDILDI';
@@ -985,6 +986,11 @@ export default function EnterpriseERPView({ warehouses: initialWarehouses = [], 
                     </div>
                   );
                 })}
+                {orders.length > visibleOrders && (
+                  <button type="button" className="btn btn-sm erp-more" onClick={() => setVisibleOrders(n => n + 50)}>
+                    50 sipariş daha göster ({(orders.length - visibleOrders).toLocaleString('tr-TR')} kaldı)
+                  </button>
+                )}
               </div>
             )}
           </div>
