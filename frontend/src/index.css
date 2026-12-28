@@ -448,14 +448,6 @@ td.empty-state { display: table-cell; }
   .page-container { padding: 16px; }
 }
 
-/* ---------- Giriş ekranı ---------- */
-.login-grid { display: grid; grid-template-columns: minmax(360px, 460px) 1fr; min-height: 100vh; background: var(--bg); }
-.login-visual { position: relative; overflow: hidden; background: #0a0f15; }
-@media (max-width: 860px) {
-  .login-grid { grid-template-columns: 1fr; }
-  .login-visual { display: none; }
-}
-
 /* ---------- Sekmeler ---------- */
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 20px; overflow-x: auto; overflow-y: hidden; }
 .tabs button {

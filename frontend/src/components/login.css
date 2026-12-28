@@ -1,0 +1,119 @@
+.login-stage {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: clip;
+  isolation: isolate;
+  background: #05080d;
+  display: flex;
+  align-items: center;
+  padding: 30px;
+}
+
+.login-earth {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: #05080d;
+}
+
+.login-earth.is-fallback { background: #05080d url('/dunya/bolge-gece.jpg') center / cover no-repeat; }
+.login-earth-canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 400ms ease; }
+.login-earth-canvas.is-ready { opacity: 1; }
+.login-earth-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+
+.dunya-etiket {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  background: rgba(8, 12, 17, 0.82);
+  color: #fff;
+  font-family: 'Archivo Narrow', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.dunya-etiket::after {
+  content: '';
+  position: absolute;
+  left: var(--hiza);
+  top: 100%;
+  height: var(--cizgi);
+  border-left: 1px solid rgba(255, 255, 255, 0.62);
+}
+
+.dunya-etiket strong, .dunya-etiket span { display: block; font-weight: 600; }
+.dunya-etiket.is-main { border-left: 3px solid #F2B600; font-size: 17px; }
+.dunya-etiket.is-main span { font-size: 12px; }
+
+.login-panel {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 400px;
+  width: 400px;
+  margin-left: 0;
+  padding: 36px;
+  background: var(--surface);
+  color: var(--text-1);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 38px; }
+.login-brand strong { display: block; font-size: 0.9375rem; }
+.login-brand span { display: block; font-size: 0.8125rem; }
+.login-panel h1 { font-size: 1.625rem; margin-bottom: 6px; }
+.login-intro { margin-bottom: 28px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-submit { height: 40px; margin-top: 6px; }
+.login-demo { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 0.8125rem; }
+.login-demo-title { margin-bottom: 8px; }
+.login-demo table { width: 100%; border-collapse: collapse; }
+.login-demo td { padding: 3px 0; }
+.login-demo td:last-child { text-align: right; }
+.login-demo .btn { padding: 0 6px; margin-left: -6px; }
+
+.login-caption {
+  position: absolute;
+  z-index: 2;
+  right: 40px;
+  bottom: 36px;
+  width: min(420px, calc(100vw - 520px));
+  color: #fff;
+  text-align: right;
+}
+
+.login-caption h2 { margin-bottom: 6px; font-size: 1.25rem; }
+.login-caption p { color: rgba(255, 255, 255, 0.82); text-wrap: balance; }
+
+/* Yazı parlak kıyı ışıklarının üstünde de okunsun */
+.login-earth::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: min(240px, 27vh);
+  background: linear-gradient(transparent, rgba(5, 8, 13, 0.88) 62%);
+}
+
+@media (max-width: 860px) {
+  .login-earth::after { display: none; }
+  .dunya-etiket { padding: 2px 6px; font-size: 11px; }
+  .dunya-etiket.is-main { font-size: 13px; }
+  .dunya-etiket.is-main span { display: none; }
+  .login-stage { display: flex; flex-direction: column; align-items: stretch; padding: 0; overflow: visible; }
+  .login-earth { position: relative; inset: auto; z-index: 0; flex: 0 0 38dvh; height: 38dvh; min-height: 220px; }
+  .login-caption { display: none; }
+  .login-panel { flex: none; width: 100%; margin: 0; padding: 30px 24px 38px; border: 0; border-radius: 0; }
+}
+
+@media (max-width: 420px) {
+  .login-panel { padding-right: 22px; padding-left: 22px; }
+}
