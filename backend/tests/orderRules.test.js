@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { stockTargets } = require('../replenishment');
-const { pickNearestSource, evaluateOtif, demandForProduct, demandWindow, nextWorkflowStage, clusterByRegion, selectTruckOrders, isZeroLeg } = require('../orderRules');
+const { pickNearestSource, evaluateOtif, recentForOtif, demandForProduct, demandWindow, nextWorkflowStage, clusterByRegion, selectTruckOrders, isZeroLeg } = require('../orderRules');
 
 test('En yakın yeterli stoklu satırı seçer', () => {
   const rows = [1, 9, 5].map(latitude => ({ warehouse: { latitude, longitude: 0 }, quantity: latitude }));
@@ -21,6 +21,20 @@ test('OTIF aynı siparişte iki koşulu arar, yalnızca süresi geçen açıklar
   ];
   assert.deepEqual(evaluateOtif(orders, new Date(200), o => o.simAt ? due : null),
     { evaluated: 5, delivered: 4, overdueOpen: 1, onTime: 3, inFull: 3, otif: 2 });
+});
+
+test('OTIF son 7 günde teslim edilenleri ve yaşına bakmadan tüm açık siparişleri sayar', () => {
+  const day = 86400000;
+  const now = new Date(100 * day);
+  const at = daysAgo => new Date(now.getTime() - daysAgo * day);
+  const orders = [
+    { id: 1, status: 'TESLIM_EDILDI', deliveredSimAt: at(7) },
+    { id: 2, status: 'TESLIM_EDILDI', deliveredSimAt: at(7.1) },
+    { id: 3, status: 'BEKLIYOR', promisedSimAt: at(30) },
+    { id: 4, status: 'TESLIM_EDILDI', deliveredAt: at(0), promisedSimAt: at(20) },
+    { id: 5, status: 'TESLIM_EDILDI' }
+  ];
+  assert.deepEqual(recentForOtif(orders, now, () => null).map(o => o.id), [1, 3]);
 });
 
 test('Talep penceresi TR gece yarısında değişir, gözlem tüm ürünler için ortaktır', () => {

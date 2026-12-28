@@ -1,7 +1,7 @@
 // Sipariş, takip ve sürücü teslimat uçları
 
 const { orderBarcode, canSign, proofProblem } = require('../accessRules');
-const { evaluateOtif } = require('../orderRules');
+const { evaluateOtif, recentForOtif } = require('../orderRules');
 const { sendProblem } = require('../enterpriseRoutes');
 
 function register(ctx) {
@@ -299,7 +299,7 @@ function register(ctx) {
   // 3. OTIF (On-Time In-Full) Lojistik SLA Performans Analitiği (Gerçek Veritabanı Kayıtlarına Dayalı)
   app.get('/api/stats/otif', async (req, res) => {
     try {
-      const orders = await prisma.customerOrder.findMany({ include: { customer: true } });
+      const orders = recentForOtif(await prisma.customerOrder.findMany({ include: { customer: true } }), simNow(), promiseOf);
       const counts = evaluateOtif(orders, simNow(), promiseOf);
       const rate = (count, digits = 1) => counts.evaluated ? '%' + Number((100 * count / counts.evaluated).toFixed(digits)) : null;
       const samples = orders.filter(order => order.simAt && order.deliveredSimAt);

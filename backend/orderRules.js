@@ -90,6 +90,18 @@ function isZeroLeg(delivery) {
   return first[0] === last[0] && first[1] === last[1];
 }
 
+// Son günlerde teslim edilenler ve henüz teslim edilmeyen tüm siparişler (eski gecikme açıkta kaldıkça gizlenmez)
+function recentForOtif(orders, now, promiseOf, days = 7) {
+  const since = now.getTime() - days * DAY_MS;
+  return orders.filter(order => {
+    const open = order.status !== 'TESLIM_EDILDI' && !order.deliveredSimAt && !order.deliveredAt;
+    if (open) return true;
+    // Simülasyon teslim saati olmayan eski kayıtta söz verilen zamana bakılır
+    const at = order.deliveredSimAt ?? order.promisedSimAt ?? promiseOf(order) ?? order.deliveredAt;
+    return at != null && new Date(at).getTime() >= since;
+  });
+}
+
 function demandWindow(now) {
   const today = now.getTime() + 3 * 3600000;
   const day = ms => new Date(ms).toISOString().slice(0, 10);
@@ -110,4 +122,4 @@ function demandForProduct(product, rows, now) {
   return { dailyDemand: total / observedDays, observedDays };
 }
 
-module.exports = { pickNearestSource, clusterByRegion, selectTruckOrders, nextWorkflowStage, evaluateOtif, demandWindow, isZeroLeg, demandForProduct };
+module.exports = { pickNearestSource, clusterByRegion, selectTruckOrders, nextWorkflowStage, evaluateOtif, recentForOtif, demandWindow, isZeroLeg, demandForProduct };

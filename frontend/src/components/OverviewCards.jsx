@@ -156,7 +156,7 @@ export function OtifGauge({ otif }) {
     <div className="panel otif-card">
       <div className="panel-header">
         <h2>Zamanında ve eksiksiz teslim</h2>
-        <span className="panel-sub">OTIF · hedef {slaTargetLabel}</span>
+        <span className="panel-sub">OTIF · son 7 gün · hedef {slaTargetLabel}</span>
       </div>
 
       <div className={`otif-gauge${entered ? ' is-entered' : ''}`}>
