@@ -38,16 +38,38 @@ export class Harita {
           f((c * this.ny + b) * this.nx + a, this.x0 + a * H, this.y0 + b * H, this.z0 + c * H);
   }
   // Yerden PED_Z'ye kadar sutunu bos olan en yakin kalkis/inis noktasi
-  enYakinPed(x, y) {
-    let en = null, eu = Infinity;
+  enYakinPed(x, y, R = Infinity, uygun) {
+    let en = null, eu = R * R;
     for (let b = 1; b < this.ny - 1; b++) for (let a = 1; a < this.nx - 1; a++) {
       const px = this.x0 + a * H, py = this.y0 + b * H, u = (px - x) ** 2 + (py - y) ** 2;
       if (u >= eu || this.s.suda?.(px, py)) continue;
       let bos = true;
       for (let c = 0; c < 4 && bos; c++) bos = !this.dolu[(c * this.ny + b) * this.nx + a];
-      if (bos) { eu = u; en = [px, py, PED_Z]; }
+      if (bos && (!uygun || uygun(px, py))) { eu = u; en = [px, py, PED_Z]; }
     }
     return en;
+  }
+  // Yolun ya da kenarina park etmis arabalarin ustunde mi
+  yolda(x, y, pay = 2) {
+    const { bolge, yollar } = this.s;
+    if (!bolge) return yollar.some((o) => Math.abs((o.dik ? x : y) - o.orta) < o.genislik / 2 + pay);
+    return bolge.yollar.some(({ p, w }) => p.some((b, i) => {
+      if (!i) return false;
+      const a = p[i - 1], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < w / 2 + pay;
+    }));
+  }
+  // Cevresindeki N hucre yaricapi da bos mu (savrulunca carpacak bir sey olmasin)
+  #genis(x, y, N) {
+    const a = Math.round((x - this.x0) / H), b = Math.round((y - this.y0) / H);
+    for (let c = 0; c < 4; c++) for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) if (i * i + j * j <= N * N + 1 && this.dolu[(c * this.ny + b + j) * this.nx + a + i]) return false;
+    return true;
+  }
+  // Acil inis: R m icinde yol disi en yakin nokta, yoksa en yakin nokta. duz: rota cizilmeyecek, arada engel olmamali
+  // genis: once cevresi bu kadar hucre acik yeri arar, bulamazsa daralir; genis yer icin 20'ser m daha uzaga bakar
+  acilPed(p, R, duz, genis = 0) {
+    for (let N = genis; N > 0; N--) { const q = this.enYakinPed(p[0], p[1], R + 20 * (N - 1), (x, y) => !this.yolda(x, y) && this.#genis(x, y, N)); if (q) return q; }
+    return this.enYakinPed(p[0], p[1], R, (x, y) => !this.yolda(x, y) && (!duz || (this.bosMu(p, [x, y, p[2]]) && this.bosMu(p, [x, y, 6])))) || this.enYakinPed(p[0], p[1]);
   }
   #hucre(p) {
     const s = (v, n) => Math.max(0, Math.min(n - 1, Math.round(v)));

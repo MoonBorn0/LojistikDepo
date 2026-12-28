@@ -27,7 +27,7 @@ Bırakılamayan sipariş bir daha drone'a verilmez (`droneYok:<sipariş>`), tran
 - `ruzgarIvme(kmh)`; `ucusRuzgariUygun(kg, ruzgarKmh)` -> `ivme <= 0.6 * yukArac(kg/2).amax`
 - `bolgeBul(bolgeler, konum)` -> konum mahalle merkezinden iki eksende de 440 m içindeyse bölge, değilse `null`
 - `gorev = { id, customerId, kg, depo:{latitude,longitude}, musteri:{latitude,longitude}, ruzgarKmh, hamleKmh }`
-- `new SiparisUcusu({ ag, sehir, bolge, gorev })`: alanlar `sim, kargo, siparis, saat, bitti, sonuc, neden, birakmaSn, bitisSn`; `adim()` tam 0,05 sn ilerletir; `git(saniye)` o ana kadar adımlar
+- `new SiparisUcusu({ ag, bolgeler, veri, gorev })` (`veri[bolge.id]` = mahallenin ham verisi): alanlar `sim, kargo, siparis, saat, bitti, sonuc, neden, birakmaSn, bitisSn`; `adim()` tam 0,05 sn ilerletir; `git(saniye)` o ana kadar adımlar
 - Aynı görev her zaman aynı sonucu verir.
 
 ## Sunucu

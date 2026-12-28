@@ -10,6 +10,7 @@ import { Guvenlik } from './guvenlik.js';
 import { Esleme } from './esleme.js';
 
 const YER = 0.35, PIL_KALAN = 20;
+const ACIL_R = 40, ACIL_R_GPS = 15; // acil iniste yol disi yer bu uzakliga kadar aranir (m); GPS'siz drone duz ve kisa gider
 export const BIRAK_Z = 6;
 
 // Isaret 18 m'den 9 m yaricapta gorunur: 14 ve 28 m'lik halkalar arada bosluk birakmaz
@@ -49,8 +50,12 @@ export class Simulasyon {
       if (algi.korYasi > 10) { this.ivme = fizik(this.d.p, this.d.v, [0, 0, -0.7], [ruz[0] + algi.sapma[0], ruz[1] + algi.sapma[1], ruz[2]], FIZIK_DT, { ...this.arac, amax: 0 }); return; }
       vk = vk.map((v, i) => v - algi.hizHata[i]);
     }
-    this.ivme = fizik(this.d.p, this.d.v, vk, ruz, FIZIK_DT, this.arac);
+    // Bozucu gozlemcisi: olculen ivme - motorun verdigi ivme = ruzgar (0.5 sn suzgec); komut o kadar karsiya kaydirilir
+    const a = this.arac, wt = ((this.guvenlik || this).w ??= [0, 0]), v0 = [...this.d.v];
+    this.ivme = fizik(this.d.p, this.d.v, vk.map((v, i) => (i < 2 ? v - wt[i] * a.tau : v)), ruz, FIZIK_DT, a);
+    for (let i = 0; i < 2; i++) wt[i] += (((this.d.v[i] - v0[i]) / FIZIK_DT - this.ivme[i] - wt[i]) * FIZIK_DT) / 0.5;
   }
+  #kalanRuzgar() { const w = (this.guvenlik || this).w || [0, 0]; return this.ruzgar.map((v, i) => v - (w[i] || 0)); } // gozlemcinin karsilayamadigi kisim
   #sanilan() { return this.algi ? this.d.p.map((v, i) => v + this.algi.gpsHata[i] - (i < 2 ? this.gpsiz?.yer[i] || 0 : 0)) : this.d.p; } // drone'un kendini sandigi yer
   #sanilanD() { return this.algi?.gpsYok ? { ...this.d, v: this.d.v.map((v, i) => v + this.algi.hizHata[i] - (this.kayma?.hiz[i] || 0)) } : this.d; }
   #enYakinEngel() { // gercek dunyada
@@ -75,7 +80,7 @@ export class Simulasyon {
     if (!this.kosul.pil || this.pilBitis === undefined) return;
     if (this.sure > this.pilBitis) { this.durum = 'carpti'; this.carpilan = 'pil'; }
     else if (this.guvenlik && !this.acil && this.teslim && ['iniyor', 'birakiyor'].includes(this.durum) && this.sure > this.pilBitis - PIL_KALAN) { this.acil = 'pil'; this.durum = 'iniyor'; }
-    else if (this.guvenlik && !this.acil && this.durum === 'ucuyor' && this.sure > this.pilBitis - PIL_KALAN && (this.rota.length - this.idx) / 4 + 8 > this.pilBitis - this.sure) { this.acil = 'pil'; this.#rotala(this.d.p, this.d.p); }
+    else if (this.guvenlik && !this.acil && this.durum === 'ucuyor' && this.sure > this.pilBitis - PIL_KALAN && (this.rota.length - this.idx) / 4 + 8 > this.pilBitis - this.sure) { this.acil = 'pil'; this.#rotala(this.harita.acilPed(this.d.p, ACIL_R), this.d.p); }
   }
   // Drone'un elindeki harita gercekten farkli olabilir: rota, guvenlik ve esleme bunu kullanir, carpisma gercek sehirle hesaplanir
   bilinenAyarla(kutular) { this.bilinen = kutular; this.harita = new Harita(this.#planSehri(), [...this.gorulen]); }
@@ -106,7 +111,7 @@ export class Simulasyon {
   #gpsAcil() {
     this.arama = null;
     const { d } = this, yer = [...(this.gpsiz?.yer || [0, 0])], pe = this.#sanilan();
-    const p = this.durum === 'kalkiyor' ? this.bas : ['iniyor', 'birakiyor'].includes(this.durum) ? this.hedef : this.harita.enYakinPed(pe[0] + d.v[0] * 0.9, pe[1] + d.v[1] * 0.9) || pe;
+    const p = this.durum === 'kalkiyor' ? this.bas : ['iniyor', 'birakiyor'].includes(this.durum) ? this.hedef : this.harita.acilPed([pe[0] + d.v[0] * 0.9, pe[1] + d.v[1] * 0.9, pe[2]], ACIL_R_GPS, true) || pe;
     this.asil = this.hedef; this.acil = 'gps'; this.kayma = { hiz: [0, 0], yer, uzak: new Map(), hizlar: [] }; this.gpsiz = null; this.hedef = p; this.rota = [pe, p, [p[0], p[1], YER]];
     this.idx = 0; this.durum = 'iniyor'; this.bekleme = 0; this.dikeyAlt = 0;
   }
@@ -201,8 +206,21 @@ export class Simulasyon {
     this.deneme = 0; this.kontrol = { sure: this.sure, kalan: Infinity };
     this.teslim = false; this.hedef = hedef; this.rota = rota; this.idx = 0; this.durum = 'kalkiyor'; this.bekleme = 0; this.dikeyAlt = 0; return true;
   }
+  // Acil indigi yerden kalkip b'ye gider
+  devam(b, teslim) {
+    if (this.durum !== 'vardi') return false;
+    const bas = this.hedef, hedef = this.harita.enYakinPed(b[0], b[1]); if (!bas || !hedef) return false;
+    const rota = this.harita.rota([bas[0], bas[1], PED_Z], hedef); if (!rota) return false;
+    this.acil = null; this.teslim = !!teslim; this.bas = bas; this.hedef = hedef; this.rota = rota; this.idx = 0; this.durum = 'kalkiyor'; this.bekleme = 0; this.dikeyAlt = 0; this.deneme = 0; this.kontrol = { sure: this.sure, kalan: Infinity }; return true;
+  }
   #dikeyde() { const { p } = this.d; return p[2] < PED_Z - 1 && Math.hypot(p[0] - this.bas[0], p[1] - this.bas[1]) < 2; }
   #baslangic() { return this.durum === 'kalkiyor' || this.#dikeyde() ? this.bas : this.d.p; }
+  acilIn(neden) { // neden: 'ruzgar' ya da 'pil'
+    if (this.acil) return;
+    if (this.gpsiz) { this.#gpsAcil(); return; }
+    if (this.durum === 'ucuyor') { this.acil = neden; const pe = this.#sanilan(); this.#rotala(this.harita.acilPed(pe, ACIL_R, false, neden === 'ruzgar' ? 3 : 0), pe); }
+    else if (this.teslim && ['iniyor', 'birakiyor'].includes(this.durum)) { this.acil = neden; this.durum = 'iniyor'; }
+  }
   #rotala(b, bas) {
     const B = this.harita.enYakinPed(b[0], b[1]);
     const rota = this.harita.rota(bas, B);
@@ -255,8 +273,27 @@ export class Simulasyon {
     this.#ucur(this.son.komut);
     this.yol += Math.hypot(d.p[0] - x[0], d.p[1] - x[1], d.p[2] - x[2]);
   }
+  // Harita ya da yer yanlissa inis/kalkis sutunu gercekte bir duvarin dibinde kalir: guvenlik katmani noktaya yaklastirmaz, otopilot ortalanamadigi icin havada asili kalir.
+  // 8 sn'de yarim metre yol alinmadiysa nokta, gorulen duvardan uzaga (duvar yoksa genisleyen halkada) kaydirilir. Acil inis iptal edilmez:
+  // yakinda duvar yoksa (sert ruzgar ortalatmiyor) oldugu yere, gevsek ortalamayla iner; 4 denemede bir 8 m oteyi dener
+  #takildi(yon) {
+    const { d } = this;
+    if (this.dik?.yon !== yon || Math.abs(this.sure - this.dik.son) > 0.1) this.dik = { yon, z: d.p[2], t: this.sure, n: 0 }; // yeni kalkis/inis
+    const k = this.dik; k.son = this.sure;
+    if ((d.p[2] - k.z) * yon > 0.5) { k.z = d.p[2]; k.t = this.sure; }
+    if (this.sure - k.t < 8) return false;
+    if (++k.n > 8 && !this.acil) { this.durum = 'yolYok'; this.rota = null; this.dikeyAlt = 0; return true; }
+    let x = 0, y = 0; const { yakinlar = [], p = d.p } = this.gorus || {};
+    for (const { u, n } of yakinlar) if (u < 3 && u > 0.05) { x += (p[0] - n[0]) / u ** 3; y += (p[1] - n[1]) / u ** 3; }
+    const acil = this.acil && this.acil !== 'gps', halka = acil ? k.n % 4 === 0 : k.n > 3 || Math.hypot(x, y) < 0.1; let h = Math.hypot(x, y), R = 1.5;
+    if (halka || h < 0.1) { const a = 2.4 * k.n; x = Math.cos(a); y = Math.sin(a); h = 1; R = !halka ? 0 : acil ? 8 : 4 + 2 * k.n; }
+    const pe = this.#sanilan(), yer = this.kayma?.yer || [0, 0], q = [pe[0] - yer[0] + (R * x) / h, pe[1] - yer[1] + (R * y) / h, PED_Z];
+    if (yon > 0) this.bas = q; else this.hedef = q;
+    k.z = d.p[2]; k.t = this.sure; this.bekleme = 0; return false;
+  }
   // Dikey kalkis/inis: ag degil, basit otomatik pilot. Yolu kapaliysa bekler, 10 sn acilmazsa vazgecer.
   #dikey(yon) {
+    if (yon && this.#takildi(yon)) return;
     const { d } = this, q = yon > 0 ? this.bas : this.hedef, pe = this.#sanilan(), dx = q[0] - pe[0], dy = q[1] - pe[1], son = yon > 0 ? PED_Z : yon < 0 && (!this.teslim || this.acil) ? YER : BIRAK_Z, kalan = Math.abs(son - d.p[2]);
     this.sure += FIZIK_DT;
     let vk;
@@ -265,14 +302,14 @@ export class Simulasyon {
       if (uzakta) this.bekleme += FIZIK_DT;
       vk = [ex * s, ey * s, uzakta ? 0 : -Math.min(this.algi?.akisVar ? 3 : 4, 0.5 + kalan * 1.2)];
     } else {
-      const yerde = yon > 0 && d.p[2] < YER + 0.05; // yerdeki drone zaten kalkis noktasinda: GPS kaymissa ortalanmayi bekleme, dik kalk
-      const ortali = yerde || Math.hypot(dx, dy) < 0.6 && Math.hypot(d.v[0], d.v[1]) < 1;
+      const yerde = yon > 0 && d.p[2] < YER + 0.05 && !this.dik.n; // yerdeki drone zaten kalkis noktasinda: GPS kaymissa ortalanmayi bekleme, dik kalk
+      const pay = this.acil && this.dik.n ? 3 : 1, ortali = yerde || Math.hypot(dx, dy) < 0.6 * pay && Math.hypot(d.v[0], d.v[1]) < pay;
       const sutun = (k, r) => { // engel gidis yonunde ve yatayda drone'a yakin mi
         const z = (k[2] - d.p[2]) * yon - (r ? r : k[5]), u = r ? Math.hypot(k[0] - d.p[0], k[1] - d.p[1]) - r : kutuEnYakin(k, d.p[0], d.p[1], k[2], [0, 0, 0]);
         return u < 1.5 && z < 4 && (k[2] - d.p[2]) * yon > 0;
       };
       const kapali = this.dunya.kutular.some((o) => o.bilinmeyen && Math.abs(o.k[0] - d.p[0]) < 60 && Math.abs(o.k[1] - d.p[1]) < 60 && sutun(o.k)) || this.dunya.hareketli.some((o) => sutun(o.k, o.k[3]));
-      this.bekleme = kapali ? this.bekleme + FIZIK_DT : 0;
+      this.bekleme = kapali ? this.bekleme + FIZIK_DT : 0; if (kapali) this.dik.t = this.sure;
       if (this.bekleme > 10) { this.durum = 'yolYok'; this.rota = null; this.dikeyAlt = 0; return; }
       const hiz = kapali || !ortali ? 0 : Math.min(4, 0.5 + kalan * 1.2), sin = (v) => Math.max(-3, Math.min(3, v * 1.5));
       const hold = Math.max(-2, Math.min(2, 1.2 * (son - d.p[2]) - 0.8 * d.v[2]));
@@ -291,7 +328,7 @@ export class Simulasyon {
   #dikeyDenetle(vk, q) {
     if (this.dikeyAlt++ % ALT_ADIM) return this.dikeyVk;
     const { d } = this, yer = this.gpsiz?.yer || [0, 0], qq = q.map((v, i) => v + (i < 2 ? yer[i] : 0)), g = this.algi ? this.algi.gor(this.dunya, d, qq, qq) : gozlemle(this.dunya, d, qq, qq);
-    this.#esle(g);
+    this.gorus = g; this.#esle(g);
     if (this.kayma) this.#kaymaOlc(g);
     return (this.dikeyVk = this.guvenlik.denetle({ ...g, psi: g.olcumPsi ?? g.psi, harita: this.bilinen || this.sehir.kutular, kay: this.gpsiz ? this.algi.gpsHata.map((v, i) => v - (i < 2 ? this.gpsiz.yer[i] : 0)) : this.kayma ? this.algi.gpsHata.map((v, i) => v - (this.kayma.yer[i] || 0)) : this.algi?.gpsHata, dikey: true, kayar: this.algi?.gpsYok }, this.#sanilanD(), vk, this.arac).vk);
   }
@@ -360,7 +397,7 @@ export class Simulasyon {
       d.psi = g.psi;
       const vk = komut(this.ag.karar(g.g), d.psi);
       d.onceki = vk;
-      for (let a = 0; a < ALT_ADIM; a++) fizik(d.p, d.v, vk, this.ruzgar, FIZIK_DT, this.arac);
+      for (let a = 0; a < ALT_ADIM; a++) fizik(d.p, d.v, vk, this.#kalanRuzgar(), FIZIK_DT, this.arac);
       for (const o of har) for (let a = 0; a < 3; a++) o.k[a] += o.v[a] * KARAR_DT;
       iz.push([...d.p]);
       if (g.enYakin < YARICAP) break;
@@ -382,7 +419,7 @@ export class Simulasyon {
       const d = { p: [...this.d.p], v: [...this.d.v], onceki: vk, psi: this.d.psi, yuk: this.d.yuk };
       let enYakin = MENZIL, g, iz, ceza = 0;
       for (let s = 0; s < 3; s++) {
-        for (let q = 0; q < 12; q++) fizik(d.p, d.v, vk, this.ruzgar, FIZIK_DT, this.arac);
+        for (let q = 0; q < 12; q++) fizik(d.p, d.v, vk, this.#kalanRuzgar(), FIZIK_DT, this.arac);
         g = gozlemle({ ...dunya, hareketli: har.map((o) => ({ ...o, k: [0, 1, 2].map((c) => o.k[c] + o.v[c] * 0.2 * (s + 1)).concat(o.k[3]) })) }, d, (iz = rotaIlerle(this.rota, this.idx, d.p)).havuc, this.hedef);
         enYakin = Math.min(enYakin, g.enYakin); ceza += 1.6 * Math.max(0, 2 - (g.enYakin - YARICAP)) ** 2; // adim basi 0.4 x 4 karar
       }

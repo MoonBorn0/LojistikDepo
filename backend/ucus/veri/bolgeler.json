@@ -1,0 +1,8 @@
+[
+  { "id": "moda", "ad": "Moda", "il": "İstanbul", "lat": 40.98285, "lon": 29.0260 },
+  { "id": "levent", "ad": "Levent", "il": "İstanbul", "lat": 41.0790, "lon": 29.0110 },
+  { "id": "kizilay", "ad": "Kızılay", "il": "Ankara", "lat": 39.9208, "lon": 32.8541 },
+  { "id": "alsancak", "ad": "Alsancak", "il": "İzmir", "lat": 38.4370, "lon": 27.1420 },
+  { "id": "kaleici", "ad": "Kaleiçi", "il": "Antalya", "lat": 36.8845, "lon": 30.7055 },
+  { "id": "porsuk", "ad": "Porsuk", "il": "Eskişehir", "lat": 39.7772, "lon": 30.5215 }
+]

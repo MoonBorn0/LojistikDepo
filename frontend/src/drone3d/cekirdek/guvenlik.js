@@ -32,7 +32,7 @@ export class Guvenlik {
     this.simdi = Math.min(this.simdi, this.#bosluk(p, this.t0, this.sabit)); return { p, v };
   }
   #sec(gozlem, d, vk, arac) {
-    this.#engeller(gozlem, d.p); const h = Math.hypot(vk[0], vk[1]), m = hizSiniri(arac); if (h > m + 1e-6) vk = [(vk[0] * m) / h, (vk[1] * m) / h, vk[2]];
+    this.#engeller(gozlem, d.p); const h = Math.hypot(vk[0], vk[1]), m = hizSiniri({ ...arac, amax: Math.max(0.3 * arac.amax, arac.amax - Math.hypot(...(this.w || [0, 0])) / TEMKIN) }); if (h > m + 1e-6) vk = [(vk[0] * m) / h, (vk[1] * m) / h, vk[2]];
     d = this.#ilerle(d, arac); const ilk = this.#dene(d, vk, arac); if (ilk.ok) return { vk, mudahale: 0, bosluk: ilk.bosluk };
     const fark = (a) => Math.hypot(a[0] - vk[0], a[1] - vk[1], a[2] - vk[2]); let enIyi = null, en = -Infinity;
     for (const a of [...[0.75, 0.5, 0.25, 0].map((s) => vk.map((v) => v * s)), ...ADAY].sort((a, b) => fark(a) - fark(b))) { // agin istegine en yakindan basla
@@ -79,11 +79,11 @@ export class Guvenlik {
   #dene(d, vk, arac, en = -1) { const a = this.#ucur(d, vk, arac, 0.1, en); if (a.ok) return a; const b = this.#ucur(d, vk, arac, 0.8, Math.max(en, a.bosluk)); return b.ok || b.bosluk > a.bosluk ? b : a; }
   // Komutu `uygula` sn surdur (hizlanirken tam guc say), sonra tam fren (yavaslarken gucun %80'i). fizik() ile ayni model.
   #ucur(d, vk, { tau, tauz = tau, amax, azmax, inis = 9 }, uygula, en0) { // en0: bundan kotu cikan planin gerisi hesaplanmaz
-    const p = [...d.p], v = [...d.v], iz = []; let en = [...p], ek = [...p];
+    const [wx, wy] = this.w || [0, 0], p = [...d.p], v = [...d.v], iz = []; let en = [...p], ek = [...p];
     for (let t = DT; t < SURE; t += DT) {
-      const it = t <= uygula + 1e-6, g = it ? 1 : TEMKIN; let ax = ((it ? vk[0] : 0) - v[0]) / tau, ay = ((it ? vk[1] : 0) - v[1]) / tau; const az = ((it ? Math.max(-inis, vk[2]) : 0) - v[2]) / tauz, h = Math.hypot(ax, ay);
+      const it = t <= uygula + 1e-6, g = it ? 1 : TEMKIN; let ax = ((it ? vk[0] : 0) - v[0]) / tau - wx, ay = ((it ? vk[1] : 0) - v[1]) / tau - wy; const az = ((it ? Math.max(-inis, vk[2]) : 0) - v[2]) / tauz, h = Math.hypot(ax, ay);
       if (h > amax * g) { ax *= (amax * g) / h; ay *= (amax * g) / h; }
-      v[0] += ax * DT; v[1] += ay * DT; v[2] += Math.max(-azmax * g, Math.min(azmax * g, az)) * DT;
+      v[0] += (ax + wx) * DT; v[1] += (ay + wy) * DT; v[2] += Math.max(-azmax * g, Math.min(azmax * g, az)) * DT;
       for (let i = 0; i < 3; i++) { p[i] += v[i] * DT; en[i] = Math.min(en[i], p[i]); ek[i] = Math.max(ek[i], p[i]); }
       iz.push([p[0], p[1], p[2], t + this.t0]); if (!it && !this.hareket.length && Math.hypot(...v) < 0.1) break;
     }
