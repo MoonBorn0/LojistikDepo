@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ChartNoAxesCombined, RefreshCw } from 'lucide-react';
 import { API_URL } from '../config';
 import { EmptyState, PageHeader, Skeleton } from './ui';
+import ProfitWaterfall from './ProfitWaterfall';
 import './profit.css';
 
 const INITIAL = { goodsPct: 60, driverHourly: 250, kmWear: 4, droneFlight: 15 };
@@ -13,7 +14,6 @@ const money = value => {
 };
 const percent = value => value == null || !Number.isFinite(Number(value)) ? '—' : `${Number(value) < 0 ? '−' : ''}%${Math.abs(Number(value)).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
 const CHANNEL = { kamyon: 'Kamyon', transit: 'Transit', drone: 'Drone', aktarma: 'Aktarma' };
-const PARTS = [ ['Mal bedeli', 'goods', 'var(--container-blue)'], ['Yakıt', 'fuel', 'var(--warn)'], ['Sürücü', 'driver', 'var(--violet)'], ['Yıpranma', 'wear', 'var(--text-3)'], ['Drone', 'drone', 'var(--container-rust)'], ['Kalan kâr', 'profit', 'var(--ok)'] ];
 
 export default function ProfitView() {
   const [assumptions, setAssumptions] = useState(() => {
@@ -46,8 +46,6 @@ export default function ProfitView() {
     return filtered.slice(0, limit);
   }, [data, filter, limit]);
   const totals = data?.totals;
-  const barTotal = Math.max(0, Number(totals?.revenue) || 0);
-  const isLoss = Number(totals?.profit) < 0;
 
   function recalculate(event) {
     event.preventDefault();
@@ -77,7 +75,7 @@ export default function ProfitView() {
 
       <section className="panel profit-panel">
         <div className="panel-header"><h2>Paranın gittiği yer</h2><span className="panel-sub">{money(totals.revenue)} satış</span></div>
-        {barTotal <= 0 ? <EmptyState icon={ChartNoAxesCombined} title="Gösterilecek satış yok" /> : isLoss ? <div className="profit-loss-bars">{PARTS.map(([label, key, color]) => <div className="profit-loss-row" key={key}><span>{label}</span><span className="profit-track"><span style={{ width: `${Math.min(100, Math.abs(Number(totals[key] || 0)) / Math.max(1, ...PARTS.map(([, part]) => Math.abs(Number(totals[part] || 0)))) * 100)}%`, background: Number(totals[key]) < 0 ? 'var(--crit)' : color }} /></span><b>{money(totals[key])}</b></div>)}</div> : <div className="profit-bar-wrap"><div className="profit-bar" role="img" aria-label="Satış gelirinin gider ve kâr dağılımı">{PARTS.map(([label, key, color]) => <span key={key} title={`${label}: ${money(totals[key])}`} style={{ width: `${Math.max(0, Number(totals[key] || 0)) / barTotal * 100}%`, background: color }} />)}</div><div className="profit-legend">{PARTS.map(([label, key, color]) => <span key={key}><i style={{ background: color }} />{label}<b>{money(totals[key])}</b></span>)}</div></div>}
+        <ProfitWaterfall totals={totals} money={money} percent={percent} />
       </section>
 
       <section className="panel profit-panel"><div className="panel-header"><h2>Varsayımlar</h2></div><form className="profit-assumptions" onSubmit={recalculate}>{[['goodsPct','Mal bedeli (satışın yüzdesi)'],['driverHourly','Sürücü saat ücreti (₺)'],['kmWear','Km başı yıpranma (₺)'],['droneFlight','Drone uçuşu (₺)']].map(([key,label]) => <label key={key}>{label}<input type="number" min="0" max={key === 'goodsPct' ? 100 : 10000} step="any" value={draft[key]} onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))} /></label>)}<button className="btn btn-primary" type="submit"><RefreshCw size={15} />Yeniden hesapla</button></form><p className="profit-note">Yakıt gerçek sefer kaydından gelir. Diğerleri varsayımdır; kendi rakamlarınızı yazın.</p></section>

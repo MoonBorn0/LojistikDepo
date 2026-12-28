@@ -1,21 +1,41 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { 
-  Truck, Van, MapPin, CheckCircle2, QrCode, PenTool, RotateCcw, 
-  Send, ShieldCheck, Clock, Package, AlertTriangle, Smartphone, ChevronRight 
+import {
+  Truck, Van, MapPin, CheckCircle2, Check, QrCode, PenTool, RotateCcw, Clock
 } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
+import { Plate, Skeleton } from './ui';
+import SlideToConfirm from './SlideToConfirm';
+import './driver.css';
+
+function isFiniteNum(value) {
+  return value !== null && value !== undefined && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value));
+}
 
 function formatHours(hours) {
+  if (!isFiniteNum(hours)) return '—';
   const n = Number(hours);
-  if (!Number.isFinite(n) || n <= 0) return '0 dk';
+  if (n <= 0) return '0 dk';
   const totalMin = Math.round(n * 60);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (h === 0) return `${m} dk`;
   if (m === 0) return `${h} sa`;
   return `${h} sa ${m} dk`;
+}
+
+function formatWeightKg(value) {
+  if (!isFiniteNum(value)) return '—';
+  return `${Math.round(Number(value)).toLocaleString('tr-TR')} kg`;
+}
+
+function orderStatusInfo(ord) {
+  if (!ord) return { tone: '', label: '—' };
+  if (ord.signed) return { tone: 'badge-ok', label: 'İmzalandı' };
+  if (ord.status === 'TESLIM_EDILDI') return { tone: 'badge-warn', label: 'İmza bekliyor' };
+  if (ord.canSign) return { tone: 'badge-warn', label: 'Kapıda' };
+  return { tone: '', label: 'Yolda' };
 }
 
 export default function DriverMobileView() {
@@ -38,6 +58,7 @@ export default function DriverMobileView() {
   const scanSession = useRef(0);
   const shipmentRequest = useRef(0);
   const canvasRef = useRef(null);
+  const confirmPanelRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasSignature, setHasSignature] = useState(false);
 
@@ -287,8 +308,27 @@ export default function DriverMobileView() {
     }
   };
 
+  const handleSelectStop = (ord) => {
+    if (submitting) return;
+    setSelectedOrder(ord);
+    if (typeof window !== 'undefined' && window.innerWidth < 900 && confirmPanelRef.current) {
+      const reduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      confirmPanelRef.current.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'start'
+      });
+    }
+  };
+
   if (loading) {
-    return <div style={{ padding: '40px', textAlign: 'center' }}>Sürücü Portali Yükleniyor...</div>;
+    return (
+      <div className="panel drv-loading">
+        <div className="drv-loading-text">Sürücü ekranı yükleniyor…</div>
+        <Skeleton rows={4} height={22} />
+      </div>
+    );
   }
 
   const targetVehicleId = selectedVehicleId || shipmentData?.selectedVehicleId || shipmentData?.activeDelivery?.vehicle?.id;
@@ -300,22 +340,32 @@ export default function DriverMobileView() {
     driverHours.find(h => targetPlate && h.plate === targetPlate) ||
     null;
 
-  const drivingH = Math.max(0, Number(driverHour?.drivingHours) || 0);
-  const continuousH = Math.max(0, Number(driverHour?.continuousHours) || 0);
-  const remainingDailyH = driverHour && Number.isFinite(Number(driverHour.remainingDailyH))
+  const drivingH = isFiniteNum(driverHour?.drivingHours) ? Math.max(0, Number(driverHour.drivingHours)) : null;
+  const continuousH = isFiniteNum(driverHour?.continuousHours) ? Math.max(0, Number(driverHour.continuousHours)) : null;
+  const remainingDailyH = isFiniteNum(driverHour?.remainingDailyH)
     ? Math.max(0, Number(driverHour.remainingDailyH))
-    : Math.max(0, 9 - drivingH);
-  const remainingContinuousH = driverHour && Number.isFinite(Number(driverHour.remainingContinuousH))
+    : drivingH !== null
+      ? Math.max(0, 9 - drivingH)
+      : null;
+  const remainingContinuousH = isFiniteNum(driverHour?.remainingContinuousH)
     ? Math.max(0, Number(driverHour.remainingContinuousH))
-    : Math.max(0, 4.5 - continuousH);
-  const dailyPct = Math.min(100, Math.round((drivingH / 9) * 100));
-  const restType = driverHour?.restType || (driverHour?.status === 'Dinleniyor' ? ((Number(driverHour?.restRemainingH) || 0) > 1 ? 'GUNLUK' : 'MOLA') : null);
+    : continuousH !== null
+      ? Math.max(0, 4.5 - continuousH)
+      : null;
+  const dailyPct = drivingH !== null ? Math.min(100, Math.round((drivingH / 9) * 100)) : null;
+  const restRemainingH = isFiniteNum(driverHour?.restRemainingH) ? Math.max(0, Number(driverHour.restRemainingH)) : null;
+  const restType = driverHour?.restType || (driverHour?.status === 'Dinleniyor' ? ((restRemainingH ?? 0) > 1 ? 'GUNLUK' : 'MOLA') : null);
   const isResting = Boolean(restType);
-  const dailyColor = (drivingH >= 9 || remainingDailyH <= 0 || dailyPct >= 100)
-    ? 'var(--crit)'
-    : dailyPct > 80
-      ? 'var(--warn)'
-      : 'var(--accent)';
+  const dailyTone = (drivingH !== null && drivingH >= 9) || (remainingDailyH !== null && remainingDailyH <= 0) || (dailyPct !== null && dailyPct >= 100)
+    ? 'is-crit'
+    : (dailyPct !== null && dailyPct > 80)
+      ? 'is-warn'
+      : 'is-ok';
+  const continuousTone = continuousH !== null && continuousH >= 4.5
+    ? 'is-crit'
+    : continuousH !== null && continuousH >= 3.6
+      ? 'is-warn'
+      : '';
   const driverStateBadge = restType === 'GUNLUK'
     ? { tone: 'badge-warn', label: 'Günlük dinlenme' }
     : restType === 'YAKIT'
@@ -326,398 +376,422 @@ export default function DriverMobileView() {
           ? { tone: 'badge-info', label: 'Sürüyor' }
           : { tone: 'badge-ok', label: 'Hazır' };
 
+  const step1Done = barcodeScanned;
+  const step2Done = recipientName.trim().length > 0;
+  const step3Done = hasSignature;
+  const currentStep = !step1Done ? 1 : !step2Done ? 2 : !step3Done ? 3 : null;
+  const firstMissingReason = !step1Done
+    ? 'Önce koli barkodunu okut'
+    : !step2Done
+      ? 'Teslim alanın adını yaz'
+      : !step3Done
+        ? 'İmza al'
+        : '';
+
+  const selectedStatus = orderStatusInfo(selectedOrder);
+
   return (
-    <div>
-      {/* Üst Başlık */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
+    <div className="drv-page">
+      {/* Üst Başlık ve Araç */}
+      <header className="drv-header">
+        <div className="drv-title-group">
           <h1>Sürücü ekranı</h1>
-          <p className="muted" style={{ marginTop: '4px', maxWidth: '72ch' }}>Sürücünün durak listesi, koli barkodu okutma ve imzalı teslim adımları.</p>
+          <p className="drv-subtitle">
+            Sürücünün durak listesi, koli barkodu okutma ve imzalı teslim adımları.
+          </p>
         </div>
 
-        {/* Araç ve Şoför Durum Rozeti (Sürücüye Atanmış Araç Seçimi) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--surface-2)', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border)' }}>
-          {activeVehicle?.type === 'VAN' ? <Van size={22} color="var(--primary)" /> : <Truck size={22} color="var(--primary)" />}
-          <div>
-            <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>{activeVehicle?.plate || 'Araç atanmadı'}</div>
-            {activeVehicle?.driverName && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Kaptan: {activeVehicle.driverName}
-            </div>}
+        <div className="drv-vehicle-card">
+          <div className="drv-vehicle-main">
+            <span
+              className={`drv-vehicle-icon${activeVehicle?.type === 'VAN' ? ' is-van' : ''}`}
+              aria-hidden="true"
+            >
+              {activeVehicle?.type === 'VAN' ? <Van size={20} /> : <Truck size={20} />}
+            </span>
+            <div className="drv-vehicle-meta">
+              <div className="drv-vehicle-plate-row">
+                {activeVehicle?.plate ? (
+                  <Plate value={activeVehicle.plate} />
+                ) : (
+                  <span className="drv-vehicle-empty">Araç atanmadı</span>
+                )}
+                {activeVehicle && (
+                  <span className="badge badge-ok">Görevde</span>
+                )}
+              </div>
+              {activeVehicle?.driverName && (
+                <div className="drv-vehicle-driver">
+                  Sürücü: {activeVehicle.driverName}
+                </div>
+              )}
+            </div>
           </div>
+
           {shipmentData?.vehicles?.length > 1 && (
             <select
+              className="drv-vehicle-select"
               value={selectedVehicleId}
               disabled={submitting}
               onChange={(e) => loadDriverData(e.target.value)}
-              style={{ marginLeft: '6px', padding: '4px 8px', borderRadius: '6px', fontSize: '0.75rem' }}
-              title="Aktif Sürücü Aracını Değiştir"
+              aria-label="Araç seç"
             >
               {shipmentData.vehicles.map(v => (
                 <option key={v.id} value={v.id}>{v.plate} - {v.driverName}</option>
               ))}
             </select>
           )}
-          {activeVehicle && <span style={{ marginLeft: '4px', padding: '3px 8px', borderRadius: '4px', background: 'var(--ok)', color: '#fff', fontSize: '0.75rem', fontWeight: 'bold' }}>
-            GÖREVDE
-          </span>}
         </div>
-      </div>
+      </header>
 
-      {/* Çalışma süresi */}
-      <div className="panel" style={{ marginBottom: '16px', padding: '16px' }}>
-        <div className="panel-header" style={{ marginBottom: '12px' }}>
-          <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Clock size={18} style={{ color: 'var(--accent)' }} /> Çalışma süresi
-          </h3>
-          {driverHour && (
-            <span className={`badge ${driverStateBadge.tone}`}>{driverStateBadge.label}</span>
-          )}
-        </div>
-
-        {!driverHour ? (
-          <p className="muted" style={{ fontSize: '0.8125rem' }}>
-            {activeVehicle?.type === 'VAN'
-              ? 'Çalışma süresi takibi yalnızca kamyonlar için geçerlidir.'
-              : (hoursLoaded ? 'Bu araç için çalışma süresi kaydı bulunmuyor.' : 'Çalışma süresi yükleniyor...')}
-          </p>
-        ) : (
-          <div>
-            {isResting && (
-              <div
-                role="alert"
-                style={{
-                  marginBottom: '14px',
-                  padding: '12px 14px',
-                  borderRadius: '6px',
-                  background: restType === 'YAKIT' ? 'var(--accent-soft)' : 'var(--warn-soft)',
-                  border: restType === 'YAKIT' ? '1px solid var(--accent)' : '1px solid var(--warn)',
-                  borderLeft: restType === 'YAKIT' ? '3px solid var(--accent)' : '3px solid var(--warn)'
-                }}
-              >
-                <div style={{ fontSize: '1rem', fontWeight: 600, color: restType === 'YAKIT' ? 'var(--accent)' : 'var(--warn)' }}>
-                  {restType === 'GUNLUK'
-                    ? `Günlük dinlenme · ${formatHours(driverHour.restRemainingH)} kaldı`
-                    : restType === 'YAKIT'
-                      ? (Number(driverHour.restRemainingH) > 0
-                        ? `Yakıt alıyor · ${formatHours(driverHour.restRemainingH)} kaldı`
-                        : 'Yakıt alıyor')
-                      : `Mola · ${formatHours(driverHour.restRemainingH)} kaldı`}
-                </div>
-                <div style={{ fontSize: '0.8125rem', color: 'var(--text-1)', marginTop: '4px' }}>
-                  {restType === 'GUNLUK'
-                    ? 'Günlük 9 saat sürüş doldu; 11 saat günlük dinlenme.'
-                    : restType === 'YAKIT'
-                      ? 'Araç istasyonda yakıt alıyor'
-                      : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
-                </div>
-              </div>
+      <div className="drv-grid">
+        {/* Seçili teslimat ve onay adımları */}
+        <section ref={confirmPanelRef} className="panel drv-confirm">
+          <div className="panel-header">
+            <h2 className="drv-panel-title">
+              <PenTool size={18} className="drv-panel-icon" aria-hidden="true" />
+              Teslimat onayı
+            </h2>
+            {selectedOrder && (
+              <span className={`badge ${selectedStatus.tone}`}>{selectedStatus.label}</span>
             )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '12px' }}>
-              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
-                <div className="muted" style={{ fontSize: '0.75rem' }}>Bugünkü sürüş</div>
-                <div style={{ fontSize: '1.5rem', fontWeight: 600, lineHeight: 1.2, marginTop: '4px' }}>
-                  {formatHours(drivingH)}
-                </div>
-                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>9 sa günlük sınır</div>
-              </div>
-
-              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
-                <div className="muted" style={{ fontSize: '0.75rem' }}>Bugün kalan</div>
-                <div style={{ fontSize: '1.5rem', fontWeight: 600, lineHeight: 1.2, marginTop: '4px', color: dailyColor === 'var(--accent)' ? 'var(--ok)' : dailyColor }}>
-                  {formatHours(remainingDailyH)}
-                </div>
-                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>%{dailyPct} kullanıldı</div>
-              </div>
-
-              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px', padding: '12px' }}>
-                <div className="muted" style={{ fontSize: '0.75rem' }}>Kesintisiz sürüş</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 600, lineHeight: 1.25, marginTop: '4px', color: continuousH >= 4.5 ? 'var(--crit)' : continuousH >= 3.6 ? 'var(--warn)' : undefined }}>
-                  {formatHours(continuousH)} / 4,5 sa
-                </div>
-                <div className="muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
-                  {isResting
-                    ? (restType === 'GUNLUK'
-                      ? 'Günlük dinlenme sürüyor'
-                      : restType === 'YAKIT'
-                        ? 'Araç istasyonda yakıt alıyor'
-                        : 'Zorunlu mola sürüyor')
-                    : `Sonraki zorunlu molaya ${formatHours(remainingContinuousH)} kaldı`}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
-              <div style={{ width: `${dailyPct}%`, height: '100%', background: dailyColor }} />
-            </div>
           </div>
-        )}
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
-        
-        {/* SOL: Mağaza Teslimat Durakları Listesi */}
-        <div className="card">
-          <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <MapPin size={20} style={{ color: 'var(--accent)' }} /> Dağıtım Durakları Listesi
-          </h3>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '560px', overflowY: 'auto' }}>
-            {!shipmentData?.orders?.length && <p className="muted">Bu araçta teslimat yok.</p>}
-            {shipmentData?.orders?.map((ord, idx) => {
-              const isSelected = selectedOrder?.id === ord.id;
-              const isDelivered = ord.status === 'TESLIM_EDILDI';
-
-              return (
-                <div
-                  key={ord.id}
-                  onClick={() => { if (!submitting) setSelectedOrder(ord); }}
-                  style={{
-                    padding: '14px',
-                    borderRadius: '8px',
-                    background: isSelected 
-                      ? 'var(--accent-soft)' 
-                      : (isDelivered ? 'var(--ok-soft)' : 'var(--surface-2)'),
-                    border: isSelected 
-                      ? '2px solid var(--accent)' 
-                      : (isDelivered ? '1px solid var(--ok)' : '1px solid var(--border)'),
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    transition: 'all 0.2s ease'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '50%',
-                      background: isDelivered ? 'var(--ok)' : 'var(--accent)',
-                      color: '#fff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontWeight: 'bold',
-                      fontSize: '0.85rem'
-                    }}>
-                      {isDelivered ? '✓' : idx + 1}
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
-                        {ord.customerName}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                        {ord.customerAddress} • {ord.demandKg} kg
-                      </div>
-                      <div className="mono">{ord.barcode}</div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className={ord.signed ? 'badge badge-ok' : isDelivered || ord.canSign ? 'badge badge-warn' : 'badge'}>
-                      {ord.signed ? 'İmzalandı' : isDelivered ? 'İmza bekliyor' : ord.canSign ? 'Kapıda' : 'Yolda'}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* SAĞ: Barkod Okutma ve Dijital İmza (Proof-of-Delivery) */}
-        <div className="card" style={{ border: '1px solid var(--accent-soft)' }}>
-          <h3 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <PenTool size={20} /> Teslimat Onayı & İmzası (PoD)
-          </h3>
 
           {selectedOrder ? (
             <div>
-              <div style={{ background: 'var(--surface-2)', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Seçili Teslimat Noktası:</div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 'bold', marginTop: '2px' }}>
-                  {selectedOrder.customerName}
+              <div className="drv-selected-box">
+                <div className="drv-selected-head">
+                  <span className="drv-selected-kicker">Seçili teslimat</span>
                 </div>
-                <div className="mono">{selectedOrder.barcode}</div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--ok)', marginTop: '4px' }}>
-                  Yük Ağırlığı: {selectedOrder.demandKg} kg • Durum: {selectedOrder.status}
+                <div className="drv-selected-name">{selectedOrder.customerName}</div>
+                <div className="drv-selected-meta">
+                  <span>{selectedOrder.barcode || '—'}</span>
+                  <span>Yük: {formatWeightKg(selectedOrder.demandKg)}</span>
+                  <span>Durum: {selectedStatus.label}</span>
                 </div>
               </div>
 
               {selectedOrder.signed ? (
-                <div style={{ textAlign: 'center', padding: '30px 10px', color: 'var(--ok)' }}>
-                  <CheckCircle2 size={48} style={{ margin: '0 auto 12px auto' }} />
+                <div className="drv-signed-box">
+                  <CheckCircle2 size={40} aria-hidden="true" />
                   <h3>Bu teslimat tamamlandı ve imza kaydedildi.</h3>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Sonraki durağı seçebilirsiniz.</p>
+                  <p>Sonraki durağı seçebilirsiniz.</p>
                 </div>
               ) : !selectedOrder.canSign ? (
-                <p className="muted">Araç müşteriye varınca imza alınabilir.</p>
+                <p className="drv-wait-note">Araç müşteriye varınca imza alınabilir.</p>
               ) : (
                 <div>
-                  {/* 1. ADIM: Barkod / QR Okutma */}
-                  <div style={{ marginBottom: '18px' }}>
-                    <label style={{ fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-                      <QrCode size={16} color="var(--primary)" /> 1. Adım: Koli Barkod / QR Doğrulama
-                    </label>
-
-                    <div style={{
-                      border: barcodeScanned ? '2px solid var(--ok)' : '2px dashed var(--line-strong)',
-                      borderRadius: '8px',
-                      padding: '16px',
-                      textAlign: 'center',
-                      background: barcodeScanned ? 'var(--ok-soft)' : 'rgba(0,0,0,0.2)'
-                    }}>
-                      {barcodeScanned ? (
-                        <div style={{ color: 'var(--ok)', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                          <CheckCircle2 size={20} /> Koli barkodu okundu ({scannedBarcodeValue})
+                  <ol className="drv-steps">
+                    {/* 1. Adım: Koli barkodu */}
+                    <li
+                      className={`drv-step${step1Done ? ' is-done' : ''}${currentStep === 1 ? ' is-current' : ''}`}
+                    >
+                      <div className="drv-step-head">
+                        <div className="drv-step-title-row">
+                          <span className="drv-step-num" aria-hidden="true">
+                            {step1Done ? <Check size={16} strokeWidth={2.5} /> : '1'}
+                          </span>
+                          <span className="drv-step-title">Koli barkodu</span>
                         </div>
-                      ) : (
-                        <div>
-                          <p style={{ margin: '0 0 10px 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            Koli üzerindeki QR/Barkod etiketi gerçek kamerayla okutun veya hızlı doğrulayın
-                          </p>
-                          {isCameraOpen ? (
-                            <div style={{ marginBottom: '10px' }}>
-                              <div style={{ position: 'relative', maxWidth: '280px', margin: '0 auto 8px auto', borderRadius: '8px', overflow: 'hidden', border: '2px solid var(--accent)', background: '#000' }}>
-                                <video ref={videoRef} style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }} playsInline muted />
-                                <div style={{ position: 'absolute', left: '10%', right: '10%', top: '50%', height: '2px', background: 'var(--crit)', boxShadow: 'none' }} />
-                              </div>
-                              <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                                <button
-                                  type="button"
-                                  onClick={handleSimulateBarcodeScan}
-                                  style={{ padding: '6px 12px', background: 'var(--ok)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
-                                > Vizördeki Barkodu Yakala </button>
-                                <button
-                                  type="button"
-                                  onClick={stopCameraScanner}
-                                  className="btn btn-danger"
-                                >
-                                  Kapat
-                                </button>
-                              </div>
+                        {step1Done && <span className="sr-only">Tamamlandı</span>}
+                      </div>
+
+                      <div className={`drv-scan-box${step1Done ? ' is-done' : ''}`}>
+                        {step1Done ? (
+                          <div className="drv-scan-done">
+                            <CheckCircle2 size={20} aria-hidden="true" />
+                            <span>Koli barkodu okundu ({scannedBarcodeValue})</span>
+                          </div>
+                        ) : isCameraOpen ? (
+                          <div className="drv-camera-wrap">
+                            <div className="drv-camera-frame">
+                              <video
+                                ref={videoRef}
+                                className="drv-camera-video"
+                                playsInline
+                                muted
+                              />
+                              <div className="drv-camera-line" aria-hidden="true" />
                             </div>
-                          ) : (
-                            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                            <div className="drv-scan-actions">
+                              <button
+                                type="button"
+                                onClick={handleSimulateBarcodeScan}
+                                className="btn btn-primary drv-btn"
+                              >
+                                Barkodu elle doğrula
+                              </button>
+                              <button
+                                type="button"
+                                onClick={stopCameraScanner}
+                                className="btn btn-danger drv-btn"
+                              >
+                                Kapat
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="drv-scan-hint">
+                              Koli üzerindeki barkodu kamerayla okutun veya elle doğrulayın.
+                            </p>
+                            <div className="drv-scan-actions">
                               <button
                                 type="button"
                                 onClick={startCameraScanner}
-                                className="btn btn-primary"
-                              > Gerçek Kamera ile Tara </button>
+                                className="btn btn-primary drv-btn"
+                              >
+                                <QrCode size={18} aria-hidden="true" />
+                                Kamerayla okut
+                              </button>
                               <button
                                 type="button"
-                                onClick={() => handleSimulateBarcodeScan()}
-                                style={{
-                                  padding: '8px 14px',
-                                  background: 'var(--primary)',
-                                  color: '#fff',
-                                  border: 'none',
-                                  borderRadius: '6px',
-                                  fontWeight: 'bold',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '6px'
-                                }}
+                                onClick={handleSimulateBarcodeScan}
+                                className="btn drv-btn"
                               >
-                                <QrCode size={16} /> Hızlı Barkod Doğrula
+                                Barkodu elle doğrula
                               </button>
                             </div>
+                          </>
+                        )}
+                      </div>
+                    </li>
+
+                    {/* 2. Adım: Teslim alan */}
+                    <li
+                      className={`drv-step${step2Done ? ' is-done' : ''}${currentStep === 2 ? ' is-current' : ''}`}
+                    >
+                      <div className="drv-step-head">
+                        <div className="drv-step-title-row">
+                          <span className="drv-step-num" aria-hidden="true">
+                            {step2Done ? <Check size={16} strokeWidth={2.5} /> : '2'}
+                          </span>
+                          <label htmlFor="drv-recipient-input" className="drv-step-title drv-step-label">
+                            Teslim alan
+                          </label>
+                        </div>
+                        {step2Done && <span className="sr-only">Tamamlandı</span>}
+                      </div>
+
+                      <input
+                        id="drv-recipient-input"
+                        type="text"
+                        className="drv-input"
+                        placeholder="Örn. Ahmet Demir"
+                        value={recipientName}
+                        onChange={(e) => setRecipientName(e.target.value)}
+                        autoComplete="name"
+                      />
+                    </li>
+
+                    {/* 3. Adım: İmza */}
+                    <li
+                      className={`drv-step${step3Done ? ' is-done' : ''}${currentStep === 3 ? ' is-current' : ''}`}
+                    >
+                      <div className="drv-step-head">
+                        <div className="drv-step-title-row">
+                          <span className="drv-step-num" aria-hidden="true">
+                            {step3Done ? <Check size={16} strokeWidth={2.5} /> : '3'}
+                          </span>
+                          <span className="drv-step-title">İmza</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={clearSignature}
+                          className="drv-btn-clear"
+                          disabled={!hasSignature || submitting}
+                        >
+                          <RotateCcw size={16} aria-hidden="true" />
+                          Temizle
+                        </button>
+                      </div>
+
+                      <div className="drv-sig-pad">
+                        <canvas
+                          ref={canvasRef}
+                          width={400}
+                          height={140}
+                          className="drv-sig-canvas"
+                          aria-label="İmza alanı"
+                          onMouseDown={startDrawing}
+                          onMouseMove={draw}
+                          onMouseUp={stopDrawing}
+                          onMouseLeave={stopDrawing}
+                          onTouchStart={startDrawing}
+                          onTouchMove={draw}
+                          onTouchEnd={stopDrawing}
+                        />
+                        <div className="drv-sig-guide" aria-hidden="true">
+                          <span className="drv-sig-baseline" />
+                          {!hasSignature && (
+                            <span className="drv-sig-hint">Buraya imzala</span>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      </div>
+                    </li>
+                  </ol>
 
-                  {/* 2. ADIM: Teslim Alan Yetkili */}
-                  <div style={{ marginBottom: '18px' }}>
-                    <label style={{ fontSize: '0.85rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
-                      2. Adım: Teslim Alan Mağaza Yetkilisi:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Örn: Ahmet Demir (Mağaza Müdürü)"
-                      value={recipientName}
-                      onChange={(e) => setRecipientName(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border)',
-                        background: 'var(--surface-light, var(--surface-2))',
-                        color: 'var(--text)',
-                        fontSize: '0.9rem'
-                      }}
-                    />
-                  </div>
-
-                  {/* 3. ADIM: Dijital İmza Canvas */}
-                  <div style={{ marginBottom: '18px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <label style={{ fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <PenTool size={16} color="var(--primary)" /> 3. Adım: Müşteri Islak/Dijital İmzası
-                      </label>
-                      <button
-                        type="button"
-                        onClick={clearSignature}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: 'var(--crit)',
-                          fontSize: '0.75rem',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '2px'
-                        }}
-                      >
-                        <RotateCcw size={12} /> Temizle
-                      </button>
-                    </div>
-
-                    <div style={{
-                      border: '1px solid var(--line-strong)',
-                      borderRadius: '8px',
-                      background: '#ffffff',
-                      overflow: 'hidden',
-                      touchAction: 'none'
-                    }}>
-                      <canvas
-                        ref={canvasRef}
-                        width={400}
-                        height={120}
-                        style={{ width: '100%', height: '120px', display: 'block', cursor: 'crosshair' }}
-                        onMouseDown={startDrawing}
-                        onMouseMove={draw}
-                        onMouseUp={stopDrawing}
-                        onMouseLeave={stopDrawing}
-                        onTouchStart={startDrawing}
-                        onTouchMove={draw}
-                        onTouchEnd={stopDrawing}
-                      />
-                    </div>
-                    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
-                      Parmak veya fare ile yukarıdaki beyaz alana imza atınız.
-                    </span>
-                  </div>
-
-                  {/* Onay Butonu */}
-                  <button
-                    type="button"
-                    onClick={handleCompleteDelivery}
-                    disabled={submitting}
-                    className="btn btn-primary" style={{ width: '100%' }}
-                  >
-                    <Send size={18} />
-                    {submitting ? 'Kaydediliyor...' : 'Teslimatı İmzala ve Tamamla'}
-                  </button>
+                  <SlideToConfirm
+                    label="Teslim etmek için kaydır"
+                    busyLabel="Kaydediliyor…"
+                    disabled={Boolean(firstMissingReason)}
+                    disabledReason={firstMissingReason}
+                    busy={submitting}
+                    onConfirm={handleCompleteDelivery}
+                  />
                 </div>
               )}
             </div>
           ) : (
-            <p style={{ color: 'var(--text-muted)' }}>Lütfen soldan bir teslimat noktası seçin.</p>
+            <p className="drv-wait-note">Durak listesinden bir teslimat seçin.</p>
           )}
-        </div>
+        </section>
+
+        {/* Dağıtım durakları listesi */}
+        <section className="panel drv-stops">
+          <div className="panel-header">
+            <h2 className="drv-panel-title">
+              <MapPin size={18} className="drv-panel-icon" aria-hidden="true" />
+              Dağıtım durakları
+            </h2>
+            {shipmentData?.orders?.length > 0 && (
+              <span className="panel-sub">{shipmentData.orders.length} durak</span>
+            )}
+          </div>
+
+          <div className="drv-stop-list">
+            {!shipmentData?.orders?.length && (
+              <p className="drv-hours-empty">Bu araçta teslimat yok.</p>
+            )}
+            {shipmentData?.orders?.map((ord, idx) => {
+              const isSelected = selectedOrder?.id === ord.id;
+              const isDelivered = ord.status === 'TESLIM_EDILDI';
+              const status = orderStatusInfo(ord);
+
+              return (
+                <button
+                  key={ord.id}
+                  type="button"
+                  className={`drv-stop-btn${isSelected ? ' is-selected' : ''}${isDelivered ? ' is-delivered' : ''}`}
+                  aria-pressed={isSelected}
+                  disabled={submitting}
+                  onClick={() => handleSelectStop(ord)}
+                >
+                  <span
+                    className={`drv-stop-index${isDelivered ? ' is-done' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {isDelivered ? <Check size={16} strokeWidth={2.5} /> : idx + 1}
+                  </span>
+                  <span className="drv-stop-body">
+                    <span className="drv-stop-top">
+                      <span className="drv-stop-name">{ord.customerName}</span>
+                      <span className={`badge ${status.tone}`}>{status.label}</span>
+                    </span>
+                    <span className="drv-stop-meta">
+                      {ord.customerAddress || '—'} · {formatWeightKg(ord.demandKg)}
+                    </span>
+                    <span className="drv-stop-code">{ord.barcode || '—'}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Çalışma süresi */}
+        <section className="panel drv-hours">
+          <div className="panel-header">
+            <h2 className="drv-panel-title">
+              <Clock size={18} className="drv-panel-icon" aria-hidden="true" />
+              Çalışma süresi
+            </h2>
+            {driverHour && (
+              <span className={`badge ${driverStateBadge.tone}`}>{driverStateBadge.label}</span>
+            )}
+          </div>
+
+          {!driverHour ? (
+            <p className="drv-hours-empty">
+              {activeVehicle?.type === 'VAN'
+                ? 'Çalışma süresi takibi yalnızca kamyonlar için geçerlidir.'
+                : (hoursLoaded ? 'Bu araç için çalışma süresi kaydı bulunmuyor.' : 'Çalışma süresi yükleniyor…')}
+            </p>
+          ) : (
+            <div>
+              {isResting && (
+                <div
+                  role="alert"
+                  className={`drv-rest-alert${restType === 'YAKIT' ? ' is-fuel' : ''}`}
+                >
+                  <div className="drv-rest-title">
+                    {restType === 'GUNLUK'
+                      ? (restRemainingH !== null
+                        ? `Günlük dinlenme · ${formatHours(restRemainingH)} kaldı`
+                        : 'Günlük dinlenme')
+                      : restType === 'YAKIT'
+                        ? (restRemainingH !== null && restRemainingH > 0
+                          ? `Yakıt alıyor · ${formatHours(restRemainingH)} kaldı`
+                          : 'Yakıt alıyor')
+                        : (restRemainingH !== null
+                          ? `Mola · ${formatHours(restRemainingH)} kaldı`
+                          : 'Mola')}
+                  </div>
+                  <div className="drv-rest-desc">
+                    {restType === 'GUNLUK'
+                      ? 'Günlük 9 saat sürüş doldu; 11 saat günlük dinlenme.'
+                      : restType === 'YAKIT'
+                        ? 'Araç istasyonda yakıt alıyor.'
+                        : 'Kesintisiz 4,5 saat doldu; 45 dk mola.'}
+                  </div>
+                </div>
+              )}
+
+              <div className="drv-hours-grid">
+                <div className="drv-hours-card">
+                  <div className="drv-hours-label">Bugünkü sürüş</div>
+                  <div className="drv-hours-val">{formatHours(drivingH)}</div>
+                  <div className="drv-hours-note">9 sa günlük sınır</div>
+                </div>
+
+                <div className="drv-hours-card">
+                  <div className="drv-hours-label">Bugün kalan</div>
+                  <div className={`drv-hours-val ${dailyTone}`}>
+                    {formatHours(remainingDailyH)}
+                  </div>
+                  <div className="drv-hours-note">
+                    {dailyPct !== null ? `%${dailyPct} kullanıldı` : '—'}
+                  </div>
+                </div>
+
+                <div className="drv-hours-card">
+                  <div className="drv-hours-label">Kesintisiz sürüş</div>
+                  <div className={`drv-hours-val${continuousTone ? ` ${continuousTone}` : ''}`}>
+                    {continuousH !== null ? `${formatHours(continuousH)} / 4,5 sa` : '—'}
+                  </div>
+                  <div className="drv-hours-note">
+                    {isResting
+                      ? (restType === 'GUNLUK'
+                        ? 'Günlük dinlenme sürüyor'
+                        : restType === 'YAKIT'
+                          ? 'Araç istasyonda yakıt alıyor'
+                          : 'Zorunlu mola sürüyor')
+                      : remainingContinuousH !== null
+                        ? `Sonraki zorunlu molaya ${formatHours(remainingContinuousH)} kaldı`
+                        : '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="drv-hours-track">
+                <div
+                  className={`drv-hours-bar${dailyTone !== 'is-ok' ? ` ${dailyTone}` : ''}`}
+                  style={{ width: `${dailyPct ?? 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

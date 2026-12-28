@@ -1,0 +1,404 @@
+/* =========================================================
+   Canlı harita araç takip çubuğu stilleri (fol-)
+   ========================================================= */
+
+.fol-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  max-width: 860px;
+  margin: 0 auto;
+  z-index: 600;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-pop);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-1);
+  cursor: default;
+}
+
+.fol-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.fol-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.fol-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fol-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.fol-close:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+  border-color: var(--line-strong);
+}
+
+/* ---------- Sefer ilerleme şeridi ---------- */
+.fol-journey {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(120px, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fol-journey-empty {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.fol-stop {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-1);
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fol-stop-dest {
+  text-align: right;
+}
+
+.fol-track-wrap {
+  position: relative;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 11px;
+}
+
+.fol-track-rail {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+
+.fol-track-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--fol-mode, var(--mode-truck));
+  transition: width 0.6s linear;
+}
+
+.fol-track-end {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--line-strong);
+}
+
+.fol-track-end.is-start {
+  left: -3px;
+  background: var(--fol-mode, var(--mode-truck));
+}
+
+.fol-track-end.is-end {
+  right: -3px;
+}
+
+.fol-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--fol-mode, var(--mode-truck));
+  color: #ffffff;
+  border: 2px solid var(--surface);
+  transition: left 0.6s linear;
+  pointer-events: none;
+}
+
+.fol-progress-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.fol-pct {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.fol-rem {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 10 hücreli göstergeler (.dl-battery dili) ---------- */
+.fol-gauges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.fol-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fol-gauge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fol-gauge-label {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fol-gauge-val {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fol-gauge-val.is-warn {
+  color: var(--warn);
+}
+
+.fol-gauge-val.is-crit {
+  color: var(--crit);
+}
+
+.fol-cells {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+}
+
+.fol-cell {
+  height: 10px;
+  border-radius: 1px;
+  background: var(--surface-3);
+}
+
+.fol-cell.is-ok {
+  background: var(--ok);
+}
+
+.fol-cell.is-warn {
+  background: var(--warn);
+}
+
+.fol-cell.is-crit {
+  background: var(--crit);
+}
+
+/* ---------- Aktif olay satırı ---------- */
+.fol-incident {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+
+.fol-incident-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fol-incident-rem {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 640px altı (mobil / 390px) ---------- */
+@media (max-width: 640px) {
+  .fol-bar {
+    left: 8px;
+    right: 8px;
+    bottom: 20px;
+    max-width: none;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .fol-head {
+    gap: 6px;
+    align-items: flex-start;
+  }
+
+  .fol-identity {
+    gap: 4px 6px;
+  }
+
+  .fol-journey {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      'origin dest'
+      'track meta';
+    gap: 4px 8px;
+  }
+
+  .fol-stop {
+    max-width: none;
+    font-size: 0.75rem;
+  }
+
+  .fol-stop-origin {
+    grid-area: origin;
+  }
+
+  .fol-stop-dest {
+    grid-area: dest;
+  }
+
+  .fol-track-wrap {
+    grid-area: track;
+    height: 20px;
+    padding: 0 9px;
+  }
+
+  .fol-marker {
+    width: 18px;
+    height: 18px;
+  }
+
+  .fol-progress-meta {
+    grid-area: meta;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .fol-pct {
+    font-size: 1rem;
+  }
+
+  .fol-gauges {
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  .fol-gauge {
+    gap: 3px;
+  }
+
+  .fol-gauge-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+
+  .fol-gauge-label {
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    max-width: 100%;
+  }
+
+  .fol-gauge-val {
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .fol-cells {
+    gap: 1px;
+    padding: 1px;
+  }
+
+  .fol-cell {
+    height: 8px;
+  }
+
+  .fol-incident {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    padding-top: 5px;
+  }
+
+  .fol-incident-text {
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fol-track-fill,
+  .fol-marker,
+  .fol-close {
+    transition: none;
+  }
+}

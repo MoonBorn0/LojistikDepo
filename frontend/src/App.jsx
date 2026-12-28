@@ -4,9 +4,12 @@ import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, usePar
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, Tooltip, useMapEvents } from 'react-leaflet';
 import { Package, Truck, Van, Bell, Map as MapIcon, LogOut, Moon, Sun, Building2, Layers, Cpu, Navigation2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Smartphone, Boxes, Pause, RefreshCcw, SlidersHorizontal, Clapperboard, Construction, X, Plus, QrCode, Trash2, Container, Plane, Search, Ban, FileText, Archive, CalendarClock, Coins, Video } from 'lucide-react';
 import OverviewDashboard from './components/OverviewDashboard';
+import VehicleFollowBar, { FollowMapController } from './components/VehicleFollowBar';
 import { FlapClock } from './components/LiveNumber';
 import LoginView from './components/LoginView';
-import { PageHeader, EmptyState, Skeleton, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS, stripEmoji, idleDroneIcon } from './components/ui';
+import StockShelf from './components/StockShelf';
+import AlertsView from './components/AlertsView';
+import { PageHeader, Plate, Mode, ROLE_LABEL, cssVar, vehicleIcon, warehouseIcon, hubIcon, routeStyle, uniqueRoutes, MAP_TILES, NETWORK_BOUNDS, stripEmoji, idleDroneIcon } from './components/ui';
 import { socket } from './socket';
 import { SESSION_EXPIRED } from './session';
 import toast, { Toaster, useToasterStore } from 'react-hot-toast';
@@ -409,7 +412,7 @@ function App() {
                 <Route path="/drones/:id/live" element={<DroneLiveView />} />
                 <Route path="/city" element={<CityDeliveryView activeRoutes={activeRoutes} />} />
                 <Route path="/inventory" element={<Inventory role={role} />} />
-                <Route path="/alerts" element={<Alerts />} />
+                <Route path="/alerts" element={<AlertsView />} />
                 <Route path="/warehouse/:id" element={<WarehouseDetail />} />
                 <Route path="/wlp" element={<WlpPlanner />} />
                 <Route path="/warehouse-picking" element={<WarehousePicker />} />
@@ -482,6 +485,7 @@ function LiveMap({ activeRoutes }) {
     };
   }, []);
   const incidentMarkers = React.useRef(new Map());
+  const vehicleMarkers = React.useRef(new Map());
   const TriangleAlert = React.useMemo(() => React.lazy(() => import('lucide-react/dist/esm/icons/triangle-alert.mjs')), []);
   const triggerIncident = async () => {
     setToolsOpen(false);
@@ -508,6 +512,9 @@ function LiveMap({ activeRoutes }) {
   const [droneDeliveries, setDroneDeliveries] = useState([]);
   const [dronePanelOpen, setDronePanelOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [followedId, setFollowedId] = useState(null);
+  const [followPaused, setFollowPaused] = useState(false);
+  const [followResumeSeq, setFollowResumeSeq] = useState(0);
   const toolsMenuRef = React.useRef(null);
   const isAdmin = localStorage.getItem('role') === 'ADMIN';
 
@@ -671,11 +678,80 @@ function LiveMap({ activeRoutes }) {
   const displayedRoutes = { ...fetchedRoutes, ...(activeRoutes || {}) };
   const incidentByVehicle = new Map(incidents.map(row => [row.vehicleId, row]));
   const isMovingStatus = (s) => s === 'Transferde' || s === 'Yolda' || s === 'Dağıtımda' || s === 'Depodan yüklüyor' || s === 'Yükleniyor';
+  const followedVehicle = followedId != null ? vehicles.find(v => v.id === followedId) || null : null;
+  const followTripEnded = followedId != null && (!followedVehicle || !isMovingStatus(followedVehicle.status));
+
+  useEffect(() => {
+    if (followedId == null) return undefined;
+    let cancelled = false;
+    let timer;
+    let controller;
+    const reloadVehicles = () => {
+      controller?.abort();
+      controller = new AbortController();
+      fetch(`${API_URL}/api/vehicles`, { signal: controller.signal })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => { if (!cancelled && Array.isArray(data)) setVehicles(data); })
+        .catch(() => {});
+    };
+    const scheduleReload = () => {
+      clearTimeout(timer);
+      timer = setTimeout(reloadVehicles, 1500);
+    };
+    reloadVehicles();
+    socket.on('data_changed', scheduleReload);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+      socket.off('data_changed', scheduleReload);
+    };
+  }, [followedId]);
+
+  useEffect(() => {
+    if (!followTripEnded) return undefined;
+    const timer = setTimeout(() => {
+      setFollowedId(null);
+      setFollowPaused(false);
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [followTripEnded, followedId]);
+
+  const startFollow = (id) => {
+    vehicleMarkers.current.get(id)?.closePopup();
+    setFollowedId(id);
+    setFollowPaused(false);
+    setFollowResumeSeq(s => s + 1);
+  };
+  const stopFollow = React.useCallback(() => {
+    setFollowedId(null);
+    setFollowPaused(false);
+  }, []);
+  const pauseFollow = React.useCallback(() => {
+    setFollowPaused(true);
+  }, []);
+  const resumeFollow = React.useCallback(() => {
+    setFollowPaused(false);
+    setFollowResumeSeq(s => s + 1);
+  }, []);
+
   const onMap = vehicles.filter(v => incidentByVehicle.has(v.id) || isMovingStatus(v.status) || v.status === 'Bakımda');
   const idleDrones = vehicles.filter(v => v.type === 'DRONE' && v.status === 'Boşta' && v.latitude != null && v.longitude != null);
   const countBy = (type) => onMap.filter(v => vehicleType(v) === type && v.status !== 'Bakımda').length;
   const activeDroneCount = countBy('DRONE');
-  const visibleOnMap = onMap.filter(v => visibleTypes[vehicleType(v)]);
+  const baseVisibleOnMap = onMap.filter(v => visibleTypes[vehicleType(v)] || v.id === followedId);
+  const visibleOnMap = (
+    followedVehicle &&
+    followedVehicle.latitude != null &&
+    followedVehicle.longitude != null &&
+    !baseVisibleOnMap.some(v => v.id === followedVehicle.id) &&
+    !(visibleTypes.DRONE && followedVehicle.type === 'DRONE' && followedVehicle.status === 'Boşta')
+  )
+    ? [...baseVisibleOnMap, followedVehicle]
+    : baseVisibleOnMap;
+  const visibleDisplayedRoutes = Object.fromEntries(
+    Object.entries(displayedRoutes).filter(([vId, route]) => visibleTypes[routeType(route)] || (followedId != null && String(vId) === String(followedId)))
+  );
   const hubVanStats = (hub) => {
     const liveVans = vehicles.filter(v => v.type === 'VAN' && v.homeWarehouseId != null && Number(v.homeWarehouseId) === Number(hub.id));
     const list = liveVans.length > 0 ? liveVans : (Array.isArray(hub.vans) ? hub.vans : []);
@@ -951,6 +1027,14 @@ function LiveMap({ activeRoutes }) {
         <MapContainer bounds={NETWORK_BOUNDS} scrollWheelZoom={true}>
           <TileLayer attribution='&copy; Google Maps' url={MAP_TILES} />
           <MapClickHandler active={closeMode || noFlyMode} onClick={noFlyMode ? createNoFlyZone : createClosure} />
+          <FollowMapController
+            vehicleId={followedId}
+            latitude={followedVehicle?.latitude}
+            longitude={followedVehicle?.longitude}
+            paused={followPaused}
+            resumeSeq={followResumeSeq}
+            onPause={pauseFollow}
+          />
           {closures.map(c => (
             <Circle key={`closure-${c.id}`} center={[c.latitude, c.longitude]} radius={c.radiusKm * 1000} pathOptions={{ color: cssVar('--crit'), fillColor: cssVar('--crit'), fillOpacity: 0.2, weight: 2 }}>
               <Popup>
@@ -991,10 +1075,10 @@ function LiveMap({ activeRoutes }) {
                 </Popup>
               </Circle>
             ))}
-          {Object.entries(displayedRoutes).map(([vId, route]) => visibleTypes[routeType(route)] && route.oldPositions && route.oldPositions.length > 1 && (
+          {Object.entries(visibleDisplayedRoutes).map(([vId, route]) => route.oldPositions && route.oldPositions.length > 1 && (
             <Polyline key={`old-${vId}`} positions={route.oldPositions} color={cssVar('--text-3')} weight={3} dashArray="6, 8" opacity={0.8} />
           ))}
-          {uniqueRoutes(displayedRoutes).filter(([, route]) => visibleTypes[routeType(route)]).map(([vId, route]) => (
+          {uniqueRoutes(visibleDisplayedRoutes).map(([vId, route]) => (
             <Polyline key={vId} positions={route.positions} {...routeStyle(route)} opacity={0.85} />
           ))}
           {warehouses.map(w => (
@@ -1048,10 +1132,17 @@ function LiveMap({ activeRoutes }) {
           {visibleOnMap.map(v => {
             const incident = incidentByVehicle.get(v.id);
             const critical = incident?.type === 'ARIZA';
+            const canFollow = v.status !== 'Bakımda' && isMovingStatus(v.status);
             return <Marker key={v.id} ref={marker => {
-              if (marker && incident) incidentMarkers.current.set(v.id, marker);
-              else incidentMarkers.current.delete(v.id);
-            }} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)} zIndexOffset={incident ? 500 : 200}>
+              if (marker) {
+                vehicleMarkers.current.set(v.id, marker);
+                if (incident) incidentMarkers.current.set(v.id, marker);
+                else incidentMarkers.current.delete(v.id);
+              } else {
+                vehicleMarkers.current.delete(v.id);
+                incidentMarkers.current.delete(v.id);
+              }
+            }} position={[v.latitude, v.longitude]} icon={vehicleIcon(v)} zIndexOffset={v.id === followedId ? 600 : incident ? 500 : 200}>
               {incident && (
                 <Tooltip permanent direction="top" offset={[0, -14]} interactive eventHandlers={{ click: () => incidentMarkers.current.get(v.id)?.openPopup() }}>
                   <React.Suspense fallback="!"><TriangleAlert aria-label={incident.type} size={20} color={critical ? 'var(--crit)' : 'var(--warn)'} /></React.Suspense>
@@ -1075,15 +1166,22 @@ function LiveMap({ activeRoutes }) {
                   </div>
                 )}
                 {v.weather && <div>Hava: {v.weather}</div>}
-                {v.type === 'DRONE' && v.status !== 'Bakımda' && (
-                  <div style={{ marginTop: '8px' }}>
-                    <Link to={`/drones/${v.id}/live`} className="btn btn-sm" style={{ color: 'var(--text-1)' }}>
-                      <Video size={14} aria-hidden="true" /> Canlı izle
-                    </Link>
+                {(canFollow || (v.type === 'DRONE' && v.status !== 'Bakımda') || (v.status === 'Transferde' && (v.type === 'TRUCK' || !v.type))) && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                    {canFollow && (
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => startFollow(v.id)}>
+                        <Navigation2 size={13} aria-hidden="true" /> Takip et
+                      </button>
+                    )}
+                    {v.type === 'DRONE' && v.status !== 'Bakımda' && (
+                      <Link to={`/drones/${v.id}/live`} className="btn btn-sm" style={{ color: 'var(--text-1)' }}>
+                        <Video size={14} aria-hidden="true" /> Canlı izle
+                      </Link>
+                    )}
+                    {v.status === 'Transferde' && (v.type === 'TRUCK' || !v.type) && (
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => reportBreakdown(v.id)}>Arıza bildir</button>
+                    )}
                   </div>
-                )}
-                {v.status === 'Transferde' && (v.type === 'TRUCK' || !v.type) && (
-                  <button type="button" className="btn btn-sm btn-danger" style={{ marginTop: '8px' }} onClick={() => reportBreakdown(v.id)}>Arıza bildir</button>
                 )}
                 {v.status === 'Bakımda' && (
                   <button type="button" className="btn btn-sm" style={{ marginTop: '8px' }} onClick={() => repairVehicle(v.id)}>Onarıldı olarak işaretle</button>
@@ -1092,6 +1190,20 @@ function LiveMap({ activeRoutes }) {
             </Marker>;
           })}
         </MapContainer>
+
+        {followedVehicle && (
+          <VehicleFollowBar
+            vehicle={followedVehicle}
+            route={displayedRoutes[followedVehicle.id]}
+            warehouses={warehouses}
+            hubs={hubs}
+            incident={incidentByVehicle.get(followedVehicle.id) || null}
+            paused={followPaused}
+            tripEnded={followTripEnded}
+            onResume={resumeFollow}
+            onClose={stopFollow}
+          />
+        )}
 
         {!dronePanelOpen ? (
           <button
@@ -1182,6 +1294,34 @@ function Inventory({ role }) {
   const categories = ['Elektronik', 'Soğutma', 'Endüstriyel', 'Otomotiv', 'Medikal', 'Ambalaj', 'Genel'];
   const [newProduct, setNewProduct] = useState({ warehouseId: '', name: '', sku: '', category: 'Genel', quantity: 0, minQuantity: 0 });
   const [filter, setFilter] = useState({ warehouseId: '', criticalOnly: false, query: '' });
+  const [stockView, setStockView] = useState(() => {
+    try {
+      const saved = localStorage.getItem('stockView');
+      return saved === 'table' || saved === 'shelf' ? saved : 'shelf';
+    } catch {
+      return 'shelf';
+    }
+  });
+  const changeStockView = (next) => {
+    setStockView(next);
+    try {
+      localStorage.setItem('stockView', next);
+    } catch {
+      // depolama kapalıysa yoksay
+    }
+  };
+  const pickForTransfer = ({ wh, p }) => {
+    if (!wh || !p) return;
+    const productId = String(p.id);
+    const fromWarehouseId = String(wh.id);
+    setTransfer(prev => ({ ...prev, fromWarehouseId, stops: prev.stops.map((s, i) => i === 0 ? { ...s, productId } : s) }));
+    toast.success('Ürün seçildi. Araç, hedef ve miktarı belirleyin.');
+    const formEl = document.getElementById('tr-src')?.closest('.panel') || document.getElementById('tr-src');
+    if (formEl && typeof formEl.scrollIntoView === 'function') {
+      const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      formEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
 
   const formatHours = (hours) => {
     const n = Number(hours);
@@ -1331,7 +1471,7 @@ function Inventory({ role }) {
     <div>
       <PageHeader
         title="Stok ve transfer"
-        description="Depolardaki stok durumu. Bir satırı transfer formuna sürükleyerek kaynak depo ve ürünü hızlıca seçebilirsiniz."
+        description="Depolardaki stok durumu. Bir ürünü transfer formuna sürükleyerek kaynak depo ve ürünü hızlıca seçebilirsiniz."
       />
 
       <React.Suspense fallback={null}>
@@ -1340,7 +1480,7 @@ function Inventory({ role }) {
 
       {role === 'ADMIN' ? (
         <div className="grid-2" style={{ marginBottom: '16px', alignItems: 'start' }}>
-          <div className="panel"
+          <div className="panel" style={{ minWidth: 0 }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -1357,8 +1497,8 @@ function Inventory({ role }) {
             </div>
             <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="tr-src">Kaynak depo</label><select id="tr-src" value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                <div className="field" style={{ flex: 1 }}>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="tr-src">Kaynak depo</label><select id="tr-src" value={transfer.fromWarehouseId} onChange={e => setTransfer({...transfer, fromWarehouseId: e.target.value, stops: transfer.stops.map(s => ({ ...s, productId: '' }))})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}>
                   <label htmlFor="tr-veh">Araç</label>
                   <select id="tr-veh" value={transfer.vehicleId} onChange={e => setTransfer({...transfer, vehicleId: e.target.value})}>
                     <option value="">Seçin</option>
@@ -1381,10 +1521,10 @@ function Inventory({ role }) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label>Duraklar (sırayla uğranır)</label>
                 {transfer.stops.map((stop, idx) => (
-                  <div key={idx} style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', padding: '10px', background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px' }}>
+                  <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'flex-end', padding: '10px', background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: '6px' }}>
                     <div style={{ width: '22px', height: '34px', display: 'grid', placeItems: 'center', fontWeight: 600, color: 'var(--text-2)' }}>{idx + 1}</div>
-                    <div className="field" style={{ flex: 2 }}><label>Hedef depo</label><select value={stop.warehouseId} onChange={e => updateStop(idx, 'warehouseId', e.target.value)}><option value="">Seçin</option>{warehouses.filter(w => w.id != (idx === 0 ? transfer.fromWarehouseId : transfer.stops[idx - 1].warehouseId)).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                    <div className="field" style={{ flex: 2 }}><label>Bırakılacak ürün</label><select value={stop.productId} onChange={e => updateStop(idx, 'productId', e.target.value)}><option value="">Seçin</option>{sourceProducts.map(p => <option key={p.id} value={p.id}>{p.name} (stok {p.quantity})</option>)}</select></div>
+                    <div className="field" style={{ flex: '2 1 150px', minWidth: 0 }}><label>Hedef depo</label><select value={stop.warehouseId} onChange={e => updateStop(idx, 'warehouseId', e.target.value)}><option value="">Seçin</option>{warehouses.filter(w => w.id != (idx === 0 ? transfer.fromWarehouseId : transfer.stops[idx - 1].warehouseId)).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                    <div className="field" style={{ flex: '2 1 150px', minWidth: 0 }}><label>Bırakılacak ürün</label><select value={stop.productId} onChange={e => updateStop(idx, 'productId', e.target.value)}><option value="">Seçin</option>{sourceProducts.map(p => <option key={p.id} value={p.id}>{p.name} (stok {p.quantity})</option>)}</select></div>
                     <div className="field" style={{ width: '90px' }}><label>Miktar</label><input type="number" min="1" value={stop.quantity} onChange={e => updateStop(idx, 'quantity', parseInt(e.target.value))} /></div>
                     {transfer.stops.length > 1 && (
                       <button type="button" className="btn btn-ghost" onClick={() => removeStop(idx)} title="Durağı kaldır" aria-label={`${idx + 1}. durağı kaldır`} style={{ padding: '0 8px' }}><X size={15} /></button>
@@ -1402,22 +1542,22 @@ function Inventory({ role }) {
             </form>
           </div>
 
-          <div className="panel">
+          <div className="panel" style={{ minWidth: 0 }}>
             <div className="panel-header">
               <h2><Package size={17} /> Depoya ürün ekle</h2>
             </div>
             <form onSubmit={handleAddProduct} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="np-wh">Depo</label><select id="np-wh" value={newProduct.warehouseId} onChange={e => setNewProduct({...newProduct, warehouseId: e.target.value})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="np-cat">Kategori</label><select id="np-cat" value={newProduct.category} onChange={e => setNewProduct({...newProduct, category: e.target.value})}>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="np-wh">Depo</label><select id="np-wh" value={newProduct.warehouseId} onChange={e => setNewProduct({...newProduct, warehouseId: e.target.value})}><option value="">Seçin</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="np-cat">Kategori</label><select id="np-cat" value={newProduct.category} onChange={e => setNewProduct({...newProduct, category: e.target.value})}>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
               </div>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <div className="field" style={{ flex: 2 }}><label htmlFor="np-name">Ürün adı</label><input id="np-name" type="text" value={newProduct.name} onChange={e => setNewProduct({...newProduct, name: e.target.value})} /></div>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="np-sku">SKU</label><input id="np-sku" type="text" value={newProduct.sku} onChange={e => setNewProduct({...newProduct, sku: e.target.value})} /></div>
+                <div className="field" style={{ flex: 2, minWidth: 0 }}><label htmlFor="np-name">Ürün adı</label><input id="np-name" type="text" value={newProduct.name} onChange={e => setNewProduct({...newProduct, name: e.target.value})} /></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="np-sku">SKU</label><input id="np-sku" type="text" value={newProduct.sku} onChange={e => setNewProduct({...newProduct, sku: e.target.value})} /></div>
               </div>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="np-qty">Miktar</label><input id="np-qty" type="number" min="0" value={newProduct.quantity} onChange={e => setNewProduct({...newProduct, quantity: parseInt(e.target.value)})} /></div>
-                <div className="field" style={{ flex: 1 }}><label htmlFor="np-min">Kritik sınır</label><input id="np-min" type="number" min="0" value={newProduct.minQuantity} onChange={e => setNewProduct({...newProduct, minQuantity: parseInt(e.target.value)})} /></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="np-qty">Miktar</label><input id="np-qty" type="number" min="0" value={newProduct.quantity} onChange={e => setNewProduct({...newProduct, quantity: parseInt(e.target.value)})} /></div>
+                <div className="field" style={{ flex: 1, minWidth: 0 }}><label htmlFor="np-min">Kritik sınır</label><input id="np-min" type="number" min="0" value={newProduct.minQuantity} onChange={e => setNewProduct({...newProduct, minQuantity: parseInt(e.target.value)})} /></div>
               </div>
               <button type="submit" className="btn" style={{ alignSelf: 'flex-start' }}>Ürünü ekle</button>
             </form>
@@ -1432,8 +1572,8 @@ function Inventory({ role }) {
 
       <div className="panel" style={{ padding: 0 }}>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
-          <input type="search" placeholder="Ürün adı veya SKU ara" aria-label="Ürün ara" value={filter.query} onChange={e => setFilter({ ...filter, query: e.target.value })} style={{ width: '240px' }} />
-          <select aria-label="Depo filtresi" value={filter.warehouseId} onChange={e => setFilter({ ...filter, warehouseId: e.target.value })}>
+          <input type="search" placeholder="Ürün adı veya SKU ara" aria-label="Ürün ara" value={filter.query} onChange={e => setFilter({ ...filter, query: e.target.value })} style={{ width: '240px', maxWidth: '100%' }} />
+          <select aria-label="Depo filtresi" value={filter.warehouseId} onChange={e => setFilter({ ...filter, warehouseId: e.target.value })} style={{ maxWidth: '100%' }}>
             <option value="">Tüm depolar</option>
             {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
@@ -1441,8 +1581,17 @@ function Inventory({ role }) {
             <input type="checkbox" checked={filter.criticalOnly} onChange={e => setFilter({ ...filter, criticalOnly: e.target.checked })} />
             Yalnızca kritik ({criticalCount})
           </label>
-          <span className="muted" style={{ marginLeft: 'auto', fontSize: '0.8125rem' }}>{rows.length} kalem</span>
+          <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span className="muted" style={{ fontSize: '0.8125rem' }}>{rows.length} kalem</span>
+            <div className="segmented" role="group" aria-label="Stok görünümü">
+              <button type="button" className={stockView === 'shelf' ? 'is-active' : ''} aria-pressed={stockView === 'shelf'} onClick={() => changeStockView('shelf')}>Raf</button>
+              <button type="button" className={stockView === 'table' ? 'is-active' : ''} aria-pressed={stockView === 'table'} onClick={() => changeStockView('table')}>Tablo</button>
+            </div>
+          </div>
         </div>
+        {stockView === 'shelf' ? (
+          <StockShelf rows={rows} role={role} onLabel={showQr} onDelete={deleteProduct} onPick={pickForTransfer} />
+        ) : (
         <div style={{ maxHeight: '560px', overflowY: 'auto' }}>
           <table className="data-table">
             <thead><tr><th>Depo</th><th>SKU</th><th>Ürün</th><th className="num">Miktar</th><th className="num">Kritik sınır</th><th>Durum</th><th></th></tr></thead>
@@ -1474,371 +1623,8 @@ function Inventory({ role }) {
             </tbody>
           </table>
         </div>
+        )}
       </div>
-    </div>
-  );
-}
-
-function Alerts() {
-  const [incidents, setIncidents] = useState([]);
-  useEffect(() => {
-    let controller;
-    const load = () => {
-      controller?.abort();
-      controller = new AbortController();
-      fetch(API_URL + '/api/incidents?active=1', {
-        headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }, signal: controller.signal
-      }).then(response => response.ok ? response.json() : null).then(rows => {
-        if (Array.isArray(rows)) setIncidents(rows);
-      }).catch(() => {});
-    };
-    const started = load;
-    const clock = ({ simTime, shifted }) => shifted ? load() : setIncidents(rows => rows.length ? rows.map(row => ({
-      ...row, remainingH: Math.max(0, row.durationH - (Date.parse(simTime) - Date.parse(row.simAt)) / 3600000)
-    })) : rows);
-    load();
-    socket.on('connect', load);
-    socket.on('vehicle_incident', started);
-    socket.on('vehicle_incident_resolved', load);
-    socket.on('sim_clock', clock);
-    return () => {
-      controller?.abort();
-      socket.off('connect', load);
-      socket.off('vehicle_incident', started);
-      socket.off('vehicle_incident_resolved', load);
-      socket.off('sim_clock', clock);
-    };
-  }, []);
-  const [alerts, setAlerts] = useState(null);
-  const [coldAlarms, setColdAlarms] = useState([]);
-  const [driverWarnings, setDriverWarnings] = useState([]);
-  const [maintenanceWarnings, setMaintenanceWarnings] = useState([]);
-  const [fuelWarnings, setFuelWarnings] = useState([]);
-  const [replenishmentWarnings, setReplenishmentWarnings] = useState([]);
-
-  const formatHours = (hours) => {
-    const n = Number(hours);
-    if (!Number.isFinite(n) || n <= 0) return '0 dk';
-    const totalMin = Math.round(n * 60);
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    if (h === 0) return `${m} dk`;
-    if (m === 0) return `${h} sa`;
-    return `${h} sa ${m} dk`;
-  };
-
-  useEffect(() => {
-    const authHeader = () => ({ 'Authorization': `Bearer ${localStorage.getItem('token')}` });
-    const loadAlerts = () => {
-      fetch(`${API_URL}/api/alerts`).then(res => res.json()).then(data => setAlerts(data)).catch(() => {});
-    };
-    const applyColdChain = (list) => {
-      if (!Array.isArray(list)) return;
-      setColdAlarms(list.filter(item => item && item.alarm));
-    };
-    const loadColdChain = () => {
-      fetch(`${API_URL}/api/cold-chain`, { headers: authHeader() })
-        .then(res => (res.ok ? res.json() : null))
-        .then(applyColdChain)
-        .catch(() => {});
-    };
-    const applyDriverHours = (list) => {
-      if (!Array.isArray(list)) return;
-      setDriverWarnings(list.filter(item => item && item.restType !== 'YAKIT' && (item.restType === 'GUNLUK' || Number(item.drivingHours) >= 8)));
-    };
-    const loadDriverHours = () => {
-      fetch(`${API_URL}/api/drivers/hours`, { headers: authHeader() })
-        .then(res => (res.ok ? res.json() : null))
-        .then(applyDriverHours)
-        .catch(() => {});
-    };
-    const applyMaintenance = (list) => {
-      if (!Array.isArray(list)) return;
-      setMaintenanceWarnings(list.filter(item => item && item.status !== 'Bakımda' && (item.due || item.overdue)));
-      setFuelWarnings(
-        list.filter(item =>
-          item &&
-          (item.type === 'TRUCK' || item.type === 'VAN' || !item.type) &&
-          !item.refueling &&
-          item.fuelPct !== null &&
-          item.fuelPct !== undefined &&
-          Number.isFinite(Number(item.fuelPct)) &&
-          Number(item.fuelPct) < 20
-        )
-      );
-    };
-    const loadMaintenance = () => {
-      fetch(`${API_URL}/api/maintenance`, { headers: authHeader() })
-        .then(res => (res.ok ? res.json() : null))
-        .then(applyMaintenance)
-        .catch(() => {});
-    };
-    const onMaintenanceChanged = (payload) => {
-      if (Array.isArray(payload)) applyMaintenance(payload);
-      else loadMaintenance();
-    };
-    const loadReplenishment = () => {
-      fetch(`${API_URL}/api/replenishment/forecast`, { headers: authHeader() })
-        .then(res => (res.ok ? res.json() : null))
-        .then(data => {
-          if (!Array.isArray(data)) return;
-          setReplenishmentWarnings(data.filter(item => item && item.status === 'TUKENIYOR'));
-        })
-        .catch(() => {});
-    };
-    const onDataChanged = () => {
-      loadAlerts();
-      loadMaintenance();
-      loadReplenishment();
-    };
-    let timer;
-    const scheduleDataChanged = () => {
-      clearTimeout(timer);
-      timer = setTimeout(onDataChanged, 600);
-    };
-    loadAlerts();
-    loadColdChain();
-    loadDriverHours();
-    loadMaintenance();
-    loadReplenishment();
-    socket.on('data_changed', scheduleDataChanged);
-    socket.on('cold_chain', applyColdChain);
-    socket.on('driver_hours', applyDriverHours);
-    socket.on('maintenance_changed', onMaintenanceChanged);
-    socket.on('truck_refuel', loadMaintenance);
-    socket.on('auto_purchase', loadReplenishment);
-    return () => {
-      clearTimeout(timer);
-      socket.off('data_changed', scheduleDataChanged);
-      socket.off('cold_chain', applyColdChain);
-      socket.off('driver_hours', applyDriverHours);
-      socket.off('maintenance_changed', onMaintenanceChanged);
-      socket.off('truck_refuel', loadMaintenance);
-      socket.off('auto_purchase', loadReplenishment);
-    };
-  }, []);
-
-  const formatTemp = (v) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
-  };
-  const formatBound = (v) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—';
-  };
-
-  return (
-    <div>
-      <PageHeader title="Uyarılar" description="Stoğu kritik sınırın altına düşen ürünler. Transfer veya satın alma ile tamamlanınca listeden kalkar." />
-      {incidents.length > 0 && (
-        <section className="panel" style={{ marginBottom: '16px' }}>
-          <div className="panel-header">Aktif araç olayları ({incidents.length})</div>
-          {incidents.map(row => (
-            <div key={row.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', padding: '12px', flexWrap: 'wrap' }}>
-              <span className={row.type === 'ARIZA' ? 'badge badge-crit' : 'badge badge-warn'}>{row.type}</span>
-              <span style={{ flex: 1 }}>{row.details}</span>
-              <strong>Kalan: {formatHours(row.remainingH)}</strong>
-            </div>
-          ))}
-        </section>
-      )}
-      {coldAlarms.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-          {coldAlarms.map(c => (
-            <div
-              key={c.vehicleId ?? c.plate}
-              role="alert"
-              className="panel"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                flexWrap: 'wrap',
-                padding: '12px 16px',
-                borderColor: 'var(--crit)',
-                borderLeft: '3px solid var(--crit)',
-                background: 'var(--crit-soft)'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                <Plate value={c.plate} />
-                <span>
-                  dorse sıcaklığı <strong style={{ color: 'var(--crit)' }}>{formatTemp(c.tempC)} °C</strong> · sınır {formatBound(c.minC ?? 2)}–{formatBound(c.maxC ?? 8)} °C
-                </span>
-              </div>
-              <Link to="/cargo" className="btn btn-sm">Araç yüklerinde aç</Link>
-            </div>
-          ))}
-        </div>
-      )}
-      {driverWarnings.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-          {driverWarnings.map(d => {
-            const isDailyRest = d.restType === 'GUNLUK';
-            const remainingDaily = Number.isFinite(Number(d.remainingDailyH))
-              ? Math.max(0, Number(d.remainingDailyH))
-              : Math.max(0, 9 - (Number(d.drivingHours) || 0));
-            return (
-              <div
-                key={d.vehicleId ?? d.plate}
-                role="alert"
-                className="panel"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                  flexWrap: 'wrap',
-                  padding: '12px 16px',
-                  borderColor: 'var(--warn)',
-                  borderLeft: '3px solid var(--warn)',
-                  background: 'var(--warn-soft)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                  <Plate value={d.plate} />
-                  <span>
-                    {isDailyRest
-                      ? `${d.driverName} (${d.plate}) günlük dinlenmede; ${formatHours(d.restRemainingH)} kaldı.`
-                      : `${d.driverName} (${d.plate}) bugün ${formatHours(d.drivingHours)} sürdü; ${formatHours(remainingDaily)} kaldı.`}
-                  </span>
-                </div>
-                <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {maintenanceWarnings.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-          {maintenanceWarnings.map(m => {
-            const kmSince = Number(m.kmSinceService);
-            const interval = Number(m.serviceIntervalKm);
-            const diff = Number.isFinite(kmSince) && Number.isFinite(interval) ? Math.round(interval - kmSince) : null;
-            const isOverdue = Boolean(m.overdue) || (diff !== null && diff <= 0);
-            const kmVal = diff !== null ? Math.abs(diff).toLocaleString('tr-TR') : '0';
-            return (
-              <div
-                key={`maint-${m.vehicleId ?? m.plate}`}
-                role="alert"
-                className="panel"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                  flexWrap: 'wrap',
-                  padding: '12px 16px',
-                  borderColor: 'var(--warn)',
-                  borderLeft: '3px solid var(--warn)',
-                  background: 'var(--warn-soft)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                  <Plate value={m.plate} />
-                  <span>
-                    {isOverdue ? `bakımı ${kmVal} km geçti` : `bakıma ${kmVal} km kaldı`}
-                  </span>
-                </div>
-                <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {fuelWarnings.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-          {fuelWarnings.map(f => (
-            <div
-              key={`fuel-${f.vehicleId ?? f.plate}`}
-              role="alert"
-              className="panel"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                flexWrap: 'wrap',
-                padding: '12px 16px',
-                borderColor: 'var(--warn)',
-                borderLeft: '3px solid var(--warn)',
-                background: 'var(--warn-soft)'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                <Plate value={f.plate} />
-                <span>
-                  yakıtı azaldı (%{Math.max(0, Math.round(Number(f.fuelPct)))})
-                </span>
-              </div>
-              <Link to="/" className="btn btn-sm">Genel bakışta aç</Link>
-            </div>
-          ))}
-        </div>
-      )}
-      {replenishmentWarnings.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-          {replenishmentWarnings.map(r => (
-            <div
-              key={`rep-${r.productId ?? r.sku}-${r.warehouseName || ''}`}
-              role="alert"
-              className="panel"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                flexWrap: 'wrap',
-                padding: '12px 16px',
-                borderColor: 'var(--warn)',
-                borderLeft: '3px solid var(--warn)',
-                background: 'var(--warn-soft)'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                <span>
-                  {r.name}{r.warehouseName ? ` (${r.warehouseName})` : ''} {formatBound(r.daysOfCover)} günde biter; tedarik {formatBound(r.leadTimeDays)} gün
-                </span>
-              </div>
-              <Link to="/erp" className="btn btn-sm">Tedarikte aç</Link>
-            </div>
-          ))}
-        </div>
-      )}
-      {alerts === null ? (
-        <div className="panel"><Skeleton rows={5} /></div>
-      ) : alerts.length === 0 ? (
-        <div className="panel"><EmptyState icon={Package} title="Stoklar yeterli">Bir ürün kritik sınırın altına inince burada listelenir.</EmptyState></div>
-      ) : (
-        <div className="panel" style={{ padding: 0 }}>
-          <table className="data-table">
-            <thead><tr><th>Depo</th><th>Ürün</th><th>SKU</th><th className="num">Mevcut</th><th className="num">Kritik sınır</th><th style={{ width: '28%' }}>Doluluk</th></tr></thead>
-            <tbody>
-              {alerts.map(a => {
-                const pct = Math.min(100, Math.round((a.quantity / Math.max(1, a.minQuantity)) * 100));
-                return (
-                  <tr key={a.id}>
-                    <td>{a.warehouse.name}</td>
-                    <td>{a.name}</td>
-                    <td className="mono">{a.sku}</td>
-                    <td className="num" style={{ color: 'var(--crit)', fontWeight: 600 }}>{a.quantity.toLocaleString('tr-TR')}</td>
-                    <td className="num muted">{a.minQuantity.toLocaleString('tr-TR')}</td>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div style={{ flex: 1, height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: pct < 50 ? 'var(--crit)' : 'var(--warn)' }} />
-                        </div>
-                        <span className="muted" style={{ width: '36px', textAlign: 'right' }}>%{pct}</span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   );
 }

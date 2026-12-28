@@ -71,7 +71,7 @@ function register(ctx) {
       const ownRoadStop = deliveries.find(d => d.customerId && isRoadVehicle(d.vehicle));
       const truckTripStops = ownRoadStop ? await prisma.delivery.findMany({
         where: { vehicleId: ownRoadStop.vehicleId, customerId: { not: null }, createdAt: { gte: new Date(ownRoadStop.createdAt.getTime() - 10000), lte: new Date(ownRoadStop.createdAt.getTime() + 10000) } },
-        orderBy: { id: 'asc' }, select: { id: true, departedSimAt: true }
+        orderBy: { id: 'asc' }, select: { id: true, departedSimAt: true, status: true }
       }) : [];
       let items = []; try { items = JSON.parse(order.itemsJson || '[]'); } catch {}
       const originDelivery = deliveries.find(d => d.sourceId) || deliveries[0];
@@ -150,7 +150,9 @@ function register(ctx) {
         windowStatus,
         returnRequest: returnRequest ? { returnNumber: returnRequest.returnNumber, status: returnRequest.status, reason: returnRequest.reason, pickedUpAt: returnRequest.pickedUpAt, receivedAt: returnRequest.receivedAt } : null,
         truckRoute: truckTripStops.length ? (() => {
-          return { plate: ownRoadStop?.vehicle?.plate || activeVehicle?.plate || null, stopIndex: Math.max(0, truckTripStops.findIndex(d => d.id === ownRoadStop?.id)), totalStops: truckTripStops.length };
+          return { plate: ownRoadStop?.vehicle?.plate || activeVehicle?.plate || null, stopIndex: Math.max(0, truckTripStops.findIndex(d => d.id === ownRoadStop?.id)), totalStops: truckTripStops.length,
+            // Bitmiş duraklar sayılmaz: müşterinin önünde gerçekten kalan durak
+            stopsAhead: truckTripStops.filter(d => d.id < ownRoadStop.id && d.status !== 'Tamamlandı').length };
         })() : null
       };
     } catch (error) {

@@ -1,0 +1,871 @@
+/* =========================================================
+   Sürücü ekranı ve kaydırarak onay bileşeni stilleri
+   ========================================================= */
+
+.drv-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ---------- Üst başlık ve araç kartı ---------- */
+.drv-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.drv-title-group {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.drv-subtitle {
+  margin-top: 4px;
+  color: var(--text-2);
+  max-width: 72ch;
+}
+
+.drv-vehicle-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.drv-vehicle-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drv-vehicle-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--mode-truck);
+}
+
+.drv-vehicle-icon.is-van {
+  color: var(--mode-van);
+}
+
+.drv-vehicle-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drv-vehicle-plate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drv-vehicle-empty {
+  font-weight: 700;
+  font-size: 0.9375rem;
+  color: var(--text-1);
+}
+
+.drv-vehicle-driver {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.drv-vehicle-select {
+  min-height: 48px;
+  font-size: 16px;
+  padding: 8px 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* ---------- Ana ızgara: genişte iki sütun, 900px altında tek sütun ---------- */
+.drv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-areas:
+    'hours hours'
+    'stops confirm';
+  gap: 16px;
+  align-items: start;
+}
+
+.drv-hours {
+  grid-area: hours;
+  min-width: 0;
+  padding: 16px;
+}
+
+.drv-stops {
+  grid-area: stops;
+  min-width: 0;
+  padding: 16px;
+}
+
+.drv-confirm {
+  grid-area: confirm;
+  min-width: 0;
+  padding: 16px;
+  scroll-margin-top: 16px;
+}
+
+.drv-panel-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.drv-panel-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* ---------- Yükleme durumu ---------- */
+.drv-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+
+.drv-loading-text {
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+/* ---------- Çalışma süresi ---------- */
+.drv-hours-empty {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.drv-rest-alert {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+  border-left: 3px solid var(--warn);
+}
+
+.drv-rest-alert.is-fuel {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  border-left-color: var(--accent);
+}
+
+.drv-rest-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--warn);
+}
+
+.drv-rest-alert.is-fuel .drv-rest-title {
+  color: var(--accent);
+}
+
+.drv-rest-desc {
+  font-size: 0.8125rem;
+  color: var(--text-1);
+  margin-top: 4px;
+}
+
+.drv-hours-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.drv-hours-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.drv-hours-label {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.drv-hours-val {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+
+.drv-hours-val.is-ok {
+  color: var(--ok);
+}
+
+.drv-hours-val.is-warn {
+  color: var(--warn);
+}
+
+.drv-hours-val.is-crit {
+  color: var(--crit);
+}
+
+.drv-hours-note {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  margin-top: 4px;
+}
+
+.drv-hours-track {
+  height: 6px;
+  background: var(--surface-3);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.drv-hours-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms ease;
+}
+
+.drv-hours-bar.is-warn {
+  background: var(--warn);
+}
+
+.drv-hours-bar.is-crit {
+  background: var(--crit);
+}
+
+/* ---------- Durak listesi ---------- */
+.drv-stop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 580px;
+  overflow-y: auto;
+}
+
+.drv-stop-btn {
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.drv-stop-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+}
+
+.drv-stop-btn.is-delivered {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+
+.drv-stop-btn.is-selected {
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  padding: 11px 13px;
+}
+
+.drv-stop-index {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.drv-stop-index.is-done {
+  background: var(--ok);
+  color: #ffffff;
+}
+
+.drv-stop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.drv-stop-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+
+.drv-stop-name {
+  font-weight: 700;
+  font-size: 0.9375rem;
+  line-height: 1.3;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.drv-stop-meta {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.drv-stop-code {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Seçili teslimat özeti ---------- */
+.drv-selected-box {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drv-selected-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drv-selected-kicker {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.drv-selected-name {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.drv-selected-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.drv-signed-box {
+  text-align: center;
+  padding: 28px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.drv-signed-box h3 {
+  font-size: 1rem;
+  color: var(--text-1);
+}
+
+.drv-signed-box p {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.drv-wait-note {
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+/* ---------- 1-2-3 adımları ---------- */
+.drv-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.drv-step {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.drv-step.is-current {
+  background: var(--surface);
+  border-color: var(--accent);
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+}
+
+.drv-step.is-done {
+  border-color: var(--ok);
+  border-left: 3px solid var(--ok);
+  padding-left: 12px;
+}
+
+.drv-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drv-step-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drv-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.drv-step.is-current .drv-step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.drv-step.is-done .drv-step-num {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #ffffff;
+}
+
+.drv-step-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.3;
+}
+
+.drv-step-label {
+  cursor: pointer;
+}
+
+/* ---------- Büyük başparmak hedefleri (48px+) ---------- */
+.drv-btn {
+  height: auto;
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  border-radius: 6px;
+  white-space: normal;
+  text-align: center;
+}
+
+.drv-btn-clear {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--crit);
+  font-size: 0.875rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.drv-btn-clear:hover:not(:disabled) {
+  background: var(--crit-soft);
+  border-color: var(--crit);
+}
+
+.drv-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* ---------- Barkod okuma alanı ---------- */
+.drv-scan-box {
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  padding: 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drv-scan-box.is-done {
+  border-style: solid;
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.drv-scan-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.drv-scan-hint {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.drv-scan-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drv-camera-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drv-camera-frame {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  margin: 0 auto;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+  background: var(--bg);
+}
+
+.drv-camera-video {
+  width: 100%;
+  height: 180px;
+  object-fit: cover;
+  display: block;
+}
+
+.drv-camera-line {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 50%;
+  height: 2px;
+  background: var(--crit);
+  pointer-events: none;
+}
+
+/* ---------- İmza alanı ---------- */
+.drv-sig-pad {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.drv-sig-canvas {
+  width: 100%;
+  height: 140px;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.drv-sig-guide {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.drv-sig-baseline {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 34px;
+  height: 1px;
+  border-bottom: 1px dashed var(--text-3);
+  opacity: 0.45;
+}
+
+.drv-sig-hint {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 42px;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-3);
+  opacity: 0.8;
+}
+
+/* ---------- Kaydırarak onay (SlideToConfirm) ---------- */
+.drv-slide {
+  position: relative;
+  width: 100%;
+  height: 60px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+.drv-slide:has(.drv-slide-thumb:focus-visible) {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.drv-slide.is-disabled {
+  border-color: var(--line);
+}
+
+.drv-slide.is-busy {
+  border-color: var(--accent);
+}
+
+.drv-slide-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--drv-progress, 0));
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.drv-slide-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px 0 64px;
+  text-align: center;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-1);
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 150ms ease;
+}
+
+.drv-slide.is-disabled .drv-slide-label {
+  color: var(--text-2);
+}
+
+.drv-slide.is-busy .drv-slide-label {
+  padding: 0 64px 0 14px;
+  color: var(--on-accent);
+  opacity: 1;
+}
+
+.drv-slide-thumb {
+  position: absolute;
+  top: 3px;
+  left: calc(3px + var(--drv-progress, 0) * (100% - 58px));
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: grab;
+  touch-action: pan-y;
+  z-index: 2;
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.drv-slide-thumb:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.drv-slide-thumb:focus-visible {
+  outline: 2px solid var(--text-1);
+  outline-offset: 1px;
+}
+
+.drv-slide.is-dragging .drv-slide-fill,
+.drv-slide.is-dragging .drv-slide-thumb,
+.drv-slide.is-dragging .drv-slide-label {
+  transition: none;
+}
+
+.drv-slide.is-dragging .drv-slide-thumb {
+  cursor: grabbing;
+  border-color: var(--surface);
+}
+
+.drv-slide.is-busy .drv-slide-thumb,
+.drv-slide.is-busy .drv-slide-thumb:disabled {
+  opacity: 1;
+  cursor: wait;
+  border-color: var(--surface);
+}
+
+.drv-slide.is-disabled .drv-slide-thumb,
+.drv-slide.is-disabled .drv-slide-thumb:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background: var(--surface-3);
+  color: var(--text-3);
+  border-color: var(--line);
+}
+
+/* ---------- Duyarlı kırılımlar ---------- */
+@media (max-width: 899px) {
+  .drv-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'confirm'
+      'stops'
+      'hours';
+  }
+
+  .drv-vehicle-card {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .drv-vehicle-select {
+    width: 100%;
+  }
+
+  .drv-stop-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 600px) {
+  .drv-hours,
+  .drv-stops,
+  .drv-confirm {
+    padding: 14px;
+  }
+
+  .drv-hours-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drv-scan-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drv-slide-label {
+    font-size: 0.875rem;
+    padding: 0 10px 0 60px;
+  }
+
+  .drv-slide.is-busy .drv-slide-label {
+    padding: 0 60px 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drv-slide-fill,
+  .drv-slide-thumb,
+  .drv-slide-label,
+  .drv-hours-bar,
+  .drv-stop-btn,
+  .drv-step {
+    transition: none;
+  }
+}

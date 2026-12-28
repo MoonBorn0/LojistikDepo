@@ -1,0 +1,435 @@
+/* =========================================================
+   Uyarılar sayfası stilleri (öncelik sütunları ve kartlar)
+   ========================================================= */
+
+.alr-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.alr-page .page-header {
+  margin-bottom: 0;
+}
+
+/* ---------- Filtre şeridi ---------- */
+.alr-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.alr-filters {
+  max-width: 100%;
+}
+
+.alr-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.alr-filters button.is-active .alr-filter-count {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---------- Üç sütunlu pano ---------- */
+.alr-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.alr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.alr-level-now {
+  --alr-tone: var(--crit);
+  --alr-tone-soft: var(--crit-soft);
+}
+
+.alr-level-today {
+  --alr-tone: var(--warn);
+  --alr-tone-soft: var(--warn-soft);
+}
+
+.alr-level-watch {
+  --alr-tone: var(--accent);
+  --alr-tone-soft: var(--accent-soft);
+}
+
+.alr-col-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.alr-col-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.alr-col-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.alr-col-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--alr-tone);
+  flex-shrink: 0;
+}
+
+.alr-col-title {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-1);
+}
+
+.alr-col-sub {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.alr-col-count {
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--alr-tone);
+  flex-shrink: 0;
+}
+
+.alr-col-count.is-zero {
+  color: var(--text-3);
+}
+
+.alr-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.alr-col-empty {
+  padding: 20px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+/* ---------- Uyarı kartı ---------- */
+.alr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--alr-tone);
+  border-radius: 6px;
+  background: var(--surface-2);
+  min-width: 0;
+  transition: background-color 350ms ease, border-color 350ms ease;
+}
+
+.alr-card.is-fresh {
+  background: var(--alr-tone-soft);
+  border-color: var(--alr-tone);
+}
+
+.alr-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.alr-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  background: var(--alr-tone-soft);
+  color: var(--alr-tone);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.alr-card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.alr-card-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.alr-card-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-1);
+  overflow-wrap: break-word;
+}
+
+.alr-card-sub {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+.alr-card-detail {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+.alr-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.alr-action-btn {
+  color: var(--text-1);
+}
+
+/* ---------- 10 hücreli stok doluluk çubuğu ---------- */
+.alr-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.alr-bar-cells {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.alr-bar-cell {
+  height: 8px;
+  border-radius: 1px;
+  background: var(--surface-3);
+}
+
+.alr-bar-cell.is-crit {
+  background: var(--crit);
+}
+
+.alr-bar-cell.is-warn {
+  background: var(--warn);
+}
+
+.alr-bar-pct {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ---------- Depo bazlı açılır-kapanır stok grubu ---------- */
+.alr-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.alr-group-toggle:hover .alr-group-label {
+  color: var(--accent);
+}
+
+.alr-group-toggle-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.alr-group-label {
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-1);
+  overflow-wrap: break-word;
+  transition: color 120ms ease;
+}
+
+.alr-group-chevron {
+  flex-shrink: 0;
+  color: var(--text-2);
+  transition: transform 160ms ease;
+}
+
+.alr-group-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.alr-group-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.alr-group-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  min-width: 0;
+  transition: background-color 350ms ease, border-color 350ms ease;
+}
+
+.alr-group-item.is-fresh {
+  background: var(--alr-tone-soft);
+  border-color: var(--alr-tone);
+}
+
+.alr-group-item-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-1);
+  overflow-wrap: break-word;
+}
+
+.alr-group-item-detail {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+/* ---------- Yükleme iskeleti ---------- */
+.alr-skeleton-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+/* ---------- Duyarlı kırılımlar ---------- */
+@media (max-width: 1000px) {
+  .alr-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .alr-filters.segmented {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  .alr-filters.segmented button {
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    padding: 0 10px;
+  }
+
+  .alr-filters.segmented button + button {
+    border-left: 1px solid var(--line-strong);
+  }
+
+  .alr-filters.segmented button.is-active {
+    border-color: var(--accent);
+  }
+
+  .alr-col {
+    padding: 12px;
+  }
+
+  .alr-card {
+    padding: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alr-card,
+  .alr-group-item,
+  .alr-group-chevron,
+  .alr-group-label {
+    transition: none;
+  }
+}

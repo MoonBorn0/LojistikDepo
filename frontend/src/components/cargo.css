@@ -1,0 +1,141 @@
+/* =========================================================
+   Araç yükleri — durak bazlı boşaltma önizleme oynatıcısı
+   ========================================================= */
+
+.cg-player {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cg-player.is-previewing {
+  border-left: 3px solid var(--accent);
+}
+
+.cg-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.cg-track {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 180px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cg-seg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 36px;
+  min-width: 32px;
+  max-width: 72px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--cg-stop-color) 40%, var(--line));
+  background: color-mix(in srgb, var(--cg-stop-color) 10%, var(--surface));
+  color: var(--text-2);
+  font-family: 'Archivo Narrow', 'Overpass', sans-serif;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.cg-seg:hover:not(.is-done) {
+  background: color-mix(in srgb, var(--cg-stop-color) 18%, var(--surface));
+  border-color: var(--cg-stop-color);
+  color: var(--text-1);
+}
+
+.cg-seg.is-current {
+  background: var(--surface);
+  border: 2px solid var(--cg-stop-color);
+  color: var(--text-1);
+}
+
+.cg-seg.is-done {
+  background: var(--cg-stop-color);
+  border: 2px solid var(--cg-stop-color);
+  color: #ffffff;
+}
+
+.cg-seg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cg-preview-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.cg-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.cg-status-main {
+  color: var(--text-1);
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.cg-status-rem {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 520px) {
+  .cg-player {
+    padding: 10px;
+  }
+
+  .cg-preview-badge {
+    margin-left: 0;
+  }
+
+  .cg-track {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cg-seg {
+    transition: none;
+  }
+}

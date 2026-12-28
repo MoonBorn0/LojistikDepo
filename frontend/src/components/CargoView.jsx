@@ -4,6 +4,7 @@ import { API_URL } from '../config';
 import { socket } from '../socket';
 import { Container, Truck, Van } from 'lucide-react';
 import { PageHeader, EmptyState, Skeleton, Plate, Mode } from './ui';
+import UnloadPlayer from './UnloadPlayer';
 
 const palette = ['#3b8bf5', '#2eb872', '#f0a030', '#9d8cf2', '#e0659a', '#22b8cf'];
 const UNLOAD_ANIM_MS = 1200;
@@ -21,6 +22,28 @@ const parsePercent = (value) => { const parsed = parseFloat(String(value ?? '').
 const stopColor = (stopNumber) => {
   const n = Number(stopNumber);
   return palette[Number.isFinite(n) && n >= 1 ? (n - 1) % palette.length : 0];
+};
+const planStopsSignature = (p) => {
+  if (!p) return '';
+  const vid = p.vehicle?.id ?? '';
+  const placedList = Array.isArray(p.packing?.placedItems) ? p.packing.placedItems : [];
+  const counts = {};
+  for (const item of placedList) {
+    const raw = item?.destinationStop;
+    const k = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : 1;
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const stopList = Array.isArray(p.stops) ? p.stops : [];
+  const sig = stopList
+    .map(s => {
+      const rawStop = s?.stop;
+      const stopKey = rawStop != null && rawStop !== '' && Number.isFinite(Number(rawStop)) ? Number(rawStop) : null;
+      const boxCount = stopKey !== null ? (counts[stopKey] ?? 0) : 0;
+      return `${s?.deliveryId ?? ''}:${stopKey ?? ''}:${s?.isPickup ? 'p' : 'd'}:${s?.isReturn ? 'r' : 'f'}:${boxCount}`;
+    })
+    .sort()
+    .join('|');
+  return `${vid}#${sig}`;
 };
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
@@ -292,7 +315,7 @@ function IsoTrailer({ packing, boxDims, vehicleType = 'TRUCK', selectedStop, unl
               style={{
                 stroke,
                 opacity: boxOpacity,
-                transform: isUnloading ? `translate(${exitDx}px, ${exitDy}px)` : 'translate(0px, 0px)',
+                transform: isUnloading && !reducedMotion ? `translate(${exitDx}px, ${exitDy}px)` : 'translate(0px, 0px)',
                 transition: reducedMotion ? 'none' : 'transform 1.15s cubic-bezier(0.4, 0, 0.2, 1), opacity 1.15s ease-out'
               }}
               strokeWidth={item.isFragile ? 1.8 : isCold ? 1.4 : 1}
@@ -496,6 +519,8 @@ export default function CargoView() {
   const [selectedStop, setSelectedStop] = useState(null);
   const [error, setError] = useState('');
   const [unloadingStops, setUnloadingStops] = useState([]);
+  const [previewStops, setPreviewStops] = useState(() => new Set());
+  const [previewResetNonce, setPreviewResetNonce] = useState(0);
   const [unloadNotice, setUnloadNotice] = useState(null);
   const [coldChain, setColdChain] = useState(null);
   const [faultBusy, setFaultBusy] = useState(false);
@@ -528,7 +553,17 @@ export default function CargoView() {
     setUnloadingStops([]);
   };
 
+  const clearPreview = () => {
+    setPreviewStops(prev => (prev.size === 0 ? prev : new Set()));
+    setPreviewResetNonce(n => n + 1);
+  };
+
   const commitPlan = (nextPlan) => {
+    const prevSig = planStopsSignature(planRef.current);
+    const nextSig = planStopsSignature(nextPlan);
+    if (prevSig !== nextSig) {
+      clearPreview();
+    }
     clearAnimation();
     planRef.current = nextPlan;
     setPlan(nextPlan);
@@ -606,6 +641,7 @@ export default function CargoView() {
     });
 
     if (movedStops.length > 0) {
+      clearPreview();
       const prevPlaced = prevPlan.packing?.placedItems || [];
       const lastMoved = movedStops[movedStops.length - 1];
       const completedInfo = nextCompleted.find(c =>
@@ -697,10 +733,12 @@ export default function CargoView() {
     }
 
     const vehicleChanged = Number(nextId) !== Number(currentId);
+    if (vehicleChanged) clearPreview();
     selectedIdRef.current = nextId;
     setSelectedId(nextId);
 
     if (!nextId) {
+      clearPreview();
       clearAnimation();
       planRef.current = null;
       setPlan(null);
@@ -736,6 +774,7 @@ export default function CargoView() {
       if (!payload) return;
       const isSelected = selectedIdRef.current != null && Number(payload.vehicleId) === Number(selectedIdRef.current);
       if (isSelected) {
+        clearPreview();
         const currentPlan = planRef.current;
         const currentStops = Array.isArray(currentPlan?.stops) ? currentPlan.stops : [];
         const currentCompleted = Array.isArray(currentPlan?.completedStops) ? currentPlan.completedStops : [];
@@ -810,6 +849,7 @@ export default function CargoView() {
 
   const chooseVehicle = (id) => {
     if (Number(id) === Number(selectedIdRef.current)) return;
+    clearPreview();
     clearAnimation();
     selectedIdRef.current = id;
     planRef.current = null;
@@ -828,6 +868,7 @@ export default function CargoView() {
     const reqNum = Number(requestedVehicleParam);
     if (Number(selectedIdRef.current) === reqNum) return;
     if (vehiclesRef.current.some(v => Number(v.id) === reqNum)) {
+      clearPreview();
       clearAnimation();
       selectedIdRef.current = reqNum;
       planRef.current = null;
@@ -884,6 +925,10 @@ export default function CargoView() {
     () => placed.reduce((map, item) => { const k = Number(item.destinationStop) || 1; map[k] = (map[k] || 0) + 1; return map; }, {}),
     [placed]
   );
+  const effectiveUnloadingStops = useMemo(() => {
+    if (previewStops.size === 0) return unloadingStops;
+    return Array.from(new Set([...unloadingStops, ...previewStops]));
+  }, [unloadingStops, previewStops]);
   const filteredVehicles = useMemo(() => {
     if (typeFilter === 'ALL') return vehicles;
     return vehicles.filter(v => v.type === typeFilter);
@@ -893,6 +938,7 @@ export default function CargoView() {
     setTypeFilter(nextFilter);
     const nextList = nextFilter === 'ALL' ? vehicles : vehicles.filter(v => v.type === nextFilter);
     if (nextList.length === 0) {
+      clearPreview();
       clearAnimation();
       selectedIdRef.current = null;
       planRef.current = null;
@@ -1182,7 +1228,16 @@ export default function CargoView() {
                   boxDims={plan?.box || plan?.cargoBox || plan?.vehicle || plan}
                   vehicleType={selectedVehicleType}
                   selectedStop={selectedStop}
-                  unloadingStops={unloadingStops}
+                  unloadingStops={effectiveUnloadingStops}
+                />
+                <UnloadPlayer
+                  key={previewResetNonce}
+                  stops={stops}
+                  packing={packing}
+                  boxDims={plan?.box || plan?.cargoBox || plan?.vehicle || plan}
+                  vehicleType={selectedVehicleType}
+                  stopColor={stopColor}
+                  onPreviewStopsChange={setPreviewStops}
                 />
               </section>
 

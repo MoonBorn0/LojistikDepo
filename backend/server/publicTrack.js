@@ -33,7 +33,8 @@ function toPublicTracking(tracking) {
     } : null,
     truckRoute: onWay && tracking.truckRoute ? {
       stopIndex: validNumber(tracking.truckRoute.stopIndex),
-      totalStops: validNumber(tracking.truckRoute.totalStops)
+      totalStops: validNumber(tracking.truckRoute.totalStops),
+      stopsAhead: validNumber(tracking.truckRoute.stopsAhead)
     } : null,
     route
   };
