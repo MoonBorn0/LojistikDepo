@@ -80,6 +80,16 @@ function evaluateOtif(orders, now, promiseOf) {
   return counts;
 }
 
+// Başlangıcı ve bitişi aynı nokta olan etap (ör. aynı müşterinin ikinci siparişi)
+function isZeroLeg(delivery) {
+  if (!delivery.routeJson || delivery.totalSteps > 1) return false;
+  let points;
+  try { points = JSON.parse(delivery.routeJson); } catch { return false; }
+  if (!Array.isArray(points) || points.length === 0) return false;
+  const [first, last] = [points[0], points[points.length - 1]];
+  return first[0] === last[0] && first[1] === last[1];
+}
+
 function demandWindow(now) {
   const today = now.getTime() + 3 * 3600000;
   const day = ms => new Date(ms).toISOString().slice(0, 10);
@@ -100,4 +110,4 @@ function demandForProduct(product, rows, now) {
   return { dailyDemand: total / observedDays, observedDays };
 }
 
-module.exports = { pickNearestSource, clusterByRegion, selectTruckOrders, nextWorkflowStage, evaluateOtif, demandWindow, demandForProduct };
+module.exports = { pickNearestSource, clusterByRegion, selectTruckOrders, nextWorkflowStage, evaluateOtif, demandWindow, isZeroLeg, demandForProduct };

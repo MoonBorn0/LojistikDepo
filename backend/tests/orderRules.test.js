@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { stockTargets } = require('../replenishment');
-const { pickNearestSource, evaluateOtif, demandForProduct, demandWindow, nextWorkflowStage, clusterByRegion, selectTruckOrders } = require('../orderRules');
+const { pickNearestSource, evaluateOtif, demandForProduct, demandWindow, nextWorkflowStage, clusterByRegion, selectTruckOrders, isZeroLeg } = require('../orderRules');
 
 test('En yakın yeterli stoklu satırı seçer', () => {
   const rows = [1, 9, 5].map(latitude => ({ warehouse: { latitude, longitude: 0 }, quantity: latitude }));
@@ -69,4 +69,12 @@ test('Stok hedefi gerçek satıştan gelir, asgari stok yalnızca satış yokken
   assert.deepEqual(stockTargets(product, rows, suppliers, now), { reorderPoint: 30, orderUpTo: 100 });
   assert.deepEqual(stockTargets(product, [], suppliers, now), { reorderPoint: 600, orderUpTo: 1200 });
   assert.deepEqual(stockTargets(product, rows, [], now), { reorderPoint: 10, orderUpTo: 80 });
+});
+
+test('Aynı kapıya giden etap 0 km sayılır, eksik kayıtla karıştırılmaz', () => {
+  const door = [29.4312, 40.8175];
+  assert.equal(isZeroLeg({ routeJson: JSON.stringify([door, door]), totalSteps: 1, distanceKm: 0 }), true);
+  assert.equal(isZeroLeg({ routeJson: JSON.stringify([door, [30, 41]]), totalSteps: 1 }), false);
+  assert.equal(isZeroLeg({ routeJson: JSON.stringify([door, [30, 41], door]), totalSteps: 2 }), false);
+  for (const routeJson of [null, '', 'bozuk', '[]']) assert.equal(isZeroLeg({ routeJson, totalSteps: 0 }), false);
 });

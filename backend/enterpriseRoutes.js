@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { pickNearestSource, nextWorkflowStage } = require('./orderRules');
+const { pickNearestSource, nextWorkflowStage, isZeroLeg } = require('./orderRules');
 
 /**
  * RFC 7807 ProblemDetails standart hata yanıtı yardımcısı.
@@ -221,6 +221,14 @@ async function ensureEnterpriseSeed(prisma) {
     // 5. Mevcut Delivery kayıtlarında fuelCost veya promisedAt eksikse tamamla (Gerçek KPI & OTIF için)
     const deliveries = await prisma.delivery.findMany();
     for (const d of deliveries) {
+      // Aynı kapıya giden ardışık etap 0 km'dir, eksik veri değildir. Eski sürüm bunlara 315 km ve 4850 TL yazıp
+      // kamyonu kapıda saatlerce bekletiyordu; o kayıtlar burada geri alınır.
+      if (isZeroLeg(d)) {
+        if (d.distanceKm === 315) {
+          await prisma.delivery.update({ where: { id: d.id }, data: { distanceKm: 0, fuelCost: d.fuelCost === 4850 ? 0 : d.fuelCost } });
+        }
+        continue;
+      }
       if (!d.fuelCost || !d.promisedAt) {
         const departed = d.departedAt || d.createdAt || new Date(now - 4 * 3600 * 1000);
         const promised = new Date(departed.getTime() + 5 * 3600 * 1000);
