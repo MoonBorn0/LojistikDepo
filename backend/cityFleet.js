@@ -144,7 +144,7 @@ const CITY_FLEET = [
     customers: [
       { name: 'Sumqayıt Bulvar Mağazası', address: 'Sahil Bulvarı No:12, Sumqayıt / Azerbaycan', latitude: 40.5900, longitude: 49.6900, demand: 240, windowStart: 540, windowEnd: 1080 },
       { name: 'Corat Market', address: 'Corat Kasabası No:7, Sumqayıt / Azerbaycan', latitude: 40.5730, longitude: 49.7093, demand: 180, windowStart: 600, windowEnd: 1020 },
-      { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.6100, longitude: 49.6450, demand: 360, windowStart: 540, windowEnd: 1080 },
+      { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.6079, longitude: 49.6479, demand: 360, windowStart: 540, windowEnd: 1080 },
       { name: 'Gençlik Mağazası', address: 'Fətəli Xan Xoyski Cad. No:14, Nərimanov / Bakü', latitude: 40.4003, longitude: 49.8520, demand: 270, windowStart: 720, windowEnd: 900 },
       { name: 'Nizami Caddesi Mağazası', address: 'Nizami Cad. No:85, Səbail / Bakü', latitude: 40.3725, longitude: 49.8430, demand: 210, windowStart: 540, windowEnd: 1080 },
       { name: 'Hatai Dağıtım Noktası', address: 'Xocalı Cad. No:37, Xətai / Bakü', latitude: 40.3830, longitude: 49.8730, demand: 320, windowStart: 600, windowEnd: 1020 }
