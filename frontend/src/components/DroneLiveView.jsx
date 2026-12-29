@@ -8,7 +8,7 @@ import { BatterySegments, FlightProfileChart, MissionRing, TelemetrySparkRow } f
 import './dronelive.css';
 
 const STEPS = [
-  { key: 'yukluyor', label: 'Paket yükleniyor' },
+  { key: 'mahalle', label: 'Mahalleye uçuyor' },
   { key: 'gidis', label: 'Müşteriye uçuyor' },
   { key: 'birakma', label: 'Paket iple indiriliyor' },
   { key: 'donus', label: 'Merkeze dönüyor' }
@@ -27,8 +27,6 @@ const VIEW_OPTIONS = [
   { value: 'teknik', label: 'Drone ne görüyor' }
 ];
 
-const SPEED_OPTIONS = [1, 2, 4];
-
 const INITIAL_STATUS = {
   asama: 'bos',
   kalanSure: null,
@@ -37,26 +35,21 @@ const INITIAL_STATUS = {
   saat: null,
   paket: null,
   neden: '',
-  bosta: true
+  bitti: false,
+  sonuc: null,
+  sariyor: false,
+  bekliyor: true
 };
 
-const DISPATCHED_STATUS = {
-  asama: 'bos',
-  kalanSure: null,
-  hizKmh: 0,
-  yukseklikM: 0,
-  saat: null,
-  paket: 'sirada',
-  neden: '',
-  bosta: false
+const RESULT_TEXTS = {
+  teslim: 'Paket teslim edildi',
+  dondu: 'Paket bırakılamadı, drone paketle dönüyor',
+  dustu: 'Drone düştü, sipariş transite aktarılıyor',
+  teslim_dustu: 'Paket teslim edildi, drone dönüşte arızalandı'
 };
 
 function isFiniteNum(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
-}
-
-function hasCoords(item) {
-  return Boolean(item && isFiniteNum(item.latitude) && isFiniteNum(item.longitude));
 }
 
 function formatWeightKg(value) {
@@ -74,6 +67,11 @@ function formatHeightM(value) {
   return `${Math.max(0, Math.round(Number(value))).toLocaleString('tr-TR')} m`;
 }
 
+function formatDistanceKm(value) {
+  if (!isFiniteNum(value)) return null;
+  return `${Math.max(0, Number(value)).toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
+}
+
 function formatSystemStatus(liveData) {
   const mission = liveData?.mission;
   if (mission) {
@@ -88,10 +86,47 @@ function formatSystemStatus(liveData) {
   return liveData?.drone?.status || '—';
 }
 
-function missionKeyOf(mission) {
-  if (!mission) return null;
-  const raw = mission.deliveryId ?? mission.orderId ?? mission.orderNumber;
-  return raw != null ? String(raw) : null;
+function formatApproachDetail(mission) {
+  if (!mission) return '';
+  const parts = [];
+  if (isFiniteNum(mission.progressPct)) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(mission.progressPct))));
+    parts.push(`%${pct}`);
+  }
+  const dist = formatDistanceKm(mission.distanceKm);
+  if (dist) parts.push(dist);
+  return parts.join(' · ');
+}
+
+function resolveOutcome(serverSonuc, currentSn) {
+  if (!serverSonuc || currentSn === null) return null;
+  const bitisReached = isFiniteNum(serverSonuc.bitisSn) && currentSn >= Number(serverSonuc.bitisSn);
+  const birakmaReached = isFiniteNum(serverSonuc.birakmaSn) && currentSn >= Number(serverSonuc.birakmaSn);
+  const neden = typeof serverSonuc.neden === 'string' ? serverSonuc.neden.trim() : '';
+  const withReason = (base) => (neden ? `${base}: ${neden}` : base);
+
+  if (serverSonuc.sonuc === 'teslim') {
+    if (!birakmaReached && !bitisReached) return null;
+    return { text: withReason(RESULT_TEXTS.teslim), tone: 'is-ok', finished: bitisReached, delivered: bitisReached, failed: false };
+  }
+  if (serverSonuc.sonuc === 'teslim_dustu') {
+    if (bitisReached) {
+      return { text: withReason(RESULT_TEXTS.teslim_dustu), tone: 'is-warn', finished: true, delivered: false, failed: true };
+    }
+    if (birakmaReached) {
+      return { text: RESULT_TEXTS.teslim, tone: 'is-ok', finished: false, delivered: false, failed: false };
+    }
+    return null;
+  }
+  if (serverSonuc.sonuc === 'dondu') {
+    if (!bitisReached) return null;
+    return { text: withReason(RESULT_TEXTS.dondu), tone: 'is-warn', finished: true, delivered: false, failed: true };
+  }
+  if (serverSonuc.sonuc === 'dustu') {
+    if (!bitisReached) return null;
+    return { text: withReason(RESULT_TEXTS.dustu), tone: 'is-crit', finished: true, delivered: false, failed: true };
+  }
+  return null;
 }
 
 function DroneLiveInner({ droneId }) {
@@ -99,14 +134,15 @@ function DroneLiveInner({ droneId }) {
   const [loaded, setLoaded] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
-  const [engineOrigin, setEngineOrigin] = useState(null);
-  const [engineState, setEngineState] = useState('loading');
+  const [activeGorev, setActiveGorev] = useState(null);
+  const [shownOrder, setShownOrder] = useState(null);
+  const [serverSonuc, setServerSonuc] = useState(null);
+  const [flightGecenSn, setFlightGecenSn] = useState(null);
+
+  const [engineState, setEngineState] = useState('idle');
   const [engineRetry, setEngineRetry] = useState(0);
   const [bolge, setBolge] = useState(null);
-
   const [status, setStatus] = useState(INITIAL_STATUS);
-  const [shownOrder, setShownOrder] = useState(null);
-  const [noDropNotice, setNoDropNotice] = useState(false);
 
   const [samples, setSamples] = useState([]);
   const [ringMeta, setRingMeta] = useState({ phaseFill: { gidis: 0, donus: 0 }, lastStepIndex: -1 });
@@ -115,17 +151,15 @@ function DroneLiveInner({ droneId }) {
 
   const [camera, setCamera] = useState('takip');
   const [viewMode, setViewMode] = useState('gercek');
-  const [speed, setSpeed] = useState(1);
   const [paused, setPaused] = useState(false);
 
   const hostRef = useRef(null);
   const engineRef = useRef(null);
-  const latestMissionRef = useRef(null);
-  const shownOrderRef = useRef(null);
-  const shownDeliveryIdsRef = useRef(new Set());
-  const controlsRef = useRef({ camera: 'takip', viewMode: 'gercek', speed: 1, paused: false });
+  const activeFlightKeyRef = useRef(null);
+  const latestSyncRef = useRef(null);
+  const hasMissionRef = useRef(false);
+  const controlsRef = useRef({ camera: 'takip', viewMode: 'gercek', paused: false });
   const telemetryRef = useRef({
-    startSaat: null,
     lastSampleSaat: null,
     phaseMaxRemaining: { gidis: 0, donus: 0 },
     phaseFill: { gidis: 0, donus: 0 },
@@ -135,7 +169,6 @@ function DroneLiveInner({ droneId }) {
 
   const resetTelemetry = useCallback(() => {
     telemetryRef.current = {
-      startSaat: null,
       lastSampleSaat: null,
       phaseMaxRemaining: { gidis: 0, donus: 0 },
       phaseFill: { gidis: 0, donus: 0 },
@@ -148,48 +181,21 @@ function DroneLiveInner({ droneId }) {
     setFlightSeq((n) => n + 1);
   }, []);
 
-  useEffect(() => {
-    latestMissionRef.current = liveData?.mission || null;
-  }, [liveData]);
-
-  useEffect(() => {
-    shownOrderRef.current = shownOrder;
-  }, [shownOrder]);
-
-  const tryDispatch = useCallback(() => {
-    const engine = engineRef.current;
-    const mission = latestMissionRef.current;
-    if (!engine || !mission || !engine.bosta) return false;
-    const key = missionKeyOf(mission);
-    if (!key || shownDeliveryIdsRef.current.has(key)) return false;
-
-    shownDeliveryIdsRef.current.add(key);
-    const weight = isFiniteNum(mission.weightKg) ? Number(mission.weightKg) : 1;
-    const ok = engine.gonder({ customerId: mission.customerId, weightKg: weight });
-    if (ok) {
-      shownOrderRef.current = mission;
-      resetTelemetry();
-      setShownOrder(mission);
-      setNoDropNotice(false);
-      setStatus(DISPATCHED_STATUS);
-      return true;
-    }
-    setNoDropNotice(true);
-    return false;
-  }, [resetTelemetry]);
-
-  const tryDispatchRef = useRef(tryDispatch);
-  useEffect(() => {
-    tryDispatchRef.current = tryDispatch;
-  }, [tryDispatch]);
-
-  // Canlı drone verisini yükle, soket olaylarını (600 ms gecikmeli) ve 10 sn aralıkla yenile
+  // Canlı drone verisini yükle: görev varken 3 sn, yokken 10 sn yoklama + soket olayları
   useEffect(() => {
     let cancelled = false;
     let debounceTimer;
+    let pollTimer;
     let activeController = null;
 
+    const schedulePoll = () => {
+      clearTimeout(pollTimer);
+      if (cancelled) return;
+      pollTimer = setTimeout(load, hasMissionRef.current ? 3000 : 10000);
+    };
+
     const load = () => {
+      clearTimeout(pollTimer);
       activeController?.abort();
       const controller = new AbortController();
       activeController = controller;
@@ -203,6 +209,7 @@ function DroneLiveInner({ droneId }) {
         .then(async (res) => {
           if (cancelled) return;
           if (res.status === 404) {
+            hasMissionRef.current = false;
             setNotFound(true);
             setLiveData(null);
             setLoaded(true);
@@ -215,21 +222,55 @@ function DroneLiveInner({ droneId }) {
           setNotFound(false);
           setLiveData(data);
           setLoaded(true);
-          latestMissionRef.current = data.mission || null;
+          hasMissionRef.current = Boolean(data.mission);
 
-          setEngineOrigin((prev) => {
-            if (prev) return prev;
-            if (hasCoords(data.mission)) {
-              return { latitude: Number(data.mission.latitude), longitude: Number(data.mission.longitude) };
+          const mission = data.mission;
+          const simSpeed = isFiniteNum(data.simSpeed) ? Number(data.simSpeed) : 0;
+
+          if (mission && mission.flight && mission.flight.gorev) {
+            const flight = mission.flight;
+            const gorev = flight.gorev;
+            const key = String(gorev.id);
+            const gecenSn = isFiniteNum(flight.gecenSn) ? Number(flight.gecenSn) : null;
+            const syncPayload = { flightKey: key, gecenSn, simSpeed, receivedAt: performance.now() };
+            latestSyncRef.current = syncPayload;
+
+            if (activeFlightKeyRef.current !== key) {
+              activeFlightKeyRef.current = key;
+              resetTelemetry();
+              setStatus(INITIAL_STATUS);
+              setBolge(null);
+              setActiveGorev(gorev);
+              setShownOrder(mission);
+              setServerSonuc(flight.sonuc || null);
+              setFlightGecenSn(gecenSn);
+            } else {
+              setShownOrder(mission);
+              if (flight.sonuc) setServerSonuc(flight.sonuc);
+              if (gecenSn !== null) setFlightGecenSn(gecenSn);
+              engineRef.current?.senkron({ gecenSn, simSpeed });
             }
-            if (hasCoords(data.home)) {
-              return { latitude: Number(data.home.latitude), longitude: Number(data.home.longitude) };
-            }
-            return { latitude: 0, longitude: 0 };
-          });
+          } else if (mission && !mission.flight) {
+            // 3B kaydı olmayan eski teslimat: önceki uçuşu temizle ve boş durumu göster
+            activeFlightKeyRef.current = null;
+            latestSyncRef.current = null;
+            setActiveGorev(null);
+            setShownOrder(null);
+            setServerSonuc(null);
+            setFlightGecenSn(null);
+            setBolge(null);
+            setStatus(INITIAL_STATUS);
+            resetTelemetry();
+          }
+          // mission === null ise son uçuş ve son senkron korunur; yerel motor uçuşu tamamlar
         })
         .catch(() => {
           // İptal veya geçici ağ hatası: sonraki yoklamada tekrar denenir
+        })
+        .finally(() => {
+          if (!cancelled && activeController === controller) {
+            schedulePoll();
+          }
         });
     };
 
@@ -239,7 +280,6 @@ function DroneLiveInner({ droneId }) {
     };
 
     load();
-    const pollTimer = setInterval(load, 10000);
     socket.on('data_changed', scheduleLoad);
     socket.on('drone_assigned', scheduleLoad);
     socket.on('drone_dropped', scheduleLoad);
@@ -248,28 +288,27 @@ function DroneLiveInner({ droneId }) {
       cancelled = true;
       activeController?.abort();
       clearTimeout(debounceTimer);
-      clearInterval(pollTimer);
+      clearTimeout(pollTimer);
       socket.off('data_changed', scheduleLoad);
       socket.off('drone_assigned', scheduleLoad);
       socket.off('drone_dropped', scheduleLoad);
     };
-  }, [droneId]);
+  }, [droneId, resetTelemetry]);
 
-  // Motor hazırsa yeni gelen görevi hemen gönder
+  // Uçuş (gorev.id) başına tek 3B motor; StrictMode için her seferinde taze canvas oluştur
   useEffect(() => {
-    if (engineState === 'ready' && liveData?.mission) {
-      tryDispatch();
-    }
-  }, [engineState, liveData, tryDispatch]);
-
-  // 3B motoru drone kimliği başına tek kez başlat; StrictMode için her seferinde taze canvas oluştur
-  useEffect(() => {
-    if (!engineOrigin || notFound) return undefined;
     const host = hostRef.current;
+    if (!activeGorev || notFound) {
+      engineRef.current = null;
+      host?.replaceChildren();
+      setEngineState('idle');
+      return undefined;
+    }
     if (!host) return undefined;
 
     let cancelled = false;
     let instance = null;
+    const flightKey = String(activeGorev.id);
     setEngineState('loading');
 
     host.replaceChildren();
@@ -279,15 +318,17 @@ function DroneLiveInner({ droneId }) {
 
     const handleDurum = (next) => {
       if (cancelled) return;
-      if (next.bosta && tryDispatchRef.current()) {
-        return;
-      }
 
-      if (shownOrderRef.current && !next.bosta) {
-        const tRef = telemetryRef.current;
+      const tRef = telemetryRef.current;
+      let metaChanged = false;
+
+      if (next.bekliyor) {
+        if (tRef.lastStepIndex < 0) {
+          tRef.lastStepIndex = 0;
+          metaChanged = true;
+        }
+      } else {
         const stepIdx = STEPS.findIndex((s) => s.key === next.asama);
-        let metaChanged = false;
-
         if (stepIdx >= 0 && stepIdx !== tRef.lastStepIndex) {
           tRef.lastStepIndex = stepIdx;
           metaChanged = true;
@@ -307,21 +348,10 @@ function DroneLiveInner({ droneId }) {
           }
         }
 
-        if (metaChanged) {
-          setRingMeta({
-            phaseFill: { ...tRef.phaseFill },
-            lastStepIndex: tRef.lastStepIndex
-          });
-        }
-
         if (isFiniteNum(next.saat)) {
-          const saat = Number(next.saat);
-          if (tRef.startSaat === null) {
-            tRef.startSaat = saat;
-          }
-          const elapsed = Math.max(0, saat - tRef.startSaat);
+          const saat = Math.max(0, Number(next.saat));
           const rem = isFiniteNum(next.kalanSure) ? Math.max(0, Number(next.kalanSure)) : null;
-          const candidateMaxT = Math.max(60, elapsed, rem !== null ? elapsed + rem : 0);
+          const candidateMaxT = Math.max(60, saat, rem !== null ? saat + rem : 0);
           if (candidateMaxT > tRef.profileMaxT) {
             tRef.profileMaxT = candidateMaxT;
             setProfileMaxT(candidateMaxT);
@@ -330,7 +360,7 @@ function DroneLiveInner({ droneId }) {
           if (tRef.lastSampleSaat === null || saat - tRef.lastSampleSaat >= 0.5) {
             tRef.lastSampleSaat = saat;
             const sample = {
-              t: elapsed,
+              t: saat,
               h: isFiniteNum(next.yukseklikM) ? Math.max(0, Number(next.yukseklikM)) : null,
               v: isFiniteNum(next.hizKmh) ? Math.max(0, Number(next.hizKmh)) : null,
               asama: next.asama
@@ -346,6 +376,13 @@ function DroneLiveInner({ droneId }) {
         }
       }
 
+      if (metaChanged) {
+        setRingMeta({
+          phaseFill: { ...tRef.phaseFill },
+          lastStepIndex: tRef.lastStepIndex
+        });
+      }
+
       setStatus(next);
     };
 
@@ -353,7 +390,7 @@ function DroneLiveInner({ droneId }) {
       try {
         const { DroneUcusu } = await import('../drone3d/ucus.js');
         if (cancelled) return;
-        const created = await DroneUcusu.baslat(canvas, engineOrigin, handleDurum);
+        const created = await DroneUcusu.baslat(canvas, activeGorev, handleDurum);
         if (cancelled) {
           created.kapat();
           return;
@@ -363,11 +400,19 @@ function DroneLiveInner({ droneId }) {
         const ctrl = controlsRef.current;
         created.kameraAyarla(ctrl.camera);
         created.gorunum = ctrl.viewMode;
-        created.hiz = ctrl.speed;
         created.duraklat = ctrl.paused;
+
+        const latestSync = latestSyncRef.current;
+        if (latestSync && latestSync.flightKey === flightKey) {
+          const gecen =
+            latestSync.gecenSn === null
+              ? null
+              : latestSync.gecenSn + Math.max(0, (performance.now() - latestSync.receivedAt) / 1000) * latestSync.simSpeed;
+          created.senkron({ gecenSn: gecen, simSpeed: latestSync.simSpeed });
+        }
+
         setBolge(created.bolge || null);
         setEngineState('ready');
-        tryDispatchRef.current();
       } catch {
         if (!cancelled) {
           setEngineState('error');
@@ -383,7 +428,7 @@ function DroneLiveInner({ droneId }) {
       }
       canvas.remove();
     };
-  }, [engineOrigin, engineRetry, notFound]);
+  }, [activeGorev, engineRetry, notFound]);
 
   const handleCamera = (mode) => {
     setCamera(mode);
@@ -397,12 +442,6 @@ function DroneLiveInner({ droneId }) {
     if (engineRef.current) engineRef.current.gorunum = mode;
   };
 
-  const handleSpeed = (val) => {
-    setSpeed(val);
-    controlsRef.current.speed = val;
-    if (engineRef.current) engineRef.current.hiz = val;
-  };
-
   const handleTogglePause = () => {
     setPaused((prev) => {
       const next = !prev;
@@ -412,28 +451,7 @@ function DroneLiveInner({ droneId }) {
     });
   };
 
-  const handleReplay = () => {
-    const engine = engineRef.current;
-    const order = shownOrderRef.current;
-    if (!engine || !order) return;
-    if (controlsRef.current.paused) {
-      controlsRef.current.paused = false;
-      setPaused(false);
-      engine.duraklat = false;
-    }
-    const weight = isFiniteNum(order.weightKg) ? Number(order.weightKg) : 1;
-    const ok = engine.gonder({ customerId: order.customerId, weightKg: weight });
-    if (ok) {
-      resetTelemetry();
-      setNoDropNotice(false);
-      setStatus(DISPATCHED_STATUS);
-    } else {
-      setNoDropNotice(true);
-    }
-  };
-
   const handleRetryEngine = () => {
-    shownDeliveryIdsRef.current.clear(); // yeni motor görevi baştan uçursun
     setEngineRetry((n) => n + 1);
   };
 
@@ -461,53 +479,66 @@ function DroneLiveInner({ droneId }) {
     );
   }
 
-  const isFaulted = Boolean(shownOrder && status.asama === 'arizali');
-  const isDelivered = Boolean(shownOrder && !isFaulted && status.bosta && status.paket === 'teslim');
-  const isFailed = Boolean(
-    shownOrder &&
-      (isFaulted || (status.bosta && (status.paket === 'edilemedi' || status.paket === 'yardim')))
-  );
-  const flightEnded = isDelivered || isFailed;
+  const hasFlight = Boolean(activeGorev);
+  const missionWithoutFlight = Boolean(loaded && !hasFlight && liveData?.mission && !liveData.mission.flight);
+  const isWaiting = Boolean(hasFlight && flightGecenSn === null);
+  const currentSn =
+    !hasFlight || flightGecenSn === null
+      ? null
+      : Math.max(flightGecenSn, isFiniteNum(status.saat) ? Number(status.saat) : 0);
 
-  const activeStepIndex = shownOrder ? STEPS.findIndex((s) => s.key === status.asama) : -1;
+  const outcome = resolveOutcome(serverSonuc, currentSn);
+  const isDelivered = Boolean(outcome?.delivered);
+  const isFailed = Boolean(outcome?.failed);
+
+  const activeStepIndex = !hasFlight
+    ? -1
+    : isWaiting
+      ? 0
+      : STEPS.findIndex((s) => s.key === status.asama);
+  const effectiveStepIndex = activeStepIndex >= 0 ? activeStepIndex : ringMeta.lastStepIndex;
 
   let liveStatusText = '';
   let statusBoxTone = '';
-  if (noDropNotice) {
-    liveStatusText = 'Bu mahallede uygun bir bırakma noktası bulunamadı.';
-    statusBoxTone = 'is-warn';
-  } else if (isDelivered) {
-    liveStatusText = 'Paket teslim edildi, drone merkeze döndü.';
-    statusBoxTone = 'is-ok';
-  } else if (isFailed) {
-    const reasonText = status.neden ? status.neden : 'Bilinmeyen neden';
-    liveStatusText = `3B uçuş tamamlanamadı: ${reasonText}`;
-    statusBoxTone = 'is-crit';
-  } else if (shownOrder) {
-    liveStatusText = STEP_LABELS[status.asama] || '';
+  if (outcome) {
+    liveStatusText = outcome.text;
+    statusBoxTone = outcome.tone;
+  } else if (hasFlight) {
+    liveStatusText = isWaiting ? STEPS[0].label : STEP_LABELS[status.asama] || '';
     statusBoxTone = liveStatusText ? 'is-info' : '';
+  } else if (missionWithoutFlight) {
+    liveStatusText = 'Bu uçuşun 3B kaydı yok.';
   } else if (loaded) {
     liveStatusText = 'Bu drone şu an görevde değil. Yeni bir teslimat alınca uçuş burada kendiliğinden başlar.';
   }
 
   const controlsDisabled = engineState !== 'ready';
-  const showTelemetry = engineState === 'ready';
+  const showTelemetry = engineState === 'ready' && hasFlight && !isWaiting;
+  const displayOrder = shownOrder || (missionWithoutFlight ? liveData.mission : null);
 
-  const phaseName = !shownOrder
-    ? 'Görevde değil'
+  const phaseName = !hasFlight
+    ? missionWithoutFlight
+      ? liveData.mission.phase || 'Görevde'
+      : 'Görevde değil'
     : isDelivered
       ? 'Teslim edildi'
       : isFailed
-        ? 'Uçuş tamamlanamadı'
-        : STEP_LABELS[status.asama] ||
-          (status.asama === 'pil' ? 'Batarya hazırlanıyor' : 'Görev hazırlanıyor');
+        ? serverSonuc?.sonuc === 'teslim_dustu'
+          ? 'Dönüşte arızalandı'
+          : serverSonuc?.sonuc === 'dondu'
+            ? 'Paket bırakılamadı'
+            : 'Uçuş tamamlanamadı'
+        : isWaiting
+          ? STEPS[0].label
+          : STEP_LABELS[status.asama] || 'Uçuş sürüyor';
 
-  const orderLabel = shownOrder
-    ? shownOrder.orderNumber || (shownOrder.orderId != null ? `#${shownOrder.orderId}` : '—')
+  const orderLabel = displayOrder
+    ? displayOrder.orderNumber || (displayOrder.orderId != null ? `#${displayOrder.orderId}` : '—')
     : '—';
-  const customerName = shownOrder?.customerName || '—';
-  const weightText = formatWeightKg(shownOrder?.weightKg);
+  const customerName = displayOrder?.customerName || '—';
+  const weightText = formatWeightKg(displayOrder?.weightKg);
 
+  const approachDetail = formatApproachDetail(shownOrder);
   const recentSamples = samples.slice(-60);
   const speedSeries = recentSamples.map((s) => s.v);
   const heightSeries = recentSamples.map((s) => s.h);
@@ -525,7 +556,29 @@ function DroneLiveInner({ droneId }) {
           <div className="dl-stage">
             <div className="dl-stage-host" ref={hostRef} />
 
-            {engineState === 'loading' && (
+            {!loaded && (
+              <div className="dl-stage-overlay" role="status">
+                <div className="dl-stage-card">
+                  <span>Yükleniyor…</span>
+                </div>
+              </div>
+            )}
+
+            {loaded && !hasFlight && (
+              <div className="dl-stage-overlay" role="status">
+                <div className="dl-stage-card">
+                  {missionWithoutFlight ? (
+                    <EmptyState className="dl-stage-empty" icon={Plane} title="Bu uçuşun 3B kaydı yok." />
+                  ) : (
+                    <EmptyState className="dl-stage-empty" icon={Plane} title="Bu drone şu an görevde değil.">
+                      Yeni bir teslimat alınca uçuş burada kendiliğinden başlar.
+                    </EmptyState>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {hasFlight && engineState === 'loading' && (
               <div className="dl-stage-overlay" role="status">
                 <div className="dl-stage-card">
                   <span>3B mahalle yükleniyor…</span>
@@ -533,7 +586,7 @@ function DroneLiveInner({ droneId }) {
               </div>
             )}
 
-            {engineState === 'error' && (
+            {hasFlight && engineState === 'error' && (
               <div className="dl-stage-overlay" role="alert">
                 <div className="dl-stage-card">
                   <TriangleAlert size={22} color="var(--warn)" aria-hidden="true" />
@@ -541,6 +594,23 @@ function DroneLiveInner({ droneId }) {
                   <button type="button" className="btn btn-sm btn-primary" onClick={handleRetryEngine}>
                     <RotateCcw size={14} aria-hidden="true" /> Tekrar dene
                   </button>
+                </div>
+              </div>
+            )}
+
+            {hasFlight && engineState === 'ready' && isWaiting && (
+              <div className="dl-stage-overlay is-passthrough" role="status">
+                <div className="dl-stage-card">
+                  <strong>Drone mahalleye uçuyor</strong>
+                  {approachDetail ? <span className="dl-stage-sub">{approachDetail}</span> : null}
+                </div>
+              </div>
+            )}
+
+            {hasFlight && engineState === 'ready' && !isWaiting && status.sariyor && (
+              <div className="dl-stage-overlay is-passthrough" role="status">
+                <div className="dl-stage-card">
+                  <span>Canlı ana sarılıyor…</span>
                 </div>
               </div>
             )}
@@ -579,21 +649,6 @@ function DroneLiveInner({ droneId }) {
                   ))}
                 </div>
 
-                <div className="dl-seg" role="group" aria-label="Oynatma hızı">
-                  {SPEED_OPTIONS.map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      className={speed === opt ? 'is-active' : ''}
-                      aria-pressed={speed === opt}
-                      disabled={controlsDisabled}
-                      onClick={() => handleSpeed(opt)}
-                    >
-                      {opt}x
-                    </button>
-                  ))}
-                </div>
-
                 <button
                   type="button"
                   className={`btn btn-sm dl-ctrl-btn${paused ? ' is-active' : ''}`}
@@ -610,20 +665,21 @@ function DroneLiveInner({ droneId }) {
 
           <FlightProfileChart key={flightSeq} samples={samples} maxTimeSec={profileMaxT} />
 
-          <p className="dl-note">
-            {engineState === 'ready' && bolge ? (
-              <>
-                Mahalle: {bolge.ad}, {bolge.il}. Harita verisi ©{' '}
-                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
-                  OpenStreetMap
-                </a>{' '}
-                katkıda bulunanlar.{' '}
-              </>
-            ) : engineState === 'ready' ? (
-              <>Bu şehir için gerçek mahalle verisi yok, üretilmiş bir mahalle gösteriliyor. </>
-            ) : null}
-            Görüntü temsilîdir: ev müşterinin gerçek adresi değildir ve uçuş gerçek zamanlı ilerler, bu yüzden sistemdeki kayıttan önce ya da sonra bitebilir.
-          </p>
+          {engineState === 'ready' && (
+            <p className="dl-note">
+              {bolge ? (
+                <>
+                  {bolge.ad}, {bolge.il} — Harita verisi ©{' '}
+                  <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+                    OpenStreetMap
+                  </a>{' '}
+                  katkıda bulunanlar.
+                </>
+              ) : (
+                'Temsilî mahalle'
+              )}
+            </p>
+          )}
         </div>
 
         <aside className="panel dl-info">
@@ -633,13 +689,13 @@ function DroneLiveInner({ droneId }) {
             <>
               <MissionRing
                 steps={STEPS}
-                hasFlight={Boolean(shownOrder)}
+                hasFlight={hasFlight}
                 activeStepIndex={activeStepIndex}
                 lastStepIndex={ringMeta.lastStepIndex}
                 isDelivered={isDelivered}
                 isFailed={isFailed}
                 phaseFill={ringMeta.phaseFill}
-                remainingSec={status.kalanSure}
+                remainingSec={isWaiting ? null : status.kalanSure}
                 showTelemetry={showTelemetry}
                 phaseName={phaseName}
                 orderLabel={orderLabel}
@@ -648,21 +704,16 @@ function DroneLiveInner({ droneId }) {
               />
 
               <div
-                className={statusBoxTone === 'is-info' ? 'sr-only' : `dl-status-box${statusBoxTone ? ` ${statusBoxTone}` : ''}${!liveStatusText && !flightEnded ? ' is-empty' : ''}`}
+                className={statusBoxTone === 'is-info' ? 'sr-only' : `dl-status-box${statusBoxTone ? ` ${statusBoxTone}` : ''}${!liveStatusText ? ' is-empty' : ''}`}
               >
                 <div aria-live="polite" aria-atomic="true">
                   {liveStatusText}
                 </div>
-                {flightEnded && engineState === 'ready' && (
-                  <button type="button" className="btn btn-sm" onClick={handleReplay}>
-                    <RotateCcw size={14} aria-hidden="true" /> Baştan izle
-                  </button>
-                )}
               </div>
 
               <ol className="dl-steps" aria-label="Uçuş aşamaları">
                 {STEPS.map((step, index) => {
-                  const done = isDelivered || (activeStepIndex > -1 && index < activeStepIndex);
+                  const done = isDelivered || (effectiveStepIndex > -1 && index < effectiveStepIndex);
                   const current = !isDelivered && !isFailed && activeStepIndex === index;
                   const cls = current ? 'is-current' : done ? 'is-done' : '';
                   return (

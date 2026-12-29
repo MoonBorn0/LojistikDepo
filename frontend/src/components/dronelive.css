@@ -60,6 +60,10 @@
   padding: 16px;
 }
 
+.dl-stage-overlay.is-passthrough {
+  pointer-events: none;
+}
+
 .dl-stage-card {
   display: flex;
   flex-direction: column;
@@ -74,6 +78,16 @@
   text-align: center;
   font-size: 0.875rem;
   box-shadow: var(--shadow-pop);
+}
+
+.dl-stage-sub {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-stage-empty {
+  padding: 8px 4px;
 }
 
 .dl-stage-controls {
