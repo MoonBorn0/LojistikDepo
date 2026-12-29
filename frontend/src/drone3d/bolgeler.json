@@ -17,7 +17,7 @@
   { "id": "dilovasi", "ad": "Dilovası", "il": "Kocaeli", "lat": 40.787, "lon": 29.544 },
   { "id": "osmangazi", "ad": "Osmangazi", "il": "Bursa", "lat": 40.1885, "lon": 29.061 },
   { "id": "yildirim", "ad": "Yıldırım", "il": "Bursa", "lat": 40.19, "lon": 29.12 },
-  { "id": "gorukle", "ad": "Görükle", "il": "Bursa", "lat": 40.228, "lon": 28.87 },
+  { "id": "gorukle", "ad": "Görükle", "il": "Bursa", "lat": 40.2297, "lon": 28.8423 },
   { "id": "cankaya", "ad": "Çankaya", "il": "Ankara", "lat": 39.9, "lon": 32.86 },
   { "id": "kecioren", "ad": "Keçiören", "il": "Ankara", "lat": 39.99, "lon": 32.865 },
   { "id": "batikent", "ad": "Batıkent", "il": "Ankara", "lat": 39.968, "lon": 32.73 },
@@ -30,9 +30,10 @@
   { "id": "kepez", "ad": "Kepez", "il": "Antalya", "lat": 36.93, "lon": 30.69 },
   { "id": "sumqayit-bulvar", "ad": "Sumqayıt Bulvar", "il": "Sumqayıt", "lat": 40.59, "lon": 49.69 },
   { "id": "corat", "ad": "Corat", "il": "Sumqayıt", "lat": 40.573, "lon": 49.7093 },
-  { "id": "sumqayit-sanayi", "ad": "Sumqayıt Sanayi", "il": "Sumqayıt", "lat": 40.61, "lon": 49.645 },
+  { "id": "sumqayit-sanayi", "ad": "Sumqayıt Sanayi", "il": "Sumqayıt", "lat": 40.5927, "lon": 49.6238 },
   { "id": "genclik", "ad": "Gençlik", "il": "Bakü", "lat": 40.4003, "lon": 49.852 },
   { "id": "nizami", "ad": "Nizami", "il": "Bakü", "lat": 40.3725, "lon": 49.843 },
   { "id": "hatai", "ad": "Hatai", "il": "Bakü", "lat": 40.383, "lon": 49.873 },
-  { "id": "bornova", "ad": "Bornova", "il": "İzmir", "lat": 38.458, "lon": 27.225 }
+  { "id": "bornova", "ad": "Bornova", "il": "İzmir", "lat": 38.458, "lon": 27.225 },
+  { "id": "eskisehir-osb", "ad": "Organize Sanayi", "il": "Eskişehir", "lat": 39.7434, "lon": 30.6316 }
 ]

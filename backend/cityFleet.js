@@ -42,8 +42,8 @@ const CITY_FLEET = [
     ],
     customers: [
       { name: 'Osmangazi Elektronik', address: 'Altıparmak Cad. No:52, Osmangazi / Bursa', latitude: 40.1885, longitude: 29.0610, demand: 260, windowStart: 600, windowEnd: 1020 },
-      { name: 'Yıldırım Toptan', address: 'Ankara Yolu Cad. No:110, Yıldırım / Bursa', latitude: 40.1900, longitude: 29.1200, demand: 350, windowStart: 540, windowEnd: 720 },
-      { name: 'Görükle Kampüs Mağazası', address: 'Atatürk Cad. No:19, Görükle / Bursa', latitude: 40.2280, longitude: 28.8700, demand: 190, windowStart: 720, windowEnd: 900 }
+      { name: 'Yıldırım Toptan', address: 'Ankara Yolu Cad. No:110, Yıldırım / Bursa', latitude: 40.19116, longitude: 29.11772, demand: 350, windowStart: 540, windowEnd: 720 },
+      { name: 'Görükle Kampüs Mağazası', address: 'Atatürk Cad. No:19, Görükle / Bursa', latitude: 40.22852, longitude: 28.84354, demand: 190, windowStart: 720, windowEnd: 900 }
     ]
   },
   {
@@ -91,7 +91,7 @@ const CITY_FLEET = [
     customers: [
       { name: 'Odunpazarı Mağazası', address: 'Atatürk Bulvarı No:36, Odunpazarı / Eskişehir', latitude: 39.7640, longitude: 30.5250, demand: 180, windowStart: 600, windowEnd: 1020 },
       { name: 'Büyükdere Mağazası', address: 'Gençlik Bulvarı No:12, Odunpazarı / Eskişehir', latitude: 39.7600, longitude: 30.5000, demand: 150, windowStart: 540, windowEnd: 720 },
-      { name: 'Organize Sanayi Müşterisi', address: 'OSB 5. Cadde No:24, Odunpazarı / Eskişehir', latitude: 39.7600, longitude: 30.6300, demand: 390, windowStart: 720, windowEnd: 900 }
+      { name: 'Organize Sanayi Müşterisi', address: 'OSB 5. Cadde No:24, Odunpazarı / Eskişehir', latitude: 39.74366, longitude: 30.63129, demand: 390, windowStart: 720, windowEnd: 900 }
     ]
   },
   {
@@ -144,7 +144,7 @@ const CITY_FLEET = [
     customers: [
       { name: 'Sumqayıt Bulvar Mağazası', address: 'Sahil Bulvarı No:12, Sumqayıt / Azerbaycan', latitude: 40.58868, longitude: 49.68731, demand: 240, windowStart: 540, windowEnd: 1080 },
       { name: 'Corat Market', address: 'Corat Kasabası No:7, Sumqayıt / Azerbaycan', latitude: 40.5730, longitude: 49.7093, demand: 180, windowStart: 600, windowEnd: 1020 },
-      { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.6079, longitude: 49.6479, demand: 360, windowStart: 540, windowEnd: 1080 },
+      { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.59142, longitude: 49.62476, demand: 360, windowStart: 540, windowEnd: 1080 },
       { name: 'Gençlik Mağazası', address: 'Fətəli Xan Xoyski Cad. No:14, Nərimanov / Bakü', latitude: 40.4003, longitude: 49.8520, demand: 270, windowStart: 720, windowEnd: 900 },
       { name: 'Nizami Caddesi Mağazası', address: 'Nizami Cad. No:85, Səbail / Bakü', latitude: 40.3725, longitude: 49.8430, demand: 210, windowStart: 540, windowEnd: 1080 },
       { name: 'Hatai Dağıtım Noktası', address: 'Xocalı Cad. No:37, Xətai / Bakü', latitude: 40.3830, longitude: 49.8730, demand: 320, windowStart: 600, windowEnd: 1020 }

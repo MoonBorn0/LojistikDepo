@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // Prosedurel bina cephesi: dunya olceginde kat ve pencere izgarasi, sahte ic mekan derinligi, gece isiklari.
-// aBilgi = (stil, rastgele, zemin, tepe)  stil: 0 cam 1 serit 2 tugla 3 beton 4 siva
+// aBilgi = (stil, rastgele, zemin, tepe)  stil: 0 cam 1 serit 2 tugla 3 beton 4 siva 5 fabrika (metal panel)
 export function cepheMalzemesi(ortak) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
   m.onBeforeCompile = (s) => {
@@ -24,32 +24,35 @@ export function cepheMalzemesi(ortak) {
       else if (stil < 1.5) taban = mix(vec3(.62,.61,.58), vec3(.40,.42,.44), step(.5,rn));
       else if (stil < 2.5) taban = mix(vec3(.38,.19,.135), vec3(.52,.37,.27), fract(rn*3.7));
       else if (stil < 3.5) taban = mix(vec3(.63,.59,.52), vec3(.50,.50,.48), fract(rn*5.3));
+      else if (stil > 4.5) taban = rn<.4 ? vec3(.60,.62,.63) : rn<.65 ? vec3(.68,.66,.61) : rn<.85 ? vec3(.36,.44,.52) : vec3(.52,.55,.50);
       else { float s = rn*7.; taban = s<1.5 ? vec3(.68,.63,.53) : s<2.6 ? vec3(.70,.69,.65) : s<3.5 ? vec3(.66,.52,.40) : s<4.3 ? vec3(.68,.60,.40) : s<5.2 ? vec3(.52,.55,.54) : s<6. ? vec3(.60,.44,.38) : vec3(.55,.57,.47); }
       if (cati) {
         float n = gur(vY.xz*.35+rn*50.)*.6+gur(vY.xz*2.1)*.4; vec2 k = vYari.xz-abs(vY.xz);
         diffuseColor.rgb = mix(vec3(.17,.17,.165), vec3(.36,.35,.33), rn*.6+n*.35) * (min(k.x,k.y) < .35 ? 1.35 : 1.); gPuruz = .95;
       } else {
         bool xy = abs(vNo.x) > .5; float yat = xy ? vY.z : vY.x, yari = xy ? vYari.z : vYari.x; float yz = vY.y + vYari.y + vB.z; // yerden yukseklik
-        bool siva = stil > 3.5; float kat = siva ? 3.2 : 3.5, tepe = vB.w; float zeminKat = siva ? 3.7 : 4.6;
-        float hedefG = stil < .5 ? 1.6 : stil < 1.5 ? 2.4 : stil < 2.5 ? 3.0 : 3.4; float adet = max(1., floor(2.*yari/hedefG)), gen = 2.*yari/adet;
+        bool fab = stil > 4.5, siva = stil > 3.5 && !fab; float tepe = vB.w, kat = fab ? tepe : siva ? 3.2 : 3.5; float zeminKat = fab ? 0. : siva ? 3.7 : 4.6;
+        float hedefG = stil < .5 ? 1.6 : stil < 1.5 ? 2.4 : stil < 2.5 ? 3.0 : fab ? 6. : 3.4; float adet = max(1., floor(2.*yari/hedefG)), gen = 2.*yari/adet;
         bool dukkan = yz < zeminKat; float ky = dukkan ? yz/zeminKat : (yz-zeminKat)/kat; float kno = dukkan ? -1. : floor(ky);
         vec2 uv = vec2((yat+yari)/gen, dukkan ? ky : fract(ky)); float cno = floor(uv.x); uv.x = fract(uv.x);
         float yuzId = (xy ? 11. : 0.) + sign(vNo.x+vNo.z)*3. + rn*97.; vec2 hu = vec2(cno, kno) + yuzId; vec2 w = fwidth(vec2((yat+yari)/gen, ky))*.75 + .0015;
         float uzak = clamp(max(w.x,w.y)*1.6, 0., 1.);
         vec2 a, b; if (dukkan) { a=vec2(.05,.10); b=vec2(.95,.80);} else if (stil<.5){ a=vec2(.03,.05); b=vec2(.97,.97);} else if (stil<1.5){ a=vec2(-.1,.30); b=vec2(1.1,.90);} else if (stil<2.5){ a=vec2(.27,.24); b=vec2(.73,.83);} else { a=vec2(.16,.22); b=vec2(.84,.86);}
         if (siva && !dukkan) { a=vec2(.27,.26); b=vec2(.73,.84); }
+        if (fab) { a=vec2(.04,.70); b=vec2(.96,.82); }
         if (yari < .8) { a = vec2(2.); b = vec2(2.); }
         float cam = kutuM(uv,a,b,w); float golge = kutuM(uv,a,b,w) - kutuM(uv, a+vec2(.035,.0), b-vec2(.035,.09), w);
         float kir = gur(vec2(yat*.25, yz*.07)+rn*31.)*.5 + gur(vec2(yat*1.7, yz*.5))*.25; vec3 duvar = taban*(.78+kir*.5);
         if (stil > 1.5 && stil < 2.5) { vec2 t = vec2(yat/.24, yz/.075); t.x += .5*mod(floor(t.y),2.); vec2 d = abs(fract(t)-.5); float u = 1.-clamp(fwidth(t.y)*1.4,0.,1.); duvar *= mix(1., (.86+.25*h1(floor(t)))*(max(d.x*1.0,d.y) > .43 ? 1.22 : 1.), u); }
-        if (stil > 2.5 && !siva) { float ek = step(.965, fract(ky)) + step(.985, uv.x); duvar *= 1.-.22*min(ek,1.)*(1.-uzak); }
+        if (fab) { duvar *= 1. + .13*sin(yat*18.)*(1.-clamp(fwidth(yat)*9.,0.,1.)); if (yari > 6. && h1(hu+17.) < .24) { float kapi = kutuM(vec2(uv.x, yz/4.2), vec2(.14,-1.), vec2(.86,1.), w); duvar = mix(duvar, vec3(.42,.44,.45)*(.88+.2*step(.5,fract(yz*3.))*(1.-uzak)), kapi); } }
+        else if (stil > 2.5 && !siva) { float ek = step(.965, fract(ky)) + step(.985, uv.x); duvar *= 1.-.22*min(ek,1.)*(1.-uzak); }
         if (stil < .5) duvar = mix(taban*.8, vec3(.55,.57,.58), .25);
         if (!dukkan && stil > 1.5) duvar *= 1. + .16*smoothstep(.0,.02,ky-floor(ky))*(1.-smoothstep(.05,.07,fract(ky)));
         if (yz > tepe-1.1) { cam = 0.; golge = 0.; duvar *= 1.1; }
         // sahte oda: bakis isini odanin duvar/taban/tavanina carptirilir
         vec3 bak = normalize(vBak); vec2 r2 = xy ? vec2(bak.z, bak.y) : vec2(bak.x, bak.y); float ic = max(1e-3, abs(xy ? bak.x : bak.z));
         vec2 q = uv + r2/ic*vec2(3.2/gen, 3.2/kat)*.55; float derin = .55; vec2 tasma = max(abs(q-.5)-.5, 0.); float oran = 1./(1.+3.*max(tasma.x,tasma.y));
-        float perde = step(.62, h1(hu+3.1)); vec3 oda = mix(vec3(.10,.095,.09), vec3(.30,.27,.23), h1(hu+7.)) * mix(.35, 1., oran); 
+        float perde = fab ? 0. : step(.62, h1(hu+3.1)); vec3 oda = mix(vec3(.10,.095,.09), vec3(.30,.27,.23), h1(hu+7.)) * mix(.35, 1., oran); 
         if (tasma.y > tasma.x && r2.y > 0.) oda *= 1.35; float perdeY = perde*step(.35+.5*h1(hu+9.), uv.y); oda = mix(oda, vec3(.52,.50,.46)*(.8+.2*sin(uv.x*gen*28.)), perdeY*.8);
         vec3 camR = stil < .5 ? mix(vec3(.035,.06,.075), vec3(.06,.075,.07), rn) : vec3(.045,.05,.055); camR = mix(oda*.55, camR, stil<.5 ? .72 : .4);
         if (dukkan) { vec2 rf = vec2(uv.x*gen*4.5, ky*8.); vec3 mal = mix(vec3(.2+.6*h1(floor(rf)+hu)), vec3(h1(floor(rf)+hu), h1(floor(rf)+hu+4.), h1(floor(rf)+hu+8.)), .28); float raf = step(.12,fract(rf.y))*step(.08,fract(rf.x))*(1.-uzak); camR = mix(vec3(.19,.165,.135), mal*.45, raf*.42*step(ky,.62))*mix(.55,1.1,oran);
