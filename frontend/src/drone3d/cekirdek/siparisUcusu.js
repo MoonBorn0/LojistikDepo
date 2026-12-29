@@ -8,7 +8,15 @@ import { sehirUret } from './sehir.js';
 
 export const ruzgarIvme = (kmh) => 4 * (Number.isFinite(Number(kmh)) ? Number(kmh) : 0) ** 2 / 35 ** 2;
 export const ucusRuzgariUygun = (kg, ruzgarKmh) => ruzgarIvme(ruzgarKmh) <= 0.6 * yukArac((Number(kg) || 0) / 2).amax;
-export const bolgeBul = (bolgeler, konum) => bolgeler.find((b) => Math.abs((konum.longitude - b.lon) * 111320 * Math.cos(b.lat * Math.PI / 180)) <= 440 && Math.abs((konum.latitude - b.lat) * 111132) <= 440) || null;
+// Musteriyi iceren bolgelerden merkezi en yakin olani: komsu haritalar ust uste binebilir
+export const bolgeBul = (bolgeler, konum) => {
+  let en = null, eu = 440;
+  for (const b of bolgeler) {
+    const u = Math.max(Math.abs((konum.longitude - b.lon) * 111320 * Math.cos(b.lat * Math.PI / 180)), Math.abs((konum.latitude - b.lat) * 111132));
+    if (u <= eu) { en = b; eu = u; }
+  }
+  return en;
+};
 const paketBoyu = (kg) => kg <= 0.5 ? 'kucuk' : kg <= 1 ? 'orta' : 'buyuk';
 const finite = (v) => Number.isFinite(Number(v)) ? Number(v) : 0;
 const xy = (point, bolge) => [(point.longitude - bolge.lon) * 111320 * Math.cos(bolge.lat * Math.PI / 180), (point.latitude - bolge.lat) * 111132];

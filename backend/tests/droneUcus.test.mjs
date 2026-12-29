@@ -45,7 +45,7 @@ test('Kızılay siparişi müşteriye en yakın binayı seçer', async () => {
 // Uçuşu istenen sona zorla: durum çekirdekteki gibi değişir, sonuç adı buna göre çıkmalı
 test('paketi bırakamayan ya da düşen uçuş doğru adla biter', async () => {
   const [ag, bolgeler] = await Promise.all([agPromise, bolgelerPromise]);
-  const kur = (id = 7100, musteri = 903) => new SiparisUcusu({ ag, bolgeler, veri, gorev: base(id, musteri, { latitude: 40.76, longitude: 29.385 }, { latitude: 40.75, longitude: 29.37 }) });
+  const kur = (id = 7100, musteri = 903) => new SiparisUcusu({ ag, bolgeler, veri, gorev: base(id, musteri, { latitude: 39.76, longitude: 29.385 }, { latitude: 39.75, longitude: 29.37 }) });
   const donen = kur(); donen.git(10); donen.sim.durum = 'yolYok'; donen.git(3601);
   assert.equal(donen.sonuc, 'dondu'); assert.equal(donen.birakmaSn, null); assert.ok(donen.neden);
   const dusen = kur(); dusen.git(10); dusen.sim.durum = 'carpti'; dusen.git(3601);
@@ -58,7 +58,7 @@ test('paketi bırakamayan ya da düşen uçuş doğru adla biter', async () => {
 
 test('geçit müşterinin depo tarafında, uçuş havada başlar', async () => {
   const [ag, bolgeler] = await Promise.all([agPromise, bolgelerPromise]);
-  const f = new SiparisUcusu({ ag, bolgeler, veri, gorev: base(7101, 904, { latitude: 40.76, longitude: 29.385 }, { latitude: 40.76, longitude: 29.300 }) });
+  const f = new SiparisUcusu({ ag, bolgeler, veri, gorev: base(7101, 904, { latitude: 39.76, longitude: 29.385 }, { latitude: 39.76, longitude: 29.300 }) });
   assert.ok(f.kargo.merkez[0] < f.siparis.nokta[0], 'depo batıda, geçit de batıda olmalı');
   assert.equal(f.saat, 0); assert.ok(f.sim.d.p[2] > 10);
   f.git(20); const s = f.saat; f.git(5); assert.equal(f.saat, s); // git() mutlak ana sarar
@@ -66,7 +66,7 @@ test('geçit müşterinin depo tarafında, uçuş havada başlar', async () => {
 
 test('Bursa ve sekiz üretilmiş şehir görevi tamamlar', async () => {
   const jobs = [base(7900, 900, { latitude: 40.195, longitude: 29.06 }, { latitude: 40.2, longitude: 29.05 })];
-  for (let id = 901; id < 909; id++) jobs.push(base(7000 + id, id, { latitude: 40.76, longitude: 29.385 }, { latitude: 40.75, longitude: 29.37 }));
+  for (let id = 901; id < 909; id++) jobs.push(base(7000 + id, id, { latitude: 39.76, longitude: 29.385 }, { latitude: 39.75, longitude: 29.37 }));
   const results = [], durations = [];
   for (const job of jobs) {
     const t0 = performance.now();

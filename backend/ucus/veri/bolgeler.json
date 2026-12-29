@@ -1,8 +1,22 @@
 [
-  { "id": "moda", "ad": "Moda", "il": "İstanbul", "lat": 40.98285, "lon": 29.0260 },
-  { "id": "levent", "ad": "Levent", "il": "İstanbul", "lat": 41.0790, "lon": 29.0110 },
+  { "id": "moda", "ad": "Moda", "il": "İstanbul", "lat": 40.98285, "lon": 29.026 },
+  { "id": "levent", "ad": "Levent", "il": "İstanbul", "lat": 41.079, "lon": 29.011 },
   { "id": "kizilay", "ad": "Kızılay", "il": "Ankara", "lat": 39.9208, "lon": 32.8541 },
-  { "id": "alsancak", "ad": "Alsancak", "il": "İzmir", "lat": 38.4370, "lon": 27.1420 },
+  { "id": "alsancak", "ad": "Alsancak", "il": "İzmir", "lat": 38.437, "lon": 27.142 },
   { "id": "kaleici", "ad": "Kaleiçi", "il": "Antalya", "lat": 36.8845, "lon": 30.7055 },
-  { "id": "porsuk", "ad": "Porsuk", "il": "Eskişehir", "lat": 39.7772, "lon": 30.5215 }
+  { "id": "porsuk", "ad": "Porsuk", "il": "Eskişehir", "lat": 39.7772, "lon": 30.5215 },
+  { "id": "kadikoy-fenerbahce", "ad": "Kadıköy", "il": "İstanbul", "lat": 40.9632, "lon": 29.0631 },
+  { "id": "besiktas", "ad": "Beşiktaş", "il": "İstanbul", "lat": 41.0428, "lon": 29.0077 },
+  { "id": "bakirkoy", "ad": "Bakırköy", "il": "İstanbul", "lat": 40.9781, "lon": 28.8724 },
+  { "id": "gebze", "ad": "Gebze", "il": "Kocaeli", "lat": 40.8175, "lon": 29.4312 },
+  { "id": "nilufer", "ad": "Nilüfer", "il": "Bursa", "lat": 40.2185, "lon": 28.9856 },
+  { "id": "konak", "ad": "Konak", "il": "İzmir", "lat": 38.4192, "lon": 27.1287 },
+  { "id": "tepebasi", "ad": "Tepebaşı", "il": "Eskişehir", "lat": 39.7767, "lon": 30.5156 },
+  { "id": "darica", "ad": "Darıca", "il": "Kocaeli", "lat": 40.76, "lon": 29.385 },
+  { "id": "cayirova", "ad": "Çayırova", "il": "Kocaeli", "lat": 40.816, "lon": 29.372 },
+  { "id": "dilovasi", "ad": "Dilovası", "il": "Kocaeli", "lat": 40.787, "lon": 29.544 },
+  { "id": "osmangazi", "ad": "Osmangazi", "il": "Bursa", "lat": 40.1885, "lon": 29.061 },
+  { "id": "yildirim", "ad": "Yıldırım", "il": "Bursa", "lat": 40.19, "lon": 29.12 },
+  { "id": "gorukle", "ad": "Görükle", "il": "Bursa", "lat": 40.228, "lon": 28.87 },
+  { "id": "cankaya", "ad": "Çankaya", "il": "Ankara", "lat": 39.9, "lon": 32.86 }
 ]
