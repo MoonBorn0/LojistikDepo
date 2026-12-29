@@ -45,7 +45,8 @@ export class Kargo {
     if (this.siparisler.filter((q) => q.durum === 'sirada').length >= 20) return { hata: 'Sırada çok sipariş var.' };
     const tip = PAKETLER[boy]; if (!tip) return { hata: 'Paket boyutu geçersiz.' };
     const bina = this.#bina(p); if (!bina) return { hata: 'Bu eve yakın açık bir bırakma noktası yok.' };
-    const nokta = this.sim.harita.enYakinPed(bina.x, bina.y);
+    // Siparis noktasina en yakin yol disi yer; buyuk binanin ortasi 100 m otede kalabilir
+    const { harita } = this.sim, nokta = harita.enYakinPed(p[0], p[1], 60, (x, y) => !harita.yolda(x, y) && this.#duvarUzaklik(bina, [x, y]) <= 25) || harita.enYakinPed(bina.x, bina.y);
     if (!nokta || this.#duvarUzaklik(bina, nokta) > 25) return { hata: 'Bu eve yakın açık bir bırakma noktası yok.' };
     if (UZAK(nokta, this.merkez) < 12) return { hata: 'Bu ev kargo merkezinin yanında.' };
     const rota = this.sim.harita.rota(this.sim.harita.enYakinPed(...this.merkez), nokta);
