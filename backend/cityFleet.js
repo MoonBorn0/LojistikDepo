@@ -106,7 +106,7 @@ const CITY_FLEET = [
     ],
     customers: [
       { name: 'Lara Mağazası', address: 'Lara Cad. No:105, Muratpaşa / Antalya', latitude: 36.8550, longitude: 30.7700, demand: 250, windowStart: 540, windowEnd: 1080 },
-      { name: 'Konyaaltı Mağazası', address: 'Atatürk Bulvarı No:48, Konyaaltı / Antalya', latitude: 36.8700, longitude: 30.6400, demand: 200, windowStart: 720, windowEnd: 900 },
+      { name: 'Konyaaltı Mağazası', address: 'Atatürk Bulvarı No:48, Konyaaltı / Antalya', latitude: 36.87217, longitude: 30.6411, demand: 200, windowStart: 720, windowEnd: 900 },
       { name: 'Kepez Dağıtım Noktası', address: 'Gazi Bulvarı No:77, Kepez / Antalya', latitude: 36.9300, longitude: 30.6900, demand: 360, windowStart: 600, windowEnd: 1020 }
     ]
   },
@@ -142,7 +142,7 @@ const CITY_FLEET = [
       { plate: '50-TR-102', driverName: 'Tural Quliyev', refrigerated: false }
     ],
     customers: [
-      { name: 'Sumqayıt Bulvar Mağazası', address: 'Sahil Bulvarı No:12, Sumqayıt / Azerbaycan', latitude: 40.5900, longitude: 49.6900, demand: 240, windowStart: 540, windowEnd: 1080 },
+      { name: 'Sumqayıt Bulvar Mağazası', address: 'Sahil Bulvarı No:12, Sumqayıt / Azerbaycan', latitude: 40.58868, longitude: 49.68731, demand: 240, windowStart: 540, windowEnd: 1080 },
       { name: 'Corat Market', address: 'Corat Kasabası No:7, Sumqayıt / Azerbaycan', latitude: 40.5730, longitude: 49.7093, demand: 180, windowStart: 600, windowEnd: 1020 },
       { name: 'Sumqayıt Sanayi Müşterisi', address: 'Kimya Sanayi Parkı No:3, Sumqayıt / Azerbaycan', latitude: 40.6079, longitude: 49.6479, demand: 360, windowStart: 540, windowEnd: 1080 },
       { name: 'Gençlik Mağazası', address: 'Fətəli Xan Xoyski Cad. No:14, Nərimanov / Bakü', latitude: 40.4003, longitude: 49.8520, demand: 270, windowStart: 720, windowEnd: 900 },
