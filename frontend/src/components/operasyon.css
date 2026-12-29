@@ -86,7 +86,7 @@
   }
 }
 
-/* ---------- Drone harita satırı ve son teslimatlar ---------- */
+/* ---------- Drone harita satırı, şu an uçanlar ve son teslimatlar ---------- */
 .op-map-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
@@ -114,14 +114,121 @@
 }
 .op-legend-crit { color: var(--crit); }
 
-.op-history-panel {
+.op-flying-panel {
   height: 480px;
   display: flex;
   flex-direction: column;
 }
-.op-history-list {
+.op-flying-list {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+}
+.op-flying-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 12px;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.op-flying-row:last-child { border-bottom: none; }
+.op-flying-row.is-selected {
+  background: var(--surface-2);
+  border-left-color: var(--accent);
+}
+@media (hover: hover) {
+  .op-flying-row:hover {
+    background: var(--surface-2);
+  }
+}
+.op-flying-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 0 11px 13px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.op-flying-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+.op-flying-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.op-flying-live-badge {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 0.6875rem;
+}
+.op-flying-detail {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-1);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+.op-flying-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.op-flying-stage {
+  color: var(--text-2);
+}
+.op-flying-eta {
+  color: var(--text-1);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.op-flying-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.op-flying-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--mode-drone);
+  transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.op-flying-row.is-live .op-flying-progress-fill {
+  background: var(--accent);
+}
+.op-flying-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.op-history-panel {
+  display: flex;
+  flex-direction: column;
+}
+.op-history-list {
+  max-height: 380px;
   overflow-y: auto;
 }
 .op-history-item {
@@ -749,9 +856,23 @@
   .op-map-box {
     height: 360px;
   }
-  .op-history-panel {
+  .op-flying-panel {
     height: auto;
     max-height: 380px;
+  }
+}
+
+@media (max-width: 480px) {
+  .op-flying-row {
+    flex-wrap: wrap;
+    padding-right: 0;
+  }
+  .op-flying-main {
+    flex: 1 1 100%;
+    padding: 11px 13px 6px;
+  }
+  .op-flying-action {
+    padding: 0 13px 11px;
   }
 }
 

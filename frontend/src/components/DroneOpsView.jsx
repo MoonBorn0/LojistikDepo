@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap } from 'react-leaflet';
 import { Clock, Inbox, Plane, Video, Zap } from 'lucide-react';
 import { API_URL } from '../config';
 import { socket } from '../socket';
+import FlyingDrones from './FlyingDrones';
 import {
   PageHeader,
   EmptyState,
@@ -24,6 +25,8 @@ import './operasyon.css';
 
 const DEFAULT_OVERVIEW = {
   limits: { maxPayloadKg: 2, maxRangeKm: 15 },
+  simSpeed: 1,
+  receivedAt: null,
   drones: [],
   warehouses: [],
   history: [],
@@ -139,6 +142,27 @@ function DroneIllustration() {
   );
 }
 
+function MapFocusController({ target }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!target) return;
+    const { lat, lng } = target;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      map.setView([lat, lng], 13, { animate: false });
+    } else {
+      map.flyTo([lat, lng], 13);
+    }
+  }, [map, target]);
+
+  return null;
+}
+
 const AUTOMATION_ITEMS = [
   { key: 'autoSales', label: 'Otomatik satış' },
   { key: 'autoDispatch', label: 'Otomatik drone dağıtımı' },
@@ -152,17 +176,28 @@ export default function DroneOpsView({ activeRoutes }) {
   const [noFlyZones, setNoFlyZones] = useState([]);
   const [automationBusy, setAutomationBusy] = useState(false);
   const [weatherBusyId, setWeatherBusyId] = useState(null);
+  const [selectedDroneId, setSelectedDroneId] = useState(null);
+  const [mapFocus, setMapFocus] = useState(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    let timer;
-    let weatherTimer;
+  const mountedRef = useRef(true);
+  const overviewInFlightRef = useRef(false);
+  const overviewPendingRef = useRef(false);
+  const focusSeqRef = useRef(0);
 
-    const load = () => {
-      getJson('/api/drones/overview').then(data => {
-        if (cancelled || !data) return;
+  const loadOverview = useCallback((queueIfBusy = false) => {
+    if (overviewInFlightRef.current) {
+      if (queueIfBusy) overviewPendingRef.current = true;
+      return;
+    }
+    overviewInFlightRef.current = true;
+    getJson('/api/drones/overview')
+      .then(data => {
+        if (!mountedRef.current || !data) return;
+        const receivedAt = performance.now();
         setOverview(prev => ({
           limits: data.limits || DEFAULT_OVERVIEW.limits,
+          simSpeed: isFiniteNum(data.simSpeed) ? Number(data.simSpeed) : prev.simSpeed,
+          receivedAt,
           drones: Array.isArray(data.drones) ? data.drones : [],
           warehouses: Array.isArray(data.warehouses) ? data.warehouses : [],
           history: Array.isArray(data.history) ? data.history : [],
@@ -170,7 +205,24 @@ export default function DroneOpsView({ activeRoutes }) {
           automation: data.automation ? { ...prev.automation, ...data.automation } : prev.automation
         }));
         setLoaded(true);
+      })
+      .finally(() => {
+        overviewInFlightRef.current = false;
+        if (overviewPendingRef.current && mountedRef.current) {
+          overviewPendingRef.current = false;
+          loadOverview(false);
+        }
       });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+    let timer;
+    let weatherTimer;
+
+    const load = () => {
+      loadOverview(true);
       getJson('/api/active-routes').then(data => {
         if (!cancelled && data && typeof data === 'object') {
           setRoutes(data);
@@ -284,6 +336,8 @@ export default function DroneOpsView({ activeRoutes }) {
     socket.on('no_fly_zones', onNoFlyZones);
 
     return () => {
+      mountedRef.current = false;
+      overviewPendingRef.current = false;
       cancelled = true;
       clearTimeout(timer);
       clearTimeout(weatherTimer);
@@ -296,7 +350,7 @@ export default function DroneOpsView({ activeRoutes }) {
       socket.off('drone_weather', onDroneWeather);
       socket.off('no_fly_zones', onNoFlyZones);
     };
-  }, []);
+  }, [loadOverview]);
 
   const maxPayloadKg = overview.limits?.maxPayloadKg ?? 2;
   const maxRangeKm = overview.limits?.maxRangeKm ?? 15;
@@ -375,10 +429,32 @@ export default function DroneOpsView({ activeRoutes }) {
     return cityA.localeCompare(cityB, 'tr');
   });
   const flyingDrones = sortedDrones.filter(isFlying);
+  const hasFlyingDrones = flyingDrones.length > 0;
   const maintenanceDrones = sortedDrones.filter(isMaintenance);
   const idleDrones = sortedDrones.filter(d => !isFlying(d) && !isMaintenance(d));
   const todayDeliveries = history.filter(item => isToday(item.createdAt)).length;
   const chargingCount = drones.filter(d => d.charging).length;
+
+  useEffect(() => {
+    if (!hasFlyingDrones) return undefined;
+    const id = setInterval(() => {
+      loadOverview(false);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [hasFlyingDrones, loadOverview]);
+
+  const handleSelectDrone = (droneId) => {
+    setSelectedDroneId(droneId);
+    const target = drones.find(d => String(d.id) === String(droneId));
+    if (hasCoords(target)) {
+      focusSeqRef.current += 1;
+      setMapFocus({
+        lat: Number(target.latitude),
+        lng: Number(target.longitude),
+        seq: focusSeqRef.current
+      });
+    }
+  };
 
   // Bağlı depoları/merkezleri tekilleştirerek her nokta için tek menzil dairesi ve işaret çiz
   const rangeWarehouses = Array.from(
@@ -476,6 +552,7 @@ export default function DroneOpsView({ activeRoutes }) {
         <div className="panel card-map op-map-box">
           <MapContainer bounds={NETWORK_BOUNDS} scrollWheelZoom={true} attributionControl={false}>
             <TileLayer url={MAP_TILES} />
+            <MapFocusController target={mapFocus} />
             {rangeWarehouses.map(w => (
               <Circle
                 key={`range-${w.id}`}
@@ -557,40 +634,14 @@ export default function DroneOpsView({ activeRoutes }) {
           </div>
         </div>
 
-        <div className="panel op-panel-flush op-history-panel">
-          <div className="panel-header op-panel-head">
-            <h2>Son teslimatlar</h2>
-            <span className="panel-sub">{loaded ? `${history.length} kayıt` : '—'}</span>
-          </div>
-          <div className="op-history-list">
-            {!loaded ? (
-              <div className="op-panel-body">
-                <Skeleton rows={6} height={18} />
-              </div>
-            ) : history.length === 0 ? (
-              <EmptyState
-                icon={Clock}
-                title="Henüz drone teslimatı yok"
-                action={<Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>}
-              >
-                Canlı haritadaki demo senaryosu drone uçuşlarını da başlatır.
-              </EmptyState>
-            ) : (
-              <div>
-                {history.map(item => (
-                  <div key={item.id} className="op-history-item">
-                    <div className="op-history-text">
-                      {stripEmoji(item.details)}
-                    </div>
-                    <div className="op-history-time">
-                      {formatRelativeTime(item.createdAt)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <FlyingDrones
+          drones={flyingDrones}
+          simSpeed={overview.simSpeed}
+          receivedAt={overview.receivedAt}
+          loaded={loaded}
+          onSelect={handleSelectDrone}
+          selectedId={selectedDroneId}
+        />
       </div>
 
       <div className="panel op-panel-flush op-mb-16">
@@ -817,6 +868,41 @@ export default function DroneOpsView({ activeRoutes }) {
             ))}
           </div>
         )}
+      </div>
+
+      <div className="panel op-panel-flush op-history-panel op-mt-16">
+        <div className="panel-header op-panel-head">
+          <h2>Son teslimatlar</h2>
+          <span className="panel-sub">{loaded ? `${history.length} kayıt` : '—'}</span>
+        </div>
+        <div className="op-history-list">
+          {!loaded ? (
+            <div className="op-panel-body">
+              <Skeleton rows={6} height={18} />
+            </div>
+          ) : history.length === 0 ? (
+            <EmptyState
+              icon={Clock}
+              title="Henüz drone teslimatı yok"
+              action={<Link to="/map" className="btn btn-sm">Canlı haritayı aç</Link>}
+            >
+              Canlı haritadaki demo senaryosu drone uçuşlarını da başlatır.
+            </EmptyState>
+          ) : (
+            <div>
+              {history.map(item => (
+                <div key={item.id} className="op-history-item">
+                  <div className="op-history-text">
+                    {stripEmoji(item.details)}
+                  </div>
+                  <div className="op-history-time">
+                    {formatRelativeTime(item.createdAt)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -2,6 +2,7 @@
 
 const { Prisma } = require('@prisma/client');
 const { sendProblem, checkWarehouseAccess } = require('../enterpriseRoutes');
+const { droneApproach, droneStage } = require('../vanPlan');
 
 function register(ctx) {
   const {
@@ -332,7 +333,16 @@ function register(ctx) {
         const route = source ? computeDroneRoute(source, order.customer) : null;
         item.reason = !ctx.automationState.autoDispatch ? 'Otomatik dağıtım kapalı' : weather && !weather.flyable ? `Hava uygun değil: ${weather.reason}` : route?.zone ? `Uçuşa yasak bölge: ${route.zone.name}` : item.reason;
       });
+      const missions = drones.map(d => d.deliveries[0]).filter(m => m?.orderId);
+      const missionOrders = new Map((await prisma.customerOrder.findMany({ where: { id: { in: missions.map(m => m.orderId) } }, include: { customer: true } })).map(o => [o.id, o]));
+      const missionInfo = new Map(await Promise.all(missions.map(async m => {
+        const order = missionOrders.get(m.orderId);
+        if (!order) return [m.id, {}];
+        const stage = droneStage(m, order.customer, await ctx.droneOrders.read(m.id), ctx.simNow().getTime(), ctx.VEHICLE_SPEED_KMH.DRONE);
+        return [m.id, { customerName: order.customer.name, orderNumber: order.orderNumber, weightKg: order.totalWeight, ...stage }];
+      })));
       res.json({
+        simSpeed: ctx.simulationSpeed,
         limits: { maxPayloadKg: DRONE_MAX_PAYLOAD_KG, maxRangeKm: DRONE_MAX_RANGE_KM },
         drones: drones.map(d => {
           const mission = d.deliveries[0] || null;
@@ -349,6 +359,7 @@ function register(ctx) {
               deliveryId: mission.id,
               progressPct: mission.totalSteps ? Math.min(100, Math.round((mission.currentStep / mission.totalSteps) * 100)) : 0,
               distanceKm: mission.distanceKm,
+              ...missionInfo.get(mission.id),
               phase: mission.orderId
                 ? (mission.arrivedSimAt ? 'Depoya dönüyor' : 'Müşteriye gidiyor')
                 : (mission.currentStep < Math.floor(mission.totalSteps / 2) ? 'Müşteriye gidiyor' : 'Depoya dönüyor')
@@ -382,6 +393,8 @@ function register(ctx) {
       ]);
       const flight = delivery?.orderId ? await ctx.droneOrders.read(delivery.id) : null;
       const gecenSn = flight?.varisMs == null ? null : Math.max(0, (ctx.simNow().getTime() - flight.varisMs) / 1000);
+      // Mahalleye varana kadar sayfa drone'u haritada gerçek rotasında gösterir
+      const yaklasma = flight && order && gecenSn === null ? droneApproach(delivery, order.customer, ctx.VEHICLE_SPEED_KMH.DRONE) : null;
       let phase = delivery?.arrivedSimAt ? 'Depoya dönüyor' : flight && flight.varisMs != null ? 'Teslimat noktasına iniyor' : 'Müşteriye gidiyor';
       if (flight && gecenSn !== null && !delivery.arrivedSimAt) {
         if (flight.sonuc?.sonuc === 'dondu' && flight.sonuc.bitisSn != null && gecenSn >= flight.sonuc.bitisSn) phase = 'Paketle dönüyor';
@@ -398,7 +411,7 @@ function register(ctx) {
           phase,
           progressPct: delivery.totalSteps ? Math.min(100, Math.round((delivery.currentStep / delivery.totalSteps) * 100)) : 0,
           distanceKm: delivery.distanceKm,
-          flight: flight ? { gorev: flight.gorev, gecenSn, sonuc: flight.sonuc || null } : null
+          flight: flight ? { gorev: flight.gorev, gecenSn, yaklasma, sonuc: flight.sonuc || null } : null
         } : null,
         simSpeed: ctx.simulationSpeed
       });

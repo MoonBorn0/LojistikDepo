@@ -5,6 +5,12 @@ import { API_URL } from '../config';
 import { socket } from '../socket';
 import { EmptyState, PageHeader, Plate, Skeleton } from './ui';
 import { BatterySegments, FlightProfileChart, MissionRing, TelemetrySparkRow } from './DroneTelemetry';
+import DroneApproachMap, {
+  computeApproachRealSec,
+  estimateApproachKalanSim,
+  getApproachRouteKey,
+  reconcileApproachAnchor
+} from './DroneApproachMap';
 import './dronelive.css';
 
 const STEPS = [
@@ -138,6 +144,8 @@ function DroneLiveInner({ droneId }) {
   const [shownOrder, setShownOrder] = useState(null);
   const [serverSonuc, setServerSonuc] = useState(null);
   const [flightGecenSn, setFlightGecenSn] = useState(null);
+  const [approach, setApproach] = useState(null);
+  const [approachRingSec, setApproachRingSec] = useState(null);
 
   const [engineState, setEngineState] = useState('idle');
   const [engineRetry, setEngineRetry] = useState(0);
@@ -157,6 +165,7 @@ function DroneLiveInner({ droneId }) {
   const engineRef = useRef(null);
   const activeFlightKeyRef = useRef(null);
   const latestSyncRef = useRef(null);
+  const approachAnchorRef = useRef(null);
   const hasMissionRef = useRef(false);
   const controlsRef = useRef({ camera: 'takip', viewMode: 'gercek', paused: false });
   const telemetryRef = useRef({
@@ -212,6 +221,7 @@ function DroneLiveInner({ droneId }) {
             hasMissionRef.current = false;
             setNotFound(true);
             setLiveData(null);
+            setApproach(null);
             setLoaded(true);
             return;
           }
@@ -232,8 +242,20 @@ function DroneLiveInner({ droneId }) {
             const gorev = flight.gorev;
             const key = String(gorev.id);
             const gecenSn = isFiniteNum(flight.gecenSn) ? Number(flight.gecenSn) : null;
-            const syncPayload = { flightKey: key, gecenSn, simSpeed, receivedAt: performance.now() };
+            const receivedAt = performance.now();
+            const syncPayload = { flightKey: key, gecenSn, simSpeed, receivedAt };
             latestSyncRef.current = syncPayload;
+
+            const rawYaklasma = flight.yaklasma;
+            const validYaklasma =
+              gecenSn === null &&
+              rawYaklasma &&
+              getApproachRouteKey(rawYaklasma.yol) &&
+              isFiniteNum(rawYaklasma.kalanSn) &&
+              isFiniteNum(rawYaklasma.adimSn) &&
+              Number(rawYaklasma.adimSn) > 0
+                ? rawYaklasma
+                : null;
 
             if (activeFlightKeyRef.current !== key) {
               activeFlightKeyRef.current = key;
@@ -244,10 +266,16 @@ function DroneLiveInner({ droneId }) {
               setShownOrder(mission);
               setServerSonuc(flight.sonuc || null);
               setFlightGecenSn(gecenSn);
+              setApproach(validYaklasma ? { yaklasma: validYaklasma, simSpeed, receivedAt } : null);
             } else {
               setShownOrder(mission);
               if (flight.sonuc) setServerSonuc(flight.sonuc);
-              if (gecenSn !== null) setFlightGecenSn(gecenSn);
+              if (gecenSn !== null) {
+                setFlightGecenSn(gecenSn);
+                setApproach(null);
+              } else {
+                setApproach(validYaklasma ? { yaklasma: validYaklasma, simSpeed, receivedAt } : null);
+              }
               engineRef.current?.senkron({ gecenSn, simSpeed });
             }
           } else if (mission && !mission.flight) {
@@ -258,6 +286,7 @@ function DroneLiveInner({ droneId }) {
             setShownOrder(null);
             setServerSonuc(null);
             setFlightGecenSn(null);
+            setApproach(null);
             setBolge(null);
             setStatus(INITIAL_STATUS);
             resetTelemetry();
@@ -430,6 +459,44 @@ function DroneLiveInner({ droneId }) {
     };
   }, [activeGorev, engineRetry, notFound]);
 
+  // Yaklaşma aşamasında görev halkasının kalan süresini haritayla aynı tahminle saniyede bir güncelle
+  useEffect(() => {
+    const waitingWithApproach = Boolean(activeGorev && flightGecenSn === null && approach?.yaklasma);
+    if (!waitingWithApproach) {
+      approachAnchorRef.current = null;
+      setApproachRingSec(null);
+      return undefined;
+    }
+
+    const routeKey = getApproachRouteKey(approach.yaklasma.yol);
+    if (!routeKey) {
+      approachAnchorRef.current = null;
+      setApproachRingSec(null);
+      return undefined;
+    }
+
+    approachAnchorRef.current = reconcileApproachAnchor(approachAnchorRef.current, {
+      routeKey,
+      kalanSn: approach.yaklasma.kalanSn,
+      adimSn: approach.yaklasma.adimSn,
+      simSpeed: approach.simSpeed,
+      receivedAt: approach.receivedAt
+    });
+
+    const refreshRing = () => {
+      const kalan = estimateApproachKalanSim(approachAnchorRef.current, performance.now());
+      setApproachRingSec(computeApproachRealSec(kalan, approach.simSpeed));
+    };
+
+    refreshRing();
+    if (!isFiniteNum(approach.simSpeed) || Number(approach.simSpeed) <= 0) {
+      return undefined;
+    }
+
+    const id = setInterval(refreshRing, 1000);
+    return () => clearInterval(id);
+  }, [activeGorev, flightGecenSn, approach]);
+
   const handleCamera = (mode) => {
     setCamera(mode);
     controlsRef.current.camera = mode;
@@ -482,6 +549,7 @@ function DroneLiveInner({ droneId }) {
   const hasFlight = Boolean(activeGorev);
   const missionWithoutFlight = Boolean(loaded && !hasFlight && liveData?.mission && !liveData.mission.flight);
   const isWaiting = Boolean(hasFlight && flightGecenSn === null);
+  const showApproachMap = Boolean(isWaiting && approach?.yaklasma);
   const currentSn =
     !hasFlight || flightGecenSn === null
       ? null
@@ -556,6 +624,16 @@ function DroneLiveInner({ droneId }) {
           <div className="dl-stage">
             <div className="dl-stage-host" ref={hostRef} />
 
+            {showApproachMap && (
+              <DroneApproachMap
+                yaklasma={approach.yaklasma}
+                simSpeed={approach.simSpeed}
+                receivedAt={approach.receivedAt}
+                customerName={shownOrder?.customerName}
+                homeName={liveData?.home?.name}
+              />
+            )}
+
             {!loaded && (
               <div className="dl-stage-overlay" role="status">
                 <div className="dl-stage-card">
@@ -578,7 +656,7 @@ function DroneLiveInner({ droneId }) {
               </div>
             )}
 
-            {hasFlight && engineState === 'loading' && (
+            {hasFlight && !showApproachMap && engineState === 'loading' && (
               <div className="dl-stage-overlay" role="status">
                 <div className="dl-stage-card">
                   <span>3B mahalle yükleniyor…</span>
@@ -586,7 +664,7 @@ function DroneLiveInner({ droneId }) {
               </div>
             )}
 
-            {hasFlight && engineState === 'error' && (
+            {hasFlight && !showApproachMap && engineState === 'error' && (
               <div className="dl-stage-overlay" role="alert">
                 <div className="dl-stage-card">
                   <TriangleAlert size={22} color="var(--warn)" aria-hidden="true" />
@@ -598,7 +676,7 @@ function DroneLiveInner({ droneId }) {
               </div>
             )}
 
-            {hasFlight && engineState === 'ready' && isWaiting && (
+            {hasFlight && !showApproachMap && engineState === 'ready' && isWaiting && (
               <div className="dl-stage-overlay is-passthrough" role="status">
                 <div className="dl-stage-card">
                   <strong>Drone mahalleye uçuyor</strong>
@@ -615,57 +693,59 @@ function DroneLiveInner({ droneId }) {
               </div>
             )}
 
-            <div className="dl-stage-controls">
-              <div className="dl-controls-left">
-                <div className="dl-seg" role="group" aria-label="Kamera açısı">
-                  {CAMERA_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={camera === opt.value ? 'is-active' : ''}
-                      aria-pressed={camera === opt.value}
-                      disabled={controlsDisabled}
-                      onClick={() => handleCamera(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="dl-controls-right">
-                <div className="dl-seg" role="group" aria-label="Görünüm">
-                  {VIEW_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={viewMode === opt.value ? 'is-active' : ''}
-                      aria-pressed={viewMode === opt.value}
-                      disabled={controlsDisabled}
-                      onClick={() => handleViewMode(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+            {!showApproachMap && (
+              <div className="dl-stage-controls">
+                <div className="dl-controls-left">
+                  <div className="dl-seg" role="group" aria-label="Kamera açısı">
+                    {CAMERA_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={camera === opt.value ? 'is-active' : ''}
+                        aria-pressed={camera === opt.value}
+                        disabled={controlsDisabled}
+                        onClick={() => handleCamera(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  className={`btn btn-sm dl-ctrl-btn${paused ? ' is-active' : ''}`}
-                  aria-pressed={paused}
-                  disabled={controlsDisabled}
-                  onClick={handleTogglePause}
-                >
-                  {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-                  {paused ? 'Devam et' : 'Duraklat'}
-                </button>
+                <div className="dl-controls-right">
+                  <div className="dl-seg" role="group" aria-label="Görünüm">
+                    {VIEW_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={viewMode === opt.value ? 'is-active' : ''}
+                        aria-pressed={viewMode === opt.value}
+                        disabled={controlsDisabled}
+                        onClick={() => handleViewMode(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn btn-sm dl-ctrl-btn${paused ? ' is-active' : ''}`}
+                    aria-pressed={paused}
+                    disabled={controlsDisabled}
+                    onClick={handleTogglePause}
+                  >
+                    {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+                    {paused ? 'Devam et' : 'Duraklat'}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <FlightProfileChart key={flightSeq} samples={samples} maxTimeSec={profileMaxT} />
 
-          {engineState === 'ready' && (
+          {!showApproachMap && engineState === 'ready' && (
             <p className="dl-note">
               {bolge ? (
                 <>
@@ -695,8 +775,8 @@ function DroneLiveInner({ droneId }) {
                 isDelivered={isDelivered}
                 isFailed={isFailed}
                 phaseFill={ringMeta.phaseFill}
-                remainingSec={isWaiting ? null : status.kalanSure}
-                showTelemetry={showTelemetry}
+                remainingSec={showApproachMap ? approachRingSec : isWaiting ? null : status.kalanSure}
+                showTelemetry={showTelemetry || (showApproachMap && approachRingSec !== null)}
                 phaseName={phaseName}
                 orderLabel={orderLabel}
                 customerName={customerName}

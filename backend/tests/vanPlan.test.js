@@ -10,6 +10,8 @@ const {
   shouldDispatchVan,
   selectVanAndCandidates,
   findDropIndex,
+  droneApproach,
+  droneStage,
   canServeNow,
   isNextDay,
   droneOverflow,
@@ -245,4 +247,30 @@ test('sabaha geç: akşamdan ertesi güne, gece yarısından sonra aynı güne g
   assert.deepEqual(nextDeliveryStart(tr('2026-12-18', '21:37')), tr('2026-12-19', '09:00'));
   assert.deepEqual(nextDeliveryStart(tr('2026-12-19', '02:10')), tr('2026-12-19', '09:00'));
   assert.deepEqual(nextDeliveryStart(tr('2026-12-31', '18:00')), tr('2027-01-01', '09:00'));
+});
+
+test('drone yaklaşması: müşteriye kadarki rota ve kalan süre', () => {
+  // 4 adım, 4 km, 60 km/sa: adım başına 60 sn; müşteri 2. noktada, drone 1. adımda
+  const routeJson = JSON.stringify([[29, 41], [29.01, 41], [29.02, 41], [29.01, 41], [29, 41]]);
+  const y = droneApproach({ routeJson, distanceKm: 4, totalSteps: 4, currentStep: 1 }, { latitude: 41, longitude: 29.02 }, 60);
+  assert.deepEqual(y.yol, [[41, 29], [41, 29.01], [41, 29.02]]);
+  assert.equal(Math.round(y.adimSn), 60);
+  assert.equal(Math.round(y.kalanSn), 60);
+  assert.equal(droneApproach({ routeJson: null, distanceKm: 4, totalSteps: 4 }, { latitude: 41, longitude: 29 }, 60), null);
+});
+
+test('drone aşaması: yaklaşma, bırakma, dönüş ve kalan süreler', () => {
+  const routeJson = JSON.stringify([[29, 41], [29.01, 41], [29.02, 41], [29.01, 41], [29, 41]]);
+  const musteri = { latitude: 41, longitude: 29.02 };
+  const kayit = (varisMs) => ({ varisMs, sonuc: { sonuc: 'teslim', birakmaSn: 40, bitisSn: 70 } });
+  const asama = (currentStep, record, simMs, arrivedSimAt = null) => {
+    const a = droneStage({ routeJson, distanceKm: 4, totalSteps: 4, currentStep, arrivedSimAt }, musteri, record, simMs, 60);
+    return [a.asama, a.kalanSn === null ? null : Math.round(a.kalanSn), a.izlenebilir];
+  };
+  assert.deepEqual(asama(1, kayit(null), 0), ['yaklasiyor', 60, false]);
+  assert.deepEqual(asama(2, kayit(1000), 11000), ['teslimatta', 30, true]);
+  assert.deepEqual(asama(2, kayit(1000), 51000), ['donuyor', 140, true]);
+  assert.deepEqual(asama(3, kayit(1000), 101000, new Date()), ['donuyor', 60, false]);
+  assert.deepEqual(asama(2, { varisMs: 1000, sonuc: { sonuc: 'dondu', birakmaSn: null, bitisSn: 90 } }, 11000), ['teslimatta', null, true]);
+  assert.deepEqual(asama(1, null, 0), ['yaklasiyor', null, false]);
 });

@@ -215,6 +215,35 @@ function selectVanAndCandidates({
 }
 
 // Drone rotasında (2 veya 3 bacaklı) müşteriye en yakın koordinatın gerçek dizini.
+// Drone'un müşteriye kadarki rotası ve kalan süresi; rota adımlarının hepsi eşit sürer
+function droneApproach(delivery, customer, speedKmh) {
+  let coordinates;
+  try { coordinates = JSON.parse(delivery.routeJson); } catch { return null; }
+  const drop = findDropIndex(coordinates, customer);
+  const adimSn = Number(delivery.distanceKm) / Number(delivery.totalSteps) / speedKmh * 3600;
+  if (!(drop > 0) || !(adimSn > 0) || !Number.isFinite(adimSn)) return null;
+  return {
+    yol: coordinates.slice(0, drop + 1).map(([lng, lat]) => [lat, lng]),
+    kalanSn: Math.max(0, drop - Number(delivery.currentStep || 0)) * adimSn,
+    adimSn
+  };
+}
+
+// Uçuşun o anki aşaması ve aşamanın bitmesine kalan simülasyon süresi (bilinmiyorsa null)
+function droneStage(delivery, customer, record, simMs, speedKmh) {
+  const approach = droneApproach(delivery, customer, speedKmh);
+  const gecenSn = record?.varisMs == null ? null : Math.max(0, (simMs - record.varisMs) / 1000);
+  if (record && gecenSn === null) return { asama: 'yaklasiyor', kalanSn: approach?.kalanSn ?? null, izlenebilir: false };
+  const { birakmaSn = null, bitisSn = null } = record?.sonuc || {};
+  const birakti = Boolean(delivery.arrivedSimAt) || (birakmaSn !== null && gecenSn >= birakmaSn);
+  const havada = gecenSn !== null && (bitisSn === null || gecenSn < bitisSn);
+  if (!birakti && (havada || !record)) {
+    return { asama: record ? 'teslimatta' : 'yaklasiyor', kalanSn: birakmaSn === null ? null : birakmaSn - gecenSn, izlenebilir: havada };
+  }
+  const yol = approach ? Math.max(0, Number(delivery.totalSteps) - Number(delivery.currentStep || 0)) * approach.adimSn : null;
+  return { asama: 'donuyor', kalanSn: yol === null ? null : yol + (havada && bitisSn !== null ? bitisSn - gecenSn : 0), izlenebilir: havada };
+}
+
 function findDropIndex(coordinates, customer, distanceFn = haversineDistance) {
   if (!Array.isArray(coordinates) || coordinates.length === 0) return 0;
   const cLat = toFiniteNumber(customer?.latitude);
@@ -317,6 +346,8 @@ module.exports = {
   shouldDispatchVan,
   selectVanAndCandidates,
   findDropIndex,
+  droneApproach,
+  droneStage,
   computePromise,
   scaledAutoSaleIntervalMin
 };
