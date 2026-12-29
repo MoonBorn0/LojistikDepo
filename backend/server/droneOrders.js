@@ -62,6 +62,7 @@ function register(ctx) {
   const records = new Map();
   const blocked = new Set();
   const computing = new Map();
+  const writes = new Map();
 
   async function read(deliveryId) {
     if (records.has(deliveryId)) return records.get(deliveryId);
@@ -77,24 +78,32 @@ function register(ctx) {
     return tx.appSetting.upsert({ where: { key: `${FLIGHT_PREFIX}${deliveryId}` }, update: { value }, create: { key: `${FLIGHT_PREFIX}${deliveryId}`, value } });
   }
 
+  // Bellekteki kayıt esastır; yazımlar teslimat başına sıraya girer ve hep son hâli yazar.
+  // Böylece aynı anda gelen varış anı ile uçuş sonucu birbirini silmez.
   async function save(deliveryId, record) {
-    const latest = records.get(deliveryId);
-    if (latest && latest.varisMs != null && record.varisMs !== latest.varisMs) record = { ...record, varisMs: latest.varisMs };
-    await writeInTransaction(prisma, deliveryId, record);
     records.set(deliveryId, record);
-    return record;
+    const write = (writes.get(deliveryId) || Promise.resolve()).catch(() => {}).then(() => {
+      const latest = records.get(deliveryId);
+      return latest && writeInTransaction(prisma, deliveryId, latest);
+    });
+    writes.set(deliveryId, write);
+    await write;
+    return records.get(deliveryId) || null;
+  }
+
+  async function patch(deliveryId, fields) {
+    const record = await read(deliveryId);
+    return record ? save(deliveryId, { ...(records.get(deliveryId) || record), ...fields }) : null;
   }
 
   function startCompute(deliveryId, task) {
     if (computing.has(deliveryId)) return computing.get(deliveryId);
-    const promise = Promise.resolve().then(() => computeFlight(cleanTask(task))).then(async result => {
-      const current = await read(deliveryId) || { gorev: cleanTask(task), varisMs: null };
-      return save(deliveryId, { ...current, sonuc: cleanResult(result) });
-    }).catch(async error => {
+    const promise = Promise.resolve().then(() => computeFlight(cleanTask(task))).then(cleanResult, error => {
       console.error(`[DRONE FLIGHT] ${deliveryId} hesaplanamadı:`, error.message);
-      const current = await read(deliveryId) || { gorev: cleanTask(task), varisMs: null };
-      return save(deliveryId, { ...current, sonuc: failedResult() });
-    }).finally(() => computing.delete(deliveryId));
+      return failedResult();
+    }).then(sonuc => patch(deliveryId, { sonuc }))
+      .catch(error => console.error(`[DRONE FLIGHT] ${deliveryId} kaydedilemedi:`, error.message))
+      .finally(() => computing.delete(deliveryId));
     computing.set(deliveryId, promise);
     return promise;
   }
@@ -102,11 +111,13 @@ function register(ctx) {
   async function setArrival(deliveryId, varisMs) {
     const record = await read(deliveryId);
     if (!record || record.varisMs != null) return record;
-    return save(deliveryId, { ...record, varisMs });
+    return patch(deliveryId, { varisMs });
   }
 
   async function remove(deliveryId) {
     records.delete(deliveryId);
+    await writes.get(deliveryId)?.catch(() => {});
+    writes.delete(deliveryId);
     await prisma.appSetting.deleteMany({ where: { key: `${FLIGHT_PREFIX}${deliveryId}` } });
   }
 
@@ -143,11 +154,9 @@ function register(ctx) {
   async function shiftOpen(deltaMs) {
     const rows = await prisma.appSetting.findMany({ where: { key: { startsWith: FLIGHT_PREFIX } } });
     for (const row of rows) {
-      const record = parseRecord(row.value);
-      if (!record || record.varisMs == null) continue;
-      const shifted = { ...record, varisMs: record.varisMs + deltaMs };
-      records.set(Number(row.key.slice(FLIGHT_PREFIX.length)), shifted);
-      await prisma.appSetting.update({ where: { key: row.key }, data: { value: JSON.stringify(shifted) } });
+      const id = Number(row.key.slice(FLIGHT_PREFIX.length));
+      const record = await read(id);
+      if (record?.varisMs != null) await patch(id, { varisMs: record.varisMs + deltaMs });
     }
   }
 

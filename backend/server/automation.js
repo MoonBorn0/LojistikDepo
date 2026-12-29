@@ -294,14 +294,14 @@ function register(ctx) {
       for (const order of orders) {
         if (!isDeliveryHour()) break;
         const sourceId = orderSourceId(order);
-      if (!sourceId || orderRequiresCold(order)) continue;
+        if (!sourceId || orderRequiresCold(order)) continue;
         const source = await prisma.warehouse.findUnique({ where: { id: sourceId } });
         if (!source || source.isHub) continue;
-      if (Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) {
-        const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });
-        if (!existing && order.status === 'DAGITIMDA') await prisma.customerOrder.updateMany({ where: { id: order.id, status: 'DAGITIMDA', assignedVehicleId: null }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI' } });
-        continue;
-      }
+        if (Number(order.totalWeight || 0) > DRONE_MAX_PAYLOAD_KG) {
+          const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });
+          if (!existing && order.status === 'DAGITIMDA') await prisma.customerOrder.updateMany({ where: { id: order.id, status: 'DAGITIMDA', assignedVehicleId: null }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI' } });
+          continue;
+        }
         if (order.status === 'BEKLIYOR') {
           if (!isDroneSuitableFrom(order, source)) continue;
           const existing = await prisma.delivery.findFirst({ where: { orderId: order.id, status: { in: ['Yolda', 'Sırada', 'Tamamlandı'] } }, select: { id: true } });

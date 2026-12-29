@@ -213,15 +213,17 @@ function register(ctx) {
                 await tx.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda', arrivedSimAt: null }, data: { arrivedSimAt: deliveryAt } });
                 return true;
               });
-              if (!dropped) continue;
-              if (delivery.orderId) await ctx.droneOrders.unblock(delivery.orderId);
-              delivery.arrivedSimAt = deliveryAt;
-              await prisma.auditLog.create({
-                data: { action: 'DRONE_TESLIMAT', details: `🚁 ${delivery.vehicle.plate}, ${order.orderNumber || '#' + order.id} siparişini ${order.customer.name} noktasına bıraktı.` }
-              });
-              await customerNotification(order, 'TESLIM_EDILDI', `${order.orderNumber} siparişiniz ${formatSimTime(deliveryAt)}'de teslim edildi.`);
-              io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: order.customer.name, orderNumber: order.orderNumber });
-              io.emit('data_changed');
+              // Sipariş bu arada başka araca geçtiyse drone burada takılmaz, dönüşüne devam eder
+              if (dropped) {
+                if (delivery.orderId) await ctx.droneOrders.unblock(delivery.orderId);
+                delivery.arrivedSimAt = deliveryAt;
+                await prisma.auditLog.create({
+                  data: { action: 'DRONE_TESLIMAT', details: `🚁 ${delivery.vehicle.plate}, ${order.orderNumber || '#' + order.id} siparişini ${order.customer.name} noktasına bıraktı.` }
+                });
+                await customerNotification(order, 'TESLIM_EDILDI', `${order.orderNumber} siparişiniz ${formatSimTime(deliveryAt)}'de teslim edildi.`);
+                io.emit('drone_dropped', { vehiclePlate: delivery.vehicle.plate, customerName: order.customer.name, orderNumber: order.orderNumber });
+                io.emit('data_changed');
+              }
             } else if (!delivery.orderId) {
               // Siparişsiz (demo) uçuş: bırakma noktasına en yakın müşteriyi bildir ki arayüzde görünsün
               const customers = await prisma.customer.findMany();
@@ -240,7 +242,7 @@ function register(ctx) {
           const crashed = droneRecord.sonuc.sonuc === 'dustu';
           let requeued = false;
           const closed = await prisma.$transaction(async tx => {
-            const result = await tx.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda' }, data: { status: 'Tamamlandı', currentStep: delivery.currentStep, arrivedAt: new Date(), arrivedSimAt: simNow(), deliveredQty: 0, ...(crashed ? { orderId: null } : {}) } });
+            const result = await tx.delivery.updateMany({ where: { id: delivery.id, status: 'Yolda' }, data: { status: 'Tamamlandı', currentStep: delivery.currentStep, arrivedAt: new Date(), arrivedSimAt: delivery.arrivedSimAt ?? simNow(), deliveredQty: 0, ...(crashed ? { orderId: null } : {}) } });
             if (!result.count) return false;
             if (crashed && delivery.orderId) {
               const orderResult = await tx.customerOrder.updateMany({ where: { id: delivery.orderId, status: 'DAGITIMDA', assignedVehicleId: delivery.vehicle.id }, data: { status: 'BEKLIYOR', workflowStage: 'SIPARIS_ALINDI', assignedVehicleId: null } });

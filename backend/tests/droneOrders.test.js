@@ -73,3 +73,16 @@ test('compute rejection stores a bounded dondu result', async () => {
     assert.deepEqual((await ctx.droneOrders.read(12)).sonuc, failedResult());
   } finally { console.error = oldError; }
 });
+
+test('gate arrival and flight result written at the same moment both survive', async () => {
+  const { prisma, settings } = fakePrisma();
+  const upsert = prisma.appSetting.upsert;
+  prisma.appSetting.upsert = async args => { await new Promise(done => setTimeout(done, 5)); return upsert(args); };
+  const ctx = { prisma, droneFlightCompute: async () => ({ sonuc: 'teslim', neden: null, birakmaSn: 5, bitisSn: 8 }) }; register(ctx);
+  await ctx.droneOrders.save(13, { gorev: { id: 13 }, varisMs: null, sonuc: null });
+  await Promise.all([ctx.droneOrders.startCompute(13, { id: 13 }), ctx.droneOrders.setArrival(13, 1000)]);
+  for (const record of [await ctx.droneOrders.read(13), JSON.parse(settings.get('droneUcus:13'))]) {
+    assert.equal(record.varisMs, 1000);
+    assert.equal(record.sonuc?.sonuc, 'teslim');
+  }
+});
