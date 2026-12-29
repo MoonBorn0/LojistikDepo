@@ -18,5 +18,21 @@
   { "id": "osmangazi", "ad": "Osmangazi", "il": "Bursa", "lat": 40.1885, "lon": 29.061 },
   { "id": "yildirim", "ad": "Yıldırım", "il": "Bursa", "lat": 40.19, "lon": 29.12 },
   { "id": "gorukle", "ad": "Görükle", "il": "Bursa", "lat": 40.228, "lon": 28.87 },
-  { "id": "cankaya", "ad": "Çankaya", "il": "Ankara", "lat": 39.9, "lon": 32.86 }
+  { "id": "cankaya", "ad": "Çankaya", "il": "Ankara", "lat": 39.9, "lon": 32.86 },
+  { "id": "kecioren", "ad": "Keçiören", "il": "Ankara", "lat": 39.99, "lon": 32.865 },
+  { "id": "batikent", "ad": "Batıkent", "il": "Ankara", "lat": 39.968, "lon": 32.73 },
+  { "id": "karsiyaka", "ad": "Karşıyaka", "il": "İzmir", "lat": 38.456, "lon": 27.115 },
+  { "id": "buca", "ad": "Buca", "il": "İzmir", "lat": 38.388, "lon": 27.175 },
+  { "id": "odunpazari", "ad": "Odunpazarı", "il": "Eskişehir", "lat": 39.764, "lon": 30.525 },
+  { "id": "buyukdere", "ad": "Büyükdere", "il": "Eskişehir", "lat": 39.76, "lon": 30.5 },
+  { "id": "lara", "ad": "Lara", "il": "Antalya", "lat": 36.855, "lon": 30.77 },
+  { "id": "konyaalti", "ad": "Konyaaltı", "il": "Antalya", "lat": 36.87, "lon": 30.64 },
+  { "id": "kepez", "ad": "Kepez", "il": "Antalya", "lat": 36.93, "lon": 30.69 },
+  { "id": "sumqayit-bulvar", "ad": "Sumqayıt Bulvar", "il": "Sumqayıt", "lat": 40.59, "lon": 49.69 },
+  { "id": "corat", "ad": "Corat", "il": "Sumqayıt", "lat": 40.573, "lon": 49.7093 },
+  { "id": "sumqayit-sanayi", "ad": "Sumqayıt Sanayi", "il": "Sumqayıt", "lat": 40.61, "lon": 49.645 },
+  { "id": "genclik", "ad": "Gençlik", "il": "Bakü", "lat": 40.4003, "lon": 49.852 },
+  { "id": "nizami", "ad": "Nizami", "il": "Bakü", "lat": 40.3725, "lon": 49.843 },
+  { "id": "hatai", "ad": "Hatai", "il": "Bakü", "lat": 40.383, "lon": 49.873 },
+  { "id": "bornova", "ad": "Bornova", "il": "İzmir", "lat": 38.458, "lon": 27.225 }
 ]
