@@ -25,7 +25,7 @@ test('public tracking is a strict whitelist and thins only an on-road route', ()
     origin: { warehouseName: 'Merkez', latitude: '40.1', longitude: '29.2', id: 11 },
     customer: { name: 'Müşteri', latitude: 40.2, longitude: 29.3, phone: 'secret' },
     vehicle: { type: 'TRUCK', plate: '34 XX 2', latitude: 40, longitude: 29 },
-    truckRoute: { stopIndex: '2', totalStops: 5, plate: 'private' }, route,
+    truckRoute: { stopIndex: '2', totalStops: 5, stopsAhead: 1, plate: 'private' }, route,
     signatureData: 'secret', proof: { signatureData: 'secret' }, price: 123
   });
   assert.equal(result.route.length, 200);
@@ -38,6 +38,7 @@ test('public tracking is a strict whitelist and thins only an on-road route', ()
   assert.equal(result.timeline[0].id, undefined);
   assert.equal(result.signatureData, undefined);
   assert.equal(result.price, undefined);
+  assert.deepEqual(result.truckRoute, { stopIndex: 2, totalStops: 5, stopsAhead: 1 });
 
   const finished = toPublicTracking({ status: 'TESLIM_EDILDI', route, vehicle: { plate: 'private' } });
   assert.deepEqual(finished.route, []);

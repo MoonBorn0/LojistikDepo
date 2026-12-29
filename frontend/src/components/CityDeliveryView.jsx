@@ -19,6 +19,7 @@ import {
   MAP_TILES
 } from './ui';
 import './operasyon.css';
+import NightNotice from './NightNotice';
 import './city.css';
 
 const DEFAULT_CENTER = [39.0, 35.2];
@@ -467,6 +468,8 @@ export default function CityDeliveryView({ activeRoutes }) {
           </div>
         }
       />
+
+      <NightNotice />
 
       <div className="kpi-strip city-kpi-strip city-mb-16">
         <div className="kpi">

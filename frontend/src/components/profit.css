@@ -1,18 +1,42 @@
 .profit-view { min-width: 0; }
 .profit-panel { margin-bottom: 16px; min-width: 0; }
 .profit-kpis { margin-bottom: 16px; }
-.profit-bar-wrap { padding: 8px 18px 18px; }
-.profit-bar { display: flex; width: 100%; height: 22px; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
-.profit-bar > span { min-width: 0; height: 100%; }
-.profit-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; margin-top: 16px; }
-.profit-legend > span { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; }
-.profit-legend i { width: 9px; height: 9px; border-radius: 2px; }
-.profit-legend b { color: var(--text-1); font-weight: 600; }
-.profit-loss-bars { display: grid; gap: 12px; padding: 4px 18px 18px; }
-.profit-loss-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) 90px; align-items: center; gap: 12px; font-size: 13px; }
-.profit-track { height: 12px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
-.profit-track > span { display: block; height: 100%; }
-.profit-loss-row b { text-align: right; }
+
+.profit-wf { display: grid; gap: 20px; min-width: 0; width: 100%; }
+.profit-wf-section { display: grid; gap: 10px; min-width: 0; }
+.profit-wf-title { margin: 0; color: var(--text-1); font-size: 1rem; font-weight: 700; }
+.profit-wf-sale-bar { display: flex; width: 100%; height: 40px; overflow: hidden; border-radius: 5px; background: var(--surface-2); }
+.profit-wf-sale-segment { display: block; height: 100%; flex: 0 1 auto; }
+.profit-wf-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.profit-wf-legend-item { display: grid; grid-template-columns: 10px auto auto minmax(0, 1fr); align-items: center; gap: 5px 8px; min-width: 0; }
+.profit-wf-swatch { width: 10px; height: 10px; border-radius: 2px; }
+.profit-wf-legend-name { color: var(--text-2); font-size: 0.8125rem; }
+.profit-wf-val { color: var(--text-1); font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 0.9375rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profit-wf-legend-share { color: var(--text-2); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.profit-wf-loss { margin: 0; color: var(--crit); font-size: 0.8125rem; font-weight: 600; }
+.profit-wf-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.profit-wf-total { color: var(--text-1); font-family: 'Archivo Narrow', 'Overpass', sans-serif; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profit-wf-transport-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.profit-wf-transport-row { display: grid; grid-template-columns: minmax(78px, 110px) minmax(0, 1fr) minmax(80px, auto) 42px; align-items: center; gap: 10px; min-width: 0; }
+.profit-wf-transport-row > .profit-wf-val { text-align: right; }
+.profit-wf-transport-name { color: var(--text-1); font-size: 0.8125rem; }
+.profit-wf-transport-bar { display: block; height: 10px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+.profit-wf-transport-bar > span { display: block; height: 100%; }
+.profit-wf-transport-share { min-width: 42px; color: var(--text-2); font-size: 0.75rem; text-align: right; font-variant-numeric: tabular-nums; }
+.profit-wf-empty { margin: 0; color: var(--text-2); font-size: 0.8125rem; }
+.profit-wf-summary { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 0.8125rem; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.profit-wf-summary.is-crit { color: var(--crit); font-weight: 600; }
+
+@media (max-width: 600px) {
+  .profit-wf-legend { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .profit-wf-legend-item { grid-template-columns: 10px minmax(0, 1fr) auto auto; }
+  .profit-wf-legend-share { grid-column: auto; }
+  .profit-wf-transport-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px 10px; }
+  .profit-wf-transport-name { grid-column: 1; grid-row: 1; }
+  .profit-wf-transport-row > .profit-wf-val { grid-column: 2; grid-row: 1; }
+  .profit-wf-transport-bar { grid-column: 1 / -1; grid-row: 2; }
+  .profit-wf-transport-share { grid-column: 3; grid-row: 1; }
+}
 .profit-assumptions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; padding: 4px 18px 0; align-items: end; }
 .profit-assumptions label { display: grid; gap: 6px; color: var(--text-2); font-size: 12px; }
 .profit-assumptions input { width: 100%; min-width: 0; }
@@ -31,15 +55,26 @@
 .profit-segmented { width: fit-content; margin: 4px 18px 14px; max-width: calc(100% - 36px); }
 .profit-more { margin: 14px 18px; }
 .profit-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-1); }
+@media (max-width: 760px) {
+  .profit-wf-val { font-size: 0.8125rem; }
+}
 @media (max-width: 700px) {
-  .profit-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profit-assumptions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profit-assumptions button { grid-column: 1 / -1; justify-content: center; }
   .profit-channel-list > div { grid-template-columns: minmax(0, 1fr) auto; }
   .profit-channel-list > div b { grid-column: 1 / -1; text-align: left; }
-  .profit-loss-row { grid-template-columns: 82px minmax(0, 1fr) 72px; gap: 8px; font-size: 12px; }
   .profit-error { align-items: flex-start; flex-direction: column; }
 }
 @media (max-width: 390px) {
-  .profit-assumptions, .profit-legend { grid-template-columns: minmax(0, 1fr); }
+  .profit-assumptions { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profit-wf.is-animated .profit-wf-bar,
+  .profit-wf.is-animated .profit-wf-val,
+  .profit-wf.is-animated .profit-wf-conn,
+  .profit-wf.is-animated .profit-wf-zero,
+  .profit-wf.is-animated .profit-wf-hbar,
+  .profit-wf.is-animated .profit-wf-hzero {
+    transition: none;
+  }
 }

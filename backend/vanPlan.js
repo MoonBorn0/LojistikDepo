@@ -296,7 +296,16 @@ function scaledAutoSaleIntervalMin(customerCount, baseMinutes = 15) {
   return Math.max(3, base * 9 / count);
 }
 
+// Türkiye saatiyle bir sonraki teslimat başlangıcı (09:00)
+function nextDeliveryStart(now) {
+  const TR = 3 * 3600000, DAY = 24 * 3600000;
+  const local = now.getTime() + TR;
+  const start = Math.floor(local / DAY) * DAY + 9 * 3600000;
+  return new Date((start > local ? start : start + DAY) - TR);
+}
+
 module.exports = {
+  nextDeliveryStart,
   nearestHub,
   deliveryHoursBetween,
   isDroneToVanReady,
